@@ -41,6 +41,7 @@ mod share;
 mod spell;
 mod start;
 mod svg;
+mod sync;
 mod system;
 mod tasks;
 mod theme;
@@ -53,8 +54,10 @@ use app::App;
 use capture::Wish;
 use config::{Config, Paths};
 use eframe::egui::{Context, ViewportBuilder};
-use start::{Ask, Start};
+use start::{Ask, How, Share, Start};
 use std::io::{IsTerminal, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// The smallest size of the window.
 const LEAST: [f32; 2] = [420.0, 380.0];
@@ -68,6 +71,7 @@ fn main() -> eframe::Result {
         Ask::Add(text) => quietly(config, paths, |app| app.add_text(&text.unwrap_or_else(piped))),
         Ask::Task(text) => quietly(config, paths, |app| app.add_task(&text)),
         Ask::Capture => return capture(config, paths),
+        Ask::Share(share) => return shared(share, config, &paths),
         Ask::Help => {
             println!("{}", start::HELP);
             return Ok(());
@@ -98,6 +102,51 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// Offers a folder to other devices, or keeps it the same as the one of a server.
+fn shared(share: Share, mut config: Config, paths: &Paths) -> eframe::Result {
+    let Share { folder, how } = share;
+    let state = paths.about(&folder);
+    let state = state.as_deref();
+    let (history, connects) = (config.history, matches!(how, How::Connect { .. }));
+    let result = match how {
+        How::Serve { port, new_key } => sync::serve(&folder, state, history, port, new_key),
+        How::Connect { address, key, yes } => {
+            sync::connect(&folder, state, history, &address, key.as_deref(), yes)
+        }
+        How::Once { quiet } => sync::sync(&folder, state, history, quiet),
+        How::Disconnect => sync::disconnect(&folder, state),
+    };
+    if let Err(why) = result {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
+    // The window should know this folder, and open it if there was none before.
+    if connects
+        && !config.recent.contains(&folder)
+        && let Some(path) = &paths.config
+    {
+        config.recent.insert(0, folder.clone());
+        config.recent.truncate(8);
+        config.vault.get_or_insert(folder);
+        if let Err(e) = config.save(path) {
+            eprintln!("Could not save settings: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Sends what was written without a window to the server, if there is one. Nobody waits for it.
+fn send(folder: &Path, state: Option<PathBuf>) {
+    let linked = state.is_some_and(|s| sync::Link::load(&s).is_some());
+    if let Ok(flint) = std::env::current_exe()
+        && linked
+    {
+        let mut flint = Command::new(flint);
+        flint.arg("sync").arg("--quiet").arg(folder);
+        _ = flint.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
 }
 
 /// What another program says.
@@ -155,6 +204,9 @@ fn quietly(config: Config, paths: Paths, change: impl FnOnce(&mut App) -> bool) 
     );
     app.begin(Start::default());
     let done = change(&mut app);
+    if let Some(vault) = app.vault.as_ref().filter(|_| done) {
+        send(&vault.root, app.state_dir());
+    }
     match app.toast.map(|t| t.text) {
         Some(text) if done => println!("{text}"),
         Some(text) => eprintln!("{text}"),

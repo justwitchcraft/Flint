@@ -177,6 +177,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/obsidian.rs`, `src/date.rs` | Folders and date formats set in Obsidian |
 | `src/find.rs` | Matching text, loosely or by regular expression |
 | `src/merge.rs` | Joining what was written into a note in two places |
+| `src/sync/` | Keeping a folder the same on several devices: the server, the devices, and what they say to each other |
 | `src/spell.rs` | Dictionaries, and corrections for misspelled words |
 | `src/graph/` | What is in the graph, how it finds its shape, and drawing it |
 | `src/workspace.rs` | Open notes, tabs, panes and saving |

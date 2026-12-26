@@ -36,6 +36,15 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
     (!twice(&out) || twice(ours) || twice(theirs)).then_some(out)
 }
 
+/// The one of two texts that has all lines of the other, in the same order.
+pub fn whole<'a>(a: &'a str, b: &'a str) -> Option<&'a str> {
+    let within = |all: &str, part: &str| {
+        let mut lines = all.lines();
+        part.lines().all(|line| lines.any(|l| l == line))
+    };
+    if within(a, b) { Some(a) } else { within(b, a).then_some(b) }
+}
+
 fn lines(base: &str, ours: &str, theirs: &str) -> Option<String> {
     let merged = TextMerge::from_lines(base, ours, theirs);
     let mut out = String::with_capacity(ours.len().max(theirs.len()));
@@ -334,6 +343,15 @@ mod tests {
         // Two new lines instead of the same old one.
         check("Water the beans\n", "Give peas a drink\n", "Buy some corn\n", None);
         check("a\\n b c\r\n", "A\\n b c\r\n", "a\\n b C\r\n", Some("A\\n b C\r\n"));
+    }
+
+    #[test]
+    fn a_text_that_only_grew_has_everything() {
+        assert_eq!(whole("a\nb\n", "a\nx\nb\ny"), Some("a\nx\nb\ny"));
+        assert_eq!(whole("a\nx\nb", "a\nb\n"), Some("a\nx\nb"));
+        assert_eq!(whole("", "a"), Some("a"));
+        assert_eq!(whole("a\nb", "b\na"), None);
+        assert_eq!(whole("a", "ab"), None);
     }
 
     #[test]

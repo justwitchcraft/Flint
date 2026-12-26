@@ -364,13 +364,7 @@ impl App {
 
     /// Where things about the open vault are kept that do not belong into it.
     pub fn state_dir(&self) -> Option<PathBuf> {
-        let (state, vault) = (self.paths.state.as_ref()?, self.vault.as_ref()?);
-        let bytes = vault.root.as_os_str().as_encoded_bytes();
-        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
-        });
-        let name = vault.root.file_name().unwrap_or_default().to_string_lossy();
-        Some(state.join(format!("{name}-{hash:016x}")))
+        self.paths.about(&self.vault.as_ref()?.root)
     }
 
     pub fn save_config(&mut self) {

@@ -5,6 +5,7 @@ use crate::names::{Names, key};
 use crate::start::straight;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 use std::{fs, io};
 
@@ -62,6 +63,17 @@ pub fn safe(rel: &Path) -> io::Result<()> {
     let ok = !rel.as_os_str().is_empty()
         && rel.components().all(|c| matches!(c, Component::Normal(n) if !hidden(n)));
     ok.then_some(()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid name"))
+}
+
+/// Files that syncing gave another name, by their old and new paths, and that Flint does not know
+/// about yet.
+pub type Renamed = Vec<(PathBuf, PathBuf)>;
+
+/// Has to be held while a file is compared with what it should be and then changed, so that
+/// syncing cannot change it in between.
+pub fn alone() -> MutexGuard<'static, Renamed> {
+    static WRITING: Mutex<Renamed> = Mutex::new(Vec::new());
+    WRITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Writes through a temporary file so a crash cannot leave a half-written note.

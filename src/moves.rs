@@ -111,6 +111,17 @@ fn canvas(text: &str, goes: impl Fn(&Path) -> PathBuf) -> String {
     out + rest
 }
 
+/// A free place in the trash for a note, file or folder.
+pub fn trash_place(root: &Path, path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let ext = path.extension().filter(|_| root.join(path).is_file());
+    let ext = ext.map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
+    let bare = if ext.is_empty() { name.clone() } else { stem(path) };
+    let names = (1..).map(|i| format!("{bare} {i}{ext}"));
+    let mut free = std::iter::once(name).chain(names).map(|n| Path::new(".trash").join(n));
+    free.find(|p| fs::symlink_metadata(root.join(p)).is_err()).unwrap_or_default()
+}
+
 impl Vault {
     /// Moves or renames a note, file or folder. Links that would lead somewhere else afterwards
     /// are updated, also those inside the notes that move.
@@ -191,15 +202,8 @@ impl Vault {
     /// Moves a note, file or folder to `.trash` inside the vault. Nothing is deleted for good.
     pub fn trash(&mut self, path: &Path) -> io::Result<Change> {
         safe(path)?;
-        let dir = Path::new(".trash");
-        fs::create_dir_all(self.abs(dir))?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let ext = path.extension().filter(|_| self.abs(path).is_file());
-        let ext = ext.map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
-        let bare = if ext.is_empty() { name.clone() } else { stem(path) };
-        let names = (1..).map(|i| format!("{bare} {i}{ext}"));
-        let mut free = std::iter::once(name).chain(names).map(|n| dir.join(n));
-        let kept = free.find(|p| fs::symlink_metadata(self.abs(p)).is_err()).unwrap_or_default();
+        fs::create_dir_all(self.root.join(".trash"))?;
+        let kept = trash_place(&self.root, path);
         fs::rename(self.abs(path), self.abs(&kept))?;
         self.refresh()?;
         Ok(Change::Trash { path: path.to_owned(), kept })

@@ -1,5 +1,6 @@
 //! What Flint is asked for on the command line.
 
+use crate::sync::like_a_key;
 use crate::vault::is_note;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -11,6 +12,16 @@ Usage:
   flint add [TEXT]          Write a line into today's note, or what is piped in
   flint task TEXT           Add a task, such as \"Call Ann @friday\"
   flint capture             Ask for a line or task in a small window
+
+Notes on several devices:
+  flint serve [FOLDER]      Offer a folder to your other devices, until Ctrl+C
+      --port NUMBER         Listen on another port than 6683
+      --new-key             Make a new key, which locks out all devices that have the old one
+  flint connect SERVER [KEY] [FOLDER]
+                            Keep a folder the same as the one of a server
+      --yes                 Join both folders without asking if both have files
+  flint sync [FOLDER]       Send and receive what is new, once
+  flint disconnect [FOLDER] Forget the server. All files stay
 
 Without a folder, Flint uses the one that was open last. A note that belongs to a known folder,
 or to an Obsidian vault, opens there.";
@@ -37,9 +48,88 @@ pub enum Ask {
     Task(String),
     /// Asks for one of these in a small window.
     Capture,
+    Share(Share),
     Help,
     /// This cannot be done, and why.
     Refuse(String),
+}
+
+/// What to do so that a folder is the same on several devices.
+#[derive(Debug, PartialEq)]
+pub struct Share {
+    pub folder: PathBuf,
+    pub how: How,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum How {
+    Serve { port: u16, new_key: bool },
+    Connect { address: String, key: Option<String>, yes: bool },
+    Once { quiet: bool },
+    Disconnect,
+}
+
+/// Reads what is asked for after `serve`, `connect`, `sync` and `disconnect`.
+fn share(what: &str, words: &[OsString], last: Option<&Path>) -> Result<Share, String> {
+    let (mut plain, mut options) = (Vec::new(), Vec::new());
+    let mut port = None;
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        match word.to_str() {
+            Some("--port") if what == "serve" => {
+                let number = words.next().and_then(|w| w.to_str()?.parse().ok());
+                port = Some(number.filter(|n| *n > 0).ok_or("Which port? Try: --port 6683")?);
+            }
+            Some(option) if option.starts_with("--") => options.push(option),
+            _ => plain.push(word),
+        }
+    }
+    let known: &[&str] = match what {
+        "serve" => &["--new-key"],
+        "connect" => &["--yes"],
+        "sync" => &["--quiet"],
+        _ => &[],
+    };
+    if let Some(other) = options.iter().find(|o| !known.contains(o)) {
+        return Err(format!("flint {what} does not know {other}. Try: flint --help"));
+    }
+    let on = !options.is_empty();
+    let mut plain = plain.into_iter();
+    let text =
+        |p: &mut dyn Iterator<Item = &OsString>| p.next().map(|w| w.to_string_lossy().into_owned());
+    let how = match what {
+        "serve" => How::Serve { port: port.unwrap_or(crate::sync::PORT), new_key: on },
+        "connect" => {
+            let address =
+                text(&mut plain).ok_or("Which server? Try: flint connect 192.168.1.20")?;
+            How::Connect { address, key: None, yes: on }
+        }
+        "sync" => How::Once { quiet: on },
+        _ => How::Disconnect,
+    };
+    let mut rest: Vec<&OsString> = plain.collect();
+    let how = match how {
+        How::Connect { address, yes, .. }
+            if rest.len() > 1 || rest.first().is_some_and(|w| like_a_key(&w.to_string_lossy())) =>
+        {
+            let key = Some(rest.remove(0).to_string_lossy().into_owned());
+            How::Connect { address, key, yes }
+        }
+        how => how,
+    };
+    if rest.len() > 1 {
+        return Err(format!("There is a word too many. Try: flint {what} FOLDER"));
+    }
+    let folder = rest.first().map(|w| PathBuf::from(*w)).or(last.map(Path::to_owned));
+    let folder =
+        folder.ok_or_else(|| format!("Which folder? Try: flint {what} \u{2026} ~/notes"))?;
+    // It may not exist yet.
+    let folder = std::path::absolute(&folder).unwrap_or(folder);
+    let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+    if folder.exists() && !folder.is_dir() {
+        return Err(format!("{} is not a folder", folder.display()));
+    }
+    Ok(Share { folder, how })
 }
 
 /// Finds the folder of notes that a note belongs to. Its own folder is better than nothing.
@@ -75,6 +165,10 @@ pub fn read(words: &[OsString], known: &[PathBuf]) -> Ask {
         }
         Some("task") => return Ask::Task(rest),
         Some("capture") => return Ask::Capture,
+        Some(what @ ("serve" | "connect" | "sync" | "disconnect")) => {
+            let last = known.first().map(PathBuf::as_path);
+            return share(what, &words[1..], last).map_or_else(Ask::Refuse, Ask::Share);
+        }
         _ => {}
     }
     let path = Path::new(first);
@@ -155,6 +249,42 @@ mod tests {
         assert!(matches!(ask(&["task", " "]), Ask::Refuse(_)));
         assert_eq!(ask(&["capture"]), Ask::Capture);
         assert_eq!(ask(&["today"]), Ask::Open(Start { today: true, ..Default::default() }));
+    }
+
+    #[test]
+    fn folders_can_be_shared() {
+        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let key = crate::sync::Key::random().unwrap().to_string();
+        let ask = |words: &[&str], known: &[PathBuf]| {
+            read(&words.iter().map(OsString::from).collect::<Vec<_>>(), known)
+        };
+        let share = |how| Ask::Share(Share { folder: dir.clone(), how });
+        let known = std::slice::from_ref(&dir);
+        let here = dir.to_str().unwrap();
+        let usual = How::Serve { port: 6683, new_key: false };
+        assert_eq!(ask(&["serve", here], &[]), share(usual));
+        let other = How::Serve { port: 7000, new_key: true };
+        assert_eq!(ask(&["serve", "--port", "7000", "--new-key"], known), share(other));
+        let connect = |key: Option<&str>, yes| {
+            share(How::Connect { address: "home".into(), key: key.map(str::to_owned), yes })
+        };
+        assert_eq!(ask(&["connect", "home", &key], known), connect(Some(&key), false));
+        assert_eq!(ask(&["connect", "home", here, "--yes"], &[]), connect(None, true));
+        assert_eq!(ask(&["connect", "home", &key, here], &[]), connect(Some(&key), false));
+        assert_eq!(ask(&["connect", "home"], known), connect(None, false));
+        assert_eq!(ask(&["sync"], known), share(How::Once { quiet: false }));
+        assert_eq!(ask(&["disconnect", here], &[]), share(How::Disconnect));
+        for wrong in [
+            &["serve"][..],
+            &["serve", here, "--port"],
+            &["serve", here, "--port", "x"],
+            &["serve", here, "--fast"],
+            &["connect"],
+            &["connect", "home"],
+            &["sync", here, here],
+        ] {
+            assert!(matches!(ask(wrong, &[]), Ask::Refuse(_)), "{wrong:?}");
+        }
     }
 
     #[test]

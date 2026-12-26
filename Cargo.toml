@@ -7,6 +7,7 @@ repository = "https://github.com/justwitchcraft/Flint"
 [dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 base64 = "0.23"
+blake2 = { version = "0.11", default-features = false }
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }
 eframe = "0.38"
 egui-phosphor = "0.15"
@@ -14,6 +15,8 @@ egui_system_font_provider = "0.38"
 emojis = "0.9.1"
 encoding_rs = "0.8.44"
 fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
+gethostname = "1.1"
+getrandom = "0.4"
 hayro = "0.10.0"
 htmd = "0.8.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
@@ -27,6 +30,7 @@ rfd = "0.18"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 similar = { version = "3", features = ["inline"] }
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
 spellbook = "0.4.2"
 tiny-skia = "0.11"
 ttf-parser = "0.25"

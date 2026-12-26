@@ -191,6 +191,16 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// Where things about a folder are kept that do not belong into it.
+    pub fn about(&self, root: &Path) -> Option<PathBuf> {
+        let bytes = root.as_os_str().as_encoded_bytes();
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let name = root.file_name().unwrap_or_default().to_string_lossy();
+        Some(self.state.as_ref()?.join(format!("{name}-{hash:016x}")))
+    }
+
     pub fn system() -> Self {
         let base = |name: &str, home: &str| {
             std::env::var_os(name)
