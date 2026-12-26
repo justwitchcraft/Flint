@@ -1,4 +1,4 @@
-//! Suggestions while writing: notes and headings to link to, tags, and blocks to insert.
+//! Suggestions while writing: notes and headings to link to, tags, emoji and blocks to insert.
 
 use crate::app::{App, Cmd};
 use crate::buffer::{Change, Edit, Kind as How, Sel};
@@ -6,6 +6,7 @@ use crate::date;
 use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Turn};
 use crate::edit::{Doc, Look, headings, mix, table};
+use crate::emoji;
 use crate::fit::{GUESS, Query};
 use crate::repeat::{COMMON, Rule};
 use crate::tasks::{self, Said, When};
@@ -20,6 +21,9 @@ use std::path::Path;
 
 const ROWS: usize = 9;
 
+/// How many of the emoji that were used last are remembered.
+const USED: usize = 24;
+
 /// What is being typed at the cursor.
 #[derive(Clone, Debug, PartialEq, Hash)]
 enum Kind {
@@ -33,6 +37,8 @@ enum Kind {
     Day {
         task: bool,
     },
+    /// The name of an emoji after `:`.
+    Emoji,
     /// `/` on an empty line or after a space.
     Slash,
 }
@@ -43,6 +49,9 @@ enum Put {
     /// Finishes a link with this text.
     Link(String),
     Text(String),
+    Emoji(&'static str),
+    /// Shows all emoji to choose from.
+    Emojis,
     Turn(Turn),
     /// A block and where in it the cursor goes.
     Block(String, usize),
@@ -70,6 +79,8 @@ pub struct Complete {
     selected: usize,
     /// Suggestions for this place were turned down with Escape.
     closed: Option<usize>,
+    /// Emoji were asked for here, so they are shown before a letter is typed.
+    asked: Option<usize>,
 }
 
 /// Finds out what is being typed. Returns its kind, where it starts and the text so far.
@@ -80,6 +91,10 @@ fn typing(doc: &Doc, at: usize) -> Option<(Kind, usize, &str)> {
         return None;
     }
     let before = &doc.text()[l.start..at];
+    if before.matches('`').count() % 2 == 1 {
+        // This is code.
+        return None;
+    }
     if let Some(i) = before.rfind("[[")
         && !before[i..].contains("]]")
     {
@@ -111,6 +126,12 @@ fn typing(doc: &Doc, at: usize) -> Option<(Kind, usize, &str)> {
         if typed.len() < room && !typed.starts_with(' ') && typed.chars().all(fits) {
             let task = matches!(l.role, Role::Item(m) if m.task.is_some());
             return Some((Kind::Day { task }, l.start + i + 1, typed));
+        }
+    }
+    if let Some(i) = before.rfind(':').filter(|i| free(*i) || l.start + i == l.content) {
+        let typed = &before[i + 1..];
+        if typed.chars().all(|c| c.is_alphanumeric() || "_+-".contains(c)) {
+            return Some((Kind::Emoji, l.start + i + 1, typed));
         }
     }
     let i = before.rfind('/').filter(|i| free(*i) || l.start + i == l.content)?;
@@ -153,6 +174,7 @@ fn blocks() -> Vec<(Item, &'static str)> {
         (item(icon::FUNCTION, "Math block", Put::Block("$$\n\n$$".into(), 3)), "latex formula"),
         (item(icon::CALENDAR_CHECK, "Due date", Put::Run(Cmd::Due)), "deadline task"),
         (item(icon::ARROWS_CLOCKWISE, "Repeat", Put::Run(Cmd::Repeat)), "recurring task every"),
+        (item(icon::SMILEY, "Emoji", Put::Emojis), "smiley face icon"),
         (item(icon::CALENDAR_BLANK, "Today's date", Put::Text(date)), "now"),
         (item(icon::CLOCK, "Current time", Put::Text(time)), "now"),
         (item(icon::FILE_DASHED, "Template", Put::Run(Cmd::Template)), "insert"),
@@ -193,6 +215,7 @@ fn suggest(
     note: &Path,
     doc: &Doc,
     link: impl Fn(NaiveDate) -> String,
+    used: &[String],
 ) -> Vec<Item> {
     let mut found: Vec<(usize, Item)> = Vec::new();
     let query = Query::new(typed);
@@ -300,6 +323,14 @@ fn suggest(
                 }
             }
         }
+        Kind::Emoji => {
+            for (k, e) in emoji::find(typed, used).into_iter().enumerate() {
+                let detail =
+                    if e.code.is_empty() { String::new() } else { format!(":{}:", e.code) };
+                let (label, put) = (e.name.to_owned(), Put::Emoji(e.sign));
+                found.push((k, Item { icon: e.sign, label, detail, put }));
+            }
+        }
         Kind::Slash => {
             for (k, (item, words)) in blocks().into_iter().enumerate() {
                 let label = fit(&item.label).filter(|s| *s < GUESS);
@@ -343,10 +374,16 @@ impl App {
         if c.closed == Some(from) {
             return;
         }
+        // Faces such as `:D` and the end of a sentence are more likely than the name of an emoji.
+        let asked = c.asked.filter(|a| *a == from);
+        if kind == Kind::Emoji && asked.is_none() && typed.chars().count() < 2 {
+            return c.clear();
+        }
         let key = mix((&kind, from, typed, self.revision));
         if c.key != key {
-            let items = suggest(&kind, typed, vault, path, &file.doc, link);
-            *c = Complete { kind: Some(kind), from, key, items, selected: 0, closed: None };
+            let used = &self.config.emoji;
+            let items = suggest(&kind, typed, vault, path, &file.doc, link, used);
+            *c = Complete { kind: Some(kind), from, key, items, selected: 0, closed: None, asked };
         }
         if c.items.is_empty() {
             return;
@@ -373,6 +410,17 @@ impl App {
                 self.edit(|_, s| Edit::new(vec![Change::replace(from..s[0].head, name)]));
             }
             return;
+        }
+        // Another colon ends the short name of an emoji.
+        let colon = |e: &Event| matches!(e, Event::Text(t) if t == ":");
+        if c.kind == Some(Kind::Emoji)
+            && let Some(sign) = emoji::by_code(typed)
+            && ui.input(|i| i.events.iter().any(colon))
+        {
+            ui.input_mut(|i| i.events.retain(|e| !colon(e)));
+            let from = c.from;
+            c.clear();
+            return self.put_emoji(from, sign);
         }
         if key(Key::Enter) || key(Key::Tab) {
             self.accept(self.complete.selected, ui.ctx());
@@ -416,6 +464,11 @@ impl App {
                     Edit::new(vec![Change::replace(start..s[0].head, text)])
                 });
             }
+            Put::Emoji(sign) => self.put_emoji(from, sign),
+            Put::Emojis => {
+                self.edit(|_, s| Edit::new(vec![Change::replace(from - 1..s[0].head, ":")]));
+                self.complete.asked = Some(from);
+            }
             Put::Turn(turn) => {
                 self.edit(|_, s| Edit::new(vec![clear(s)]));
                 self.edit(|n, s| ops::turn(n, s, turn).kind(How::Follow));
@@ -441,6 +494,16 @@ impl App {
                 });
             }
         }
+    }
+
+    /// Puts an emoji in the place of its name and the colon before it.
+    fn put_emoji(&mut self, from: usize, sign: &str) {
+        self.edit(|_, s| Edit::new(vec![Change::replace(from - 1..s[0].head, sign)]));
+        let used = &mut self.config.emoji;
+        used.retain(|u| u != sign);
+        used.insert(0, sign.to_owned());
+        used.truncate(USED);
+        self.save_config();
     }
 
     /// True if the suggestions were asked for with a sign that has to go as well.
@@ -547,6 +610,9 @@ mod tests {
         assert_eq!(at("- /hea¦"), Some((Kind::Slash, "hea".into())));
         assert_eq!(at("and/or¦"), None);
         assert_eq!(at("1 / 2¦"), None);
+        assert_eq!(at("so :hea¦"), Some((Kind::Emoji, "hea".into())));
+        assert_eq!((at("at 10:30¦"), at("so: hea¦")), (None, None));
+        assert_eq!((at("`ls /h¦`"), at("`a` /h¦")), (None, Some((Kind::Slash, "h".into()))));
         assert_eq!(at("```\n[[x¦\n```"), None);
     }
 
@@ -554,8 +620,15 @@ mod tests {
     fn blocks_are_found_by_other_names_too() {
         let v = Vault::default();
         let labels = |s: &str| -> Vec<String> {
-            let found =
-                suggest(&Kind::Slash, s, &v, Path::new("A.md"), &Doc::default(), |_| String::new());
+            let found = suggest(
+                &Kind::Slash,
+                s,
+                &v,
+                Path::new("A.md"),
+                &Doc::default(),
+                |_| String::new(),
+                &[],
+            );
             found.into_iter().map(|i| i.label).collect()
         };
         assert_eq!(labels("todo"), ["Task list"]);

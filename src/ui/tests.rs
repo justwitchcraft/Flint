@@ -86,6 +86,14 @@ fn key(h: &mut Ui, m: Modifiers, k: Key) {
 
 const CTRL: Modifiers = Modifiers::COMMAND;
 
+/// Draws the window, and writes a picture of it if `FLINT_SHOTS` names a folder.
+fn shot(h: &mut Ui, name: &str) {
+    h.run_steps(8);
+    if let Some(dir) = std::env::var_os("FLINT_SHOTS") {
+        h.render().unwrap().save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+    }
+}
+
 #[test]
 fn clicking_a_checkbox_updates_the_file() {
     let (d, mut h) = harness("check", &[("A.md", "- [ ] buy milk\n- [x] rest")], Look::Read);
@@ -108,6 +116,33 @@ fn typing_saves_lists_continue_and_links_complete() {
     typed(&mut h, "!");
     key(&mut h, CTRL, Key::S);
     assert_eq!(read(&d, "A.md"), "- [ ] one\n- [ ] see [[Garden]]!");
+}
+
+#[test]
+fn emoji_are_written_by_name() {
+    let (_d, mut h) = harness("emoji", &[("A.md", "")], Look::Live);
+    typed(&mut h, "so :D ");
+    assert!(h.state().complete.labels().is_empty());
+    typed(&mut h, ":party");
+    assert_eq!(h.state().complete.labels()[..2], ["partying face", "party popper"]);
+    shot(&mut h, "suggest-emoji");
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(text(&mut h), "so :D \u{1f389}");
+    // The whole short name needs no list.
+    typed(&mut h, " :fire");
+    typed(&mut h, ":");
+    typed(&mut h, " :fir:");
+    assert_eq!(text(&mut h), "so :D \u{1f389} \u{1f525} :fir:");
+    assert_eq!(h.state().config.emoji, ["\u{1f525}", "\u{1f389}"]);
+    // The menu shows them all, and those that were used first.
+    typed(&mut h, " /emo");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().complete.labels()[..3], ["fire", "party popper", "grinning face"]);
+    typed(&mut h, "h");
+    assert!(h.state().complete.labels().len() > 5);
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(text(&mut h).ends_with(":fir: :h"));
 }
 
 #[test]
@@ -1594,7 +1629,6 @@ fn large_vault_timing() {
     time(&mut h, "graph", &|h| h.run_steps(1));
 }
 
-/// Writes screenshots when `FLINT_SHOTS` names a folder.
 #[test]
 fn every_view_draws() {
     let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo");
@@ -1610,13 +1644,6 @@ fn every_view_draws() {
     assert_eq!(refs[0].1, HOME);
     let (d, mut h) = harness("views", &refs, Look::Live);
     let ctx = h.ctx.clone();
-    let shots = std::env::var_os("FLINT_SHOTS").map(PathBuf::from);
-    let shot = |h: &mut Ui, name: &str| {
-        h.run_steps(8);
-        if let Some(dir) = &shots {
-            h.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
-        }
-    };
     shot(&mut h, "write");
     fs::write(d.0.join("Notes/Projects/Beds.png"), "").unwrap();
     h.state_mut().rescan();

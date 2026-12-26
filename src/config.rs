@@ -39,6 +39,8 @@ pub struct Config {
     pub dated_tasks: Option<bool>,
     /// The note that new tasks go to. If this is empty, it is the one for today.
     pub inbox: String,
+    /// Emoji that were inserted lately, the last one first.
+    pub emoji: Vec<String>,
     /// Folders in the vault. Empty ones follow Obsidian or a default.
     pub daily_notes: String,
     pub templates: String,
@@ -74,6 +76,7 @@ impl Default for Config {
             tasks_by_note: false,
             dated_tasks: None,
             inbox: String::new(),
+            emoji: Vec::new(),
             daily_notes: String::new(),
             templates: String::new(),
             attachments: String::new(),

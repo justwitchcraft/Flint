@@ -9,6 +9,7 @@ mod code;
 mod config;
 mod date;
 mod edit;
+mod emoji;
 mod find;
 mod fit;
 mod graph;

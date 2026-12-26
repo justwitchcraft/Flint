@@ -7,6 +7,7 @@ edition = "2024"
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }
 eframe = "0.38"
 egui-phosphor = "0.15"
+emojis = "0.9.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 katex-native = "0.1.1"
 notify = "9"

@@ -203,7 +203,9 @@ pub fn install_fonts(ctx: &egui::Context) {
         // Icons sit a little too low beside text.
         std::sync::Arc::make_mut(f).tweak.y_offset_factor -= 0.085;
     }
-    fonts.families.insert(FontFamily::Name("icons".into()), vec!["phosphor".into()]);
+    // Emoji can take the place of icons in lists.
+    let icons = vec!["phosphor".into(), "emoji".into()];
+    fonts.families.insert(FontFamily::Name("icons".into()), icons);
     // Many systems have no emoji of their own, and signs of tasks are emoji, too.
     let emoji = FontData::from_static(include_bytes!("../assets/fonts/Twemoji.ttf"));
     fonts.font_data.insert("emoji".into(), emoji.into());
