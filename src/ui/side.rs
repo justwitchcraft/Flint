@@ -202,7 +202,8 @@ impl App {
         let l = &mut self.links;
         if l.key.as_ref().is_none_or(|k| k.0 != path || k.1 != self.revision) {
             l.key = Some((path.to_owned(), self.revision));
-            l.from.set(search::backlinks(v, path));
+            self.web.read(v, self.revision);
+            l.from.set(search::backlinks(v, &self.web, path));
             l.mentions.set(mentions::mentions(v, path));
         }
         let mut all = false;

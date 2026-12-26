@@ -147,6 +147,16 @@ impl Web {
         }
     }
 
+    /// Notes that have a link to this one, in the order of their paths.
+    pub fn leading_to(&self, path: &Path) -> impl Iterator<Item = &Path> {
+        let to = self.find(path).map(|i| i as u32);
+        let from = self.links.iter().filter(move |l| Some(l.1) == to);
+        from.filter_map(|l| match &self.things[l.0 as usize] {
+            Kind::Note(p) => Some(p.as_path()),
+            _ => None,
+        })
+    }
+
     fn find(&self, path: &Path) -> Option<usize> {
         let note = |k: &Kind| if let Kind::Note(p) = k { p.as_path().cmp(path) } else { Less };
         use std::cmp::Ordering::Less;

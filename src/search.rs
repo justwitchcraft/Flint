@@ -7,6 +7,7 @@
 use crate::edit::shown::{Shown, show};
 use crate::edit::{Look, inline};
 use crate::find::{Options, Pattern, fold};
+use crate::graph::Web;
 use crate::md;
 use crate::vault::{Note, Vault};
 use serde::{Deserialize, Serialize};
@@ -646,13 +647,14 @@ pub fn everywhere<T: Send>(vault: &Vault, f: impl Fn(&Note) -> Option<T> + Sync)
 }
 
 /// Notes that link to `path`, with the lines the links are on.
-pub fn backlinks(vault: &Vault, path: &Path) -> Vec<Found> {
-    everywhere(vault, |n| {
+pub fn backlinks(vault: &Vault, web: &Web, path: &Path) -> Vec<Found> {
+    let from = web.leading_to(path).filter_map(|p| vault.notes.get(p));
+    let found = from.filter_map(|n| {
         let mine = |l: &&md::Link| vault.resolve(&l.target, &n.path).as_deref() == Some(path);
-        let links = n.info.links.iter().filter(|_| n.path != path);
-        let marks: Vec<_> = links.filter(mine).map(|l| l.range.clone()).collect();
+        let marks: Vec<_> = n.info.links.iter().filter(mine).map(|l| l.range.clone()).collect();
         (!marks.is_empty()).then(|| Found::new(n, marks))
-    })
+    });
+    found.collect()
 }
 
 /// A line as it reads, without Markdown symbols and not longer than needed.

@@ -339,7 +339,9 @@ fn selected_text_stays_when_it_is_linked() {
     assert!(h.state_mut().save_all());
     assert!(read(&d, "A.md").contains("| [[Garden beds\\|Beds]] |"), "{}", read(&d, "A.md"));
     let vault = h.state().vault.as_ref().unwrap();
-    let linked = crate::search::backlinks(vault, Path::new("Garden beds.md"));
+    let mut web = crate::graph::Web::default();
+    web.read(vault, 1);
+    let linked = crate::search::backlinks(vault, &web, Path::new("Garden beds.md"));
     assert_eq!(linked[0].count, 2);
 }
 
