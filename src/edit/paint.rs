@@ -564,6 +564,19 @@ impl View {
             theme::append(&mut job, name, 0.0, f);
             painter.galley(at, cx.galley(&job), p.muted);
         }
+        if let Some((from, on)) = laid.switch {
+            let x = at.x + laid.frags.last().map_or(0.0, |f| f.pos.x);
+            let rect = Rect::from_center_size(pos2(x + 8.0, middle), vec2(16.0, 16.0));
+            let pos = l.start + from;
+            let id = self.id.with(("switch", i));
+            let r = ui.interact(rect.expand(3.0), id, Sense::click_and_drag());
+            let name = cx.doc.text()[l.range()].split(':').next().unwrap_or("");
+            r.widget_info(|| WidgetInfo::selected(Kind::CheckBox, true, on, name));
+            self.tick(cx, painter, rect, if on { 'x' } else { ' ' }, pos, r.hovered());
+            if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                *click = Some(Click::Task(pos));
+            }
+        }
         let mut arrow = left - 15.0;
         match l.role {
             _ if source => {}
@@ -582,16 +595,7 @@ impl View {
                         let on = mark.done();
                         let text = &cx.doc.text()[l.content..l.end];
                         r.widget_info(|| WidgetInfo::selected(Kind::CheckBox, true, on, text));
-                        // Only a box that was just clicked moves.
-                        let t = if self.toggled.0 == l.content {
-                            ((cx.now - self.toggled.1) / 0.14).clamp(0.0, 1.0) as f32
-                        } else {
-                            1.0
-                        };
-                        if t < 1.0 {
-                            ui.request_repaint();
-                        }
-                        checkbox(painter, rect, c, t, r.hovered(), p);
+                        self.tick(cx, painter, rect, c, l.content, r.hovered());
                         if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                             *click = Some(Click::Task(l.content));
                         }
@@ -697,6 +701,18 @@ impl View {
                 }
             }
         }
+    }
+
+    /// Draws the box for something at a position. Only one that was just clicked moves.
+    fn tick(&self, cx: &Cx, painter: &Painter, rect: Rect, mark: char, pos: usize, hover: bool) {
+        let mut t = 1.0;
+        if self.toggled.0 == pos {
+            t = ((cx.now - self.toggled.1) / 0.14).clamp(0.0, 1.0) as f32;
+        }
+        if t < 1.0 {
+            cx.ui.request_repaint();
+        }
+        checkbox(painter, rect, mark, t, hover, cx.env.palette);
     }
 
     fn carets(

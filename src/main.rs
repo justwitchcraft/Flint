@@ -30,6 +30,7 @@ mod mentions;
 mod moves;
 mod names;
 mod obsidian;
+mod props;
 mod render;
 mod repeat;
 mod scheme;

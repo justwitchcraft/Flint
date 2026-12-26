@@ -5,6 +5,7 @@ use super::inline::{self, Elem, Kind as Inline};
 use super::{Doc, table};
 use crate::buffer::{self, Change, Edit, Kind, Sel};
 use crate::md;
+use crate::props;
 use crate::tasks::{self, Ticking};
 use std::ops::Range;
 
@@ -851,10 +852,19 @@ pub fn turn(n: &Note, sels: &[Sel], into: Turn) -> Edit {
     plan.edit(Kind::Other)
 }
 
-/// Checks and unchecks tasks. Other lines become tasks.
+/// Checks and unchecks tasks, and properties that are true or false. Other lines become tasks.
 pub fn toggle_task(n: &Note, sels: &[Sel], how: Ticking) -> Edit {
     let mut lines: Vec<usize> = sels.iter().flat_map(|s| n.lines(*s)).collect();
     lines.dedup();
+    let top = |i: &usize| matches!(n.model.lines[*i].role, Role::Property | Role::Front);
+    if lines.iter().any(top) {
+        let ranges = lines.iter().filter(|i| top(i)).map(|i| n.model.lines[*i].range());
+        let changes = ranges.filter_map(|line| {
+            let (r, new) = props::switch(n.src(line.clone()))?;
+            Some(Change::replace(line.start + r.start..line.start + r.end, new))
+        });
+        return Edit::new(changes.collect());
+    }
     let tasks: Vec<_> = lines
         .iter()
         .filter_map(|i| match n.model.lines[*i].role {

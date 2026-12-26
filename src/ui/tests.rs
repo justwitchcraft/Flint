@@ -1098,6 +1098,57 @@ fn suggestions_wait_until_something_is_written() {
 }
 
 #[test]
+fn properties_are_shown_as_what_they_are() {
+    use chrono::{Days, Local};
+    let day = |n| (Local::now().date_naive() + Days::new(n)).format("%Y-%m-%d").to_string();
+    let top = "---\ntags:\n  - one\n  - two\ndone: false\ndue: 2027-03-01T10:30\nnext:\n---\n";
+    let (_d, mut h) = harness("properties", &[("A.md", &format!("{top}Text"))], Look::Live);
+    let set = |h: &mut Ui, at: usize| {
+        h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(at)];
+        key(h, Modifiers::NONE, Key::ArrowLeft);
+        h.run_steps(3);
+    };
+    let place = |h: &mut Ui, find: &str| {
+        let at = pos_of(h, find);
+        spot(h, at)
+    };
+    h.run_steps(4);
+    let before = place(&mut h, "Text").y;
+    h.get_by_role_and_label(Role::CheckBox, "done").click();
+    h.run_steps(3);
+    assert!(text(&mut h).contains("done: true\n"));
+    // Nothing moves when the cursor comes to a value.
+    for find in ["one", "two", "true", "2027"] {
+        let at = pos_of(&mut h, find) + 2;
+        set(&mut h, at);
+        assert_eq!(place(&mut h, "Text").y, before, "{find}");
+    }
+    let at = pos_of(&mut h, "true") + 2;
+    set(&mut h, at);
+    key(&mut h, CTRL, Key::L);
+    assert!(text(&mut h).contains("done: false\n"), "the command for tasks works as well");
+    // A click on a date asks for another one, and the time stays.
+    let at = place(&mut h, "2027");
+    click(&mut h, at + vec2(20.0, 0.0), PointerButton::Primary, 1);
+    h.run_steps(3);
+    typed(&mut h, "tomorrow");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(text(&mut h).contains(&format!("due: {}T10:30\n", day(1))));
+    // An empty property can become one.
+    let at = pos_of(&mut h, "next:") + 5;
+    set(&mut h, at);
+    key(&mut h, Modifiers::ALT, Key::D);
+    h.run_steps(3);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(text(&mut h).contains(&format!("next: {}\n---\nText", day(0))));
+    key(&mut h, Modifiers::ALT, Key::D);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Remove").click();
+    h.run_steps(3);
+    assert!(text(&mut h).contains("next: \n---\nText"));
+}
+
+#[test]
 fn text_moves_to_a_note_of_its_own() {
     let old = "First.\n\n## Soil\n\nWet and heavy.\n\n## End\n";
     let files = [("A.md", old), ("B.md", "[[A#Soil]]"), ("Empty.md", "")];

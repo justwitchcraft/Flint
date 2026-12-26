@@ -13,7 +13,8 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 ## Features
 
 - **Live editor:** text is formatted while you type, and Markdown symbols appear only next to the cursor
-- **Markdown:** tables, footnotes, highlights, callouts, properties, comments, colored code, math, images and embeds
+- **Markdown:** tables, footnotes, highlights, callouts, comments, colored code, math, images and embeds
+- **Properties:** lists, dates with a calendar, boxes to tick and links, right at the top of a note
 - **Diagrams:** Mermaid blocks are drawn while you write them, in the colors of your theme
 - **Tables:** edited in place, cell by cell, with columns that line themselves up
 - **Checklists:** click a box and the file updates

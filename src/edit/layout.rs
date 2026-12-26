@@ -11,6 +11,7 @@ use crate::diagram::{self, Diagram};
 use crate::images::Images;
 use crate::math::{self, Formula};
 use crate::md::Dest;
+use crate::props;
 use crate::render::is_image;
 use crate::tasks::{Sign, Ticking, When};
 use crate::theme::{self, Palette};
@@ -167,6 +168,8 @@ pub struct Laid {
     pub columns: Option<Arc<Vec<f32>>>,
     /// Name of a property, shown beside the first of its values.
     pub label: Option<String>,
+    /// Where a property is `true` or `false`, which is shown as a box.
+    pub switch: Option<(usize, bool)>,
 }
 
 /// Everything outside the note that its looks depend on.
@@ -204,12 +207,6 @@ pub fn mix(x: impl std::hash::Hash) -> u64 {
     let mut h = DefaultHasher::new();
     x.hash(&mut h);
     h.finish()
-}
-
-/// Length of the name in a `name: value` line of the front matter.
-pub fn property(s: &str) -> Option<usize> {
-    let plain = !s.starts_with([' ', '\t', '-', '#']);
-    s.find(':').filter(|k| plain && (s.len() == k + 1 || s[k + 1..].starts_with(' ')))
 }
 
 pub fn heading_scale(level: u8) -> f32 {
@@ -311,7 +308,7 @@ fn format(s: Style, b: &Base, p: &Palette) -> TextFormat {
         _ if b.done => p.faint,
         _ if has(shown::LATE) => p.red,
         _ if has(shown::SOON) => p.accent,
-        _ if has(shown::DATE) => p.muted,
+        _ if has(shown::DATE) && !has(shown::VALUE) => p.muted,
         _ => b.color,
     };
     let small = has(shown::SUB | shown::SUP);
@@ -1138,78 +1135,135 @@ impl Layouter<'_, '_> {
         }
         let mut laid = Laid { middle: base.row / 2.0, ..Default::default() };
         let blank = |x: usize, k: usize| line(x)[k + 1..].trim().is_empty();
-        let owner = (block.start + 1..=i).rev().find_map(|x| Some((x, property(line(x))?)));
+        let owner = (block.start + 1..=i).rev().find_map(|x| Some((x, props::name(line(x))?)));
         let name = owner.map_or("", |(x, k)| &line(x)[..k]);
-        let tags = matches!(name, "tags" | "tag");
-        let mut from = 0;
-        if let Some(k) = property(body) {
+        let writing =
+            |x: usize| self.env.look == Look::Live && self.at(self.model.lines[x].range());
+        let mut from = props::start(body);
+        if let Some(k) = props::name(body) {
             // A list shows its name beside the first item instead of above it.
             let list = i + 1 < block.end && line(i + 1).trim_start().starts_with("- ");
-            if !live && list && blank(i, k) {
+            if list && blank(i, k) && !writing(i) {
                 return Laid::default();
             }
             let muted = Base { color: self.env.palette.muted, ..base };
             let name = Shown::plain(&body[..k], 0, 0);
             laid.frags.push(self.frag(name, &muted, Vec2::ZERO, values - 10.0));
-            from = k + 1 + (body.len() - k - 1 - body[k + 1..].trim_start().len());
-        } else if let Some(rest) = body.trim_start().strip_prefix("- ") {
+        } else {
             // The dash of a list stays out of the way until the cursor is at it.
-            let at = body.len() - rest.len();
-            if !self.points.iter().any(|x| l.start <= *x && *x < l.start + at) {
-                from = at;
+            if self.points.iter().any(|x| l.start <= *x && *x < l.start + from) {
+                from = 0;
             }
-            if !live && owner.is_some_and(|(x, k)| x + 1 == i && blank(x, k)) {
+            if owner.is_some_and(|(x, k)| x + 1 == i && blank(x, k) && !writing(x)) {
                 laid.label = Some(name.to_owned());
             }
         }
         let value = &body[from..];
+        let start = l.start + from;
         let mut s = Shown::default();
         if from > 0 && laid.frags.is_empty() {
             s = Shown::hidden(0, from);
         }
-        if value.contains("[[") {
-            let elems = inline::parse(value, &self.model.refs);
-            let base = l.start + from;
-            let open: Vec<bool> =
-                elems.iter().map(|e| self.at(base + e.range.start..base + e.range.end)).collect();
+        let near = self.env.look == Look::Live && self.at(start..start + value.len());
+        let tags = props::has_tags(name);
+        let items = props::items(body, tags);
+        let switch = match &items[..] {
+            [props::Item { value: props::Value::Switch(on), whole, .. }] => {
+                Some((whole.start, *on))
+            }
+            _ => None,
+        };
+        if let Some(switch) = switch.filter(|_| !near) {
+            laid.switch = Some(switch);
+            s.hide(from, value.len());
+        } else {
+            let elems = self.values(value, from, &items, tags);
+            let open: Vec<bool> = elems
+                .iter()
+                .map(|e| {
+                    let r = start + e.range.start..start + e.range.end;
+                    // Brackets and quotes come and go together.
+                    if e.inner.is_empty() { near } else { self.at(r) }
+                })
+                .collect();
             let is = |e: &Elem| elems.iter().position(|x| x == e).is_some_and(|i| open[i]);
             s = shown::show(s, value, &elems, 0..value.len(), from, self.env.look, is);
             self.links(&mut s, &elems, laid.frags.len(), &mut laid.links, &open);
-        } else {
-            let mut at = from;
-            let list = value.trim_start().starts_with('[');
-            let sign = |c: char| c == ',' || list && matches!(c, '[' | ']');
-            for part in value.split_inclusive(sign) {
-                let word = part.strip_suffix(sign).unwrap_or(part);
-                let lead = word.len() - word.trim_start().len();
-                s.add(&word[..lead], at, lead, 0);
-                let style = if tags && !word.trim().is_empty() { shown::TAG } else { 0 };
-                let start = s.text.len();
-                s.add(&word[lead..], at + lead, word.len() - lead, style);
-                if style != 0 {
-                    let name = word.trim().trim_matches(['"', '\'', '#']).to_owned();
-                    let range = start..s.text.len();
-                    let frag = laid.frags.len();
-                    laid.links.push(Link { frag, range, dest: Dest::Tag(name), open: live });
-                }
-                let end = &part[word.len()..];
-                let shown = match end {
-                    // Between tags, the space is enough.
-                    "," if tags && !live => " ",
-                    "[" | "]" if !live => "",
-                    _ => end,
-                };
-                s.add(shown, at + word.len(), end.len(), if live { shown::FAINT } else { 0 });
-                at += part.len();
-            }
-            if value.is_empty() {
-                s.add("", from, 0, 0);
-            }
         }
         let frag = self.frag(s, &base, vec2(values, 0.0), right - values);
         laid.height = frag.size.y.max(base.row);
         laid.frags.push(frag);
         laid
+    }
+
+    /// What there is in the values of a property, which begin at `from` in their line.
+    fn values(&self, text: &str, from: usize, items: &[props::Item], tags: bool) -> Vec<Elem> {
+        let today = self.env.ticking.today;
+        let near = |r: &Range<usize>| r.start - from..r.end - from;
+        let mut out = Vec::new();
+        let mut add = |kind, range: Range<usize>, inner, shown| {
+            if !range.is_empty() {
+                out.push(Elem { kind, range, inner, shown });
+            }
+        };
+        let mut last = 0;
+        for item in items {
+            let (whole, inner) = (near(&item.whole), near(&item.inner));
+            // Brackets, and what is between the values.
+            let gap = &text[last..whole.start];
+            for (k, c) in gap.char_indices().filter(|(_, c)| "[,".contains(*c)) {
+                let at = last + k..last + k + 1;
+                // Between tags, the space is enough.
+                match c {
+                    ',' if !tags => {}
+                    ',' => add(Kind::Escape, at.clone(), at, Some(" ".to_owned())),
+                    _ => add(Kind::Escape, at.clone(), at.start..at.start, None),
+                }
+            }
+            last = whole.end;
+            for quote in [whole.start..inner.start, inner.end..whole.end] {
+                let at = quote.start;
+                add(Kind::Escape, quote, at..at, None);
+            }
+            let word = &text[inner.clone()];
+            match &item.value {
+                _ if tags => {
+                    let name = word.trim_start_matches('#').to_owned();
+                    add(Kind::Tag(name), inner.clone(), inner, None);
+                }
+                props::Value::Day(day) => {
+                    let mut shown = date::format(&date::noon(*day), "ddd, D MMM YYYY");
+                    if *day == today {
+                        shown = "Today".to_owned();
+                    }
+                    if let Some(time) = word.get(11..) {
+                        shown = format!("{shown}, {time}");
+                    }
+                    let shown = Some(format!("{}{shown}", icon::CALENDAR_BLANK));
+                    let kind = Kind::Day { when: When::Due, day: *day, tone: shown::VALUE };
+                    add(kind, inner.clone(), inner, shown);
+                }
+                props::Value::Web(url) => {
+                    add(Kind::Url(url.clone()), inner.clone(), inner, None);
+                }
+                _ if word.contains("[[") => {
+                    for e in inline::parse(word, &self.model.refs) {
+                        let to = |r: Range<usize>| inner.start + r.start..inner.start + r.end;
+                        if matches!(e.kind, Kind::Link(_))
+                            && word[e.range.clone()].starts_with("[[")
+                        {
+                            add(e.kind, to(e.range), to(e.inner), e.shown);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(k) = text[last..].find(']') {
+            let at = last + k;
+            add(Kind::Escape, at..at + 1, at..at, None);
+        }
+        out
     }
 
     /// The text of a table cell with formatting, and whether it is a heading.

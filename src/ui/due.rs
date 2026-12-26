@@ -7,6 +7,7 @@ use crate::buffer::{Change, Edit};
 use crate::date;
 use crate::edit::Asked;
 use crate::moves::Text;
+use crate::props;
 use crate::repeat::{COMMON, Rule};
 use crate::tasks::{self, Changes};
 use crate::theme::{self, Palette};
@@ -35,6 +36,8 @@ pub struct Due {
     day: NaiveDate,
     month: NaiveDate,
     typed: String,
+    /// Where the day is written, if this is not about a task but about a property.
+    property: Option<Range<usize>>,
     /// How often it comes back now.
     rule: Option<String>,
     /// Shows rules instead of days, with this one chosen.
@@ -83,11 +86,30 @@ impl App {
         Some((start..end, text[start..end].to_owned()))
     }
 
-    /// Asks for the day a task is due.
+    /// Whether a position is in the properties of a note.
+    fn in_properties(&self, path: &Path, at: usize) -> bool {
+        let text = match self.files.get(path) {
+            Some(f) => f.doc.text(),
+            None => self.vault.as_ref().and_then(|v| v.notes.get(path)).map_or("", |n| &n.text),
+        };
+        at < crate::md::front_matter(text).1
+    }
+
+    /// Asks for the day a task is due, or for the one in a property.
     pub fn pick_due(&mut self, asked: &Asked) {
         let Some((line, text)) = self.line_at(&asked.path, asked.at) else { return };
         let stamps = tasks::stamps(&text);
-        let known = stamps.iter().find(|s| s.when == tasks::When::Due).map(|s| s.day);
+        let mut known = stamps.iter().find(|s| s.when == tasks::When::Due).map(|s| s.day);
+        let mut property = None;
+        if self.in_properties(&asked.path, line.start) {
+            let found = props::day_at(&text, asked.at - line.start);
+            // A property that says something else already is left alone.
+            if found.is_none() && !props::is_empty(&text) {
+                return;
+            }
+            known = found.as_ref().map(|f| f.1);
+            property = Some(found.map_or(text.len()..text.len(), |f| f.0));
+        }
         let day = known.unwrap_or(Local::now().date_naive());
         let rule = tasks::rule_text(&text).map(str::to_lowercase);
         let mut due = Due {
@@ -99,6 +121,7 @@ impl App {
             day,
             month: month::first(day),
             typed: String::new(),
+            property,
             rule,
             rules: None,
             size: None,
@@ -178,7 +201,7 @@ impl App {
             }
         }
         let typed = due.typed.trim().to_lowercase();
-        let rule = Rule::read(&typed);
+        let rule = Rule::read(&typed).filter(|_| due.property.is_none());
         if key(Key::Enter) {
             done = match due.rules {
                 Some(at) => choices.get(at).cloned().map(Answer::Rule),
@@ -264,6 +287,7 @@ impl App {
                     let next = rule.as_ref().and_then(|r| r.next(due.day, due.day));
                     let begins = typed.len() > 1 && "every ".starts_with(&typed);
                     let begins = begins || typed.starts_with("every ");
+                    let begins = begins && due.property.is_none();
                     let (text, color) = match picked {
                         _ if next.is_some() => {
                             (next.map(|d| format!("Then on {}", day(d))), p.text)
@@ -287,6 +311,9 @@ impl App {
                         });
                     }
                 });
+                if due.property.is_some() {
+                    return;
+                }
                 ui.add_space(2.0);
                 let name = match &due.rule {
                     Some(rule) => date::capital(rule),
@@ -319,6 +346,16 @@ impl App {
         });
         if let Some(answer) = done {
             let changes = match answer {
+                Answer::Day(day) if let Some(place) = due.property.clone() => {
+                    let mut day = day.map_or(String::new(), |d| d.format("%Y-%m-%d").to_string());
+                    if due.text[..place.start].ends_with(':') {
+                        day.insert(0, ' ');
+                    }
+                    // The time belongs to the day.
+                    let end =
+                        if day.is_empty() { props::end(&due.text, place.end) } else { place.end };
+                    Some(vec![(place.start..end, day)])
+                }
                 Answer::Day(day) => tasks::set_due(&due.text, day).map(|c| vec![c]),
                 Answer::Rule(rule) => tasks::set_repeat(&due.text, rule.as_deref(), today),
             };

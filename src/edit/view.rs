@@ -15,6 +15,7 @@ use crate::code::{self, Carry};
 use crate::math::Formula;
 use crate::md::Dest;
 use crate::moves::Text;
+use crate::props;
 use crate::render::Action;
 use eframe::egui::{
     self, Galley, Id, Pos2, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2,
@@ -685,10 +686,17 @@ impl View {
                 }
                 Role::Callout => folded.contains(&i).hash(&mut h),
                 Role::Property => {
-                    if let Some(k) = layout::property(body) {
+                    let list = |i: usize| {
+                        let line = m.lines.get(i).map_or("", |l| &text[l.range()]);
+                        line.trim_start().starts_with("- ")
+                    };
+                    if let Some(k) = props::name(body) {
                         owner = &body[..k];
+                        list(i + 1).hash(&mut h);
                     }
-                    owner.hash(&mut h);
+                    // The first item of a list is beside its name.
+                    let above = i.checked_sub(1).is_some_and(list);
+                    (owner, above).hash(&mut h);
                 }
                 _ => {}
             }
@@ -771,7 +779,14 @@ impl View {
             // All of a formula or a diagram is either written or drawn.
             _ if m.stands(l.block) => (near.count() > 0).into(),
             Role::Code | Role::Html => 0,
-            Role::Fence | Role::Front | Role::Property => match near.count() {
+            Role::Property => {
+                // The name of a list is shown beside its first item, unless the cursor is there.
+                let above = i.checked_sub(1).map_or(0..0, |i| m.lines[i].range());
+                let above = self.points.iter().any(|p| above.start <= *p && *p <= above.end);
+                let here: Vec<_> = self.points.iter().filter(on_line).collect();
+                if here.is_empty() && !above { 0 } else { mix((here, above)) | 1 }
+            }
+            Role::Fence | Role::Front => match near.count() {
                 0 => 0,
                 _ => mix(self.points.iter().filter(on_line).collect::<Vec<_>>()) | 1,
             },

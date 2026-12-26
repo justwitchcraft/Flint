@@ -28,6 +28,8 @@ pub const DATE: Style = 1 << 14;
 /// Something that is late or matters most, and something for today or that matters more.
 pub const LATE: Style = 1 << 15;
 pub const SOON: Style = 1 << 16;
+/// A date that is not a remark, but what the line says.
+pub const VALUE: Style = 1 << 17;
 
 /// A stretch of source and the stretch of shown text it became. Positions are in bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,6 +141,11 @@ impl Shown {
         let mut s = Self::default();
         s.map.push(src, len, 0, false);
         s
+    }
+
+    /// Leaves out more of the source.
+    pub fn hide(&mut self, src: usize, len: usize) {
+        self.map.push(src, len, 0, false);
     }
 
     pub fn add(&mut self, text: &str, src: usize, len: usize, style: Style) {
