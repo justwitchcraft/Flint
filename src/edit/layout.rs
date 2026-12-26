@@ -183,7 +183,7 @@ impl Env<'_> {
     pub fn key(&self) -> u64 {
         let p = self.palette;
         let prose = (p.prose.font, p.prose.slant);
-        let looks = (self.size.to_bits(), p.dark, p.accent.to_array(), prose, self.look);
+        let looks = (self.size.to_bits(), p.dark, p.tone, p.accent.to_array(), prose, self.look);
         mix((looks, self.note, self.revision, self.ticking.today))
     }
 }

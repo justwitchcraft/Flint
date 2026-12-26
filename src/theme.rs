@@ -6,12 +6,14 @@ use eframe::egui::{
     Stroke, TextFormat,
     epaint::text::{LayoutJob, VariationCoords},
 };
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
     pub dark: bool,
+    pub tone: Tone,
     pub prose: Prose,
     /// Opacity of the window background, from 0 to 1.
     pub opacity: f32,
@@ -33,6 +35,18 @@ pub struct Palette {
     pub green: Color32,
     pub red: Color32,
     pub blue: Color32,
+}
+
+/// What white, grey and black look like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tone {
+    /// With a hint of the accent color.
+    #[default]
+    Neutral,
+    Warm,
+    Cool,
+    /// Really black or white.
+    Pure,
 }
 
 /// What the text of notes looks like.
@@ -73,10 +87,22 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 }
 
 impl Palette {
-    pub fn new(dark: bool, accent: [u8; 3], opacity: f32) -> Self {
+    pub fn new(dark: bool, accent: [u8; 3], opacity: f32, tone: Tone) -> Self {
         let raw = Color32::from_rgb(accent[0], accent[1], accent[2]);
-        let grey = |v: u8| mix(Color32::from_gray(v), raw, if dark { 0.045 } else { 0.03 });
-        let page = grey(if dark { 0x1b } else { 0xfc });
+        let (tint, amount) = match tone {
+            Tone::Neutral => (raw, if dark { 0.045 } else { 0.03 }),
+            Tone::Warm => (rgb(0xd08a40), if dark { 0.055 } else { 0.085 }),
+            Tone::Cool => (rgb(0x4682dc), if dark { 0.065 } else { 0.05 }),
+            Tone::Pure => (raw, 0.0),
+        };
+        let grey = |v: u8| mix(Color32::from_gray(v), tint, amount);
+        let pure = tone == Tone::Pure;
+        let page = grey(match (dark, pure) {
+            (true, false) => 0x1b,
+            (true, true) => 0x00,
+            (false, false) => 0xfc,
+            (false, true) => 0xff,
+        });
         // Any color can be picked, so shift it until text in that color is readable.
         let toward = if dark { Color32::WHITE } else { Color32::BLACK };
         let accent = (0..=20)
@@ -85,13 +111,14 @@ impl Palette {
             .unwrap_or(toward);
         let shared = Self {
             dark,
+            tone,
             prose: Prose::default(),
             opacity: opacity.clamp(0.0, 1.0),
-            base: grey(0x13),
+            base: grey(if pure { 0x00 } else { 0x13 }),
             page,
-            inset: grey(0x26),
-            hover: grey(0x2c),
-            line: grey(0x34),
+            inset: grey(if pure { 0x18 } else { 0x26 }),
+            hover: grey(if pure { 0x20 } else { 0x2c }),
+            line: grey(if pure { 0x2a } else { 0x34 }),
             text: grey(0xe4),
             muted: grey(0x9c),
             faint: grey(0x6a),
@@ -107,7 +134,7 @@ impl Palette {
             return shared;
         }
         Self {
-            base: grey(0xec),
+            base: grey(if pure { 0xf3 } else { 0xec }),
             inset: grey(0xf0),
             hover: grey(0xe2),
             line: grey(0xd8),
@@ -378,9 +405,13 @@ mod tests {
         let extremes = [[0, 0, 0], [255, 255, 255], [0, 0, 255], [255, 255, 0]];
         for accent in ACCENTS.iter().map(|a| a.1).chain(extremes) {
             for dark in [true, false] {
-                let p = Palette::new(dark, accent, 1.0);
-                assert!(contrast(p.accent, p.page) >= 4.5, "{accent:?}, dark: {dark}");
-                assert!(contrast(p.text, p.page) >= 7.0, "{accent:?}, dark: {dark}");
+                for tone in [Tone::Neutral, Tone::Warm, Tone::Cool, Tone::Pure] {
+                    let p = Palette::new(dark, accent, 1.0, tone);
+                    let about = format!("{accent:?}, dark: {dark}, {tone:?}");
+                    assert!(contrast(p.accent, p.page) >= 4.5, "{about}");
+                    assert!(contrast(p.text, p.page) >= 7.0, "{about}");
+                    assert!(contrast(p.muted, p.page) >= 4.5, "{about}");
+                }
             }
         }
     }

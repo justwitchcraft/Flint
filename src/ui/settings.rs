@@ -6,7 +6,7 @@ use crate::cmd::{self, COMMANDS, Cmd, Shortcut, also, shortcut_text};
 use crate::edit::{Env, Inner, Look, Output};
 use crate::fit::{GUESS, Query};
 use crate::fonts;
-use crate::theme::{self, Palette};
+use crate::theme::{self, Palette, Tone};
 use crate::vault::Vault;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Event, Key, Layout, Margin, Modifiers, Popup,
@@ -165,7 +165,8 @@ fn caps(ui: &Ui, p: &Palette, keys: &[&str], right: f32, y: f32, color: Color32)
 impl App {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         let p = self.palette;
-        let look = |c: &crate::config::Config| (c.dark, c.accent, c.opacity, c.zoom, c.fonts());
+        let look =
+            |c: &crate::config::Config| (c.dark, c.tone, c.accent, c.opacity, c.zoom, c.fonts());
         let before = look(&self.config);
         let height = HEIGHT.min(ui.ctx().content_rect().height() - 190.0).max(200.0);
         let parts = Rect::from_min_size(ui.cursor().min, vec2(170.0, height));
@@ -223,6 +224,29 @@ impl App {
             if choice(ui, &mut now, &all) {
                 c.follow = now.is_none();
                 c.dark = now.unwrap_or(c.dark);
+            }
+        });
+        setting(ui, &p, "Page color", "", |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let pure = if p.dark { "Black" } else { "White" };
+            let all = [Tone::Neutral, Tone::Warm, Tone::Cool, Tone::Pure];
+            for (tone, name) in all.into_iter().zip(["Neutral", "Warm", "Cool", pure]).rev() {
+                let on = c.tone == tone;
+                let (rect, r) = ui.allocate_exact_size(vec2(38.0, 26.0), Sense::click());
+                r.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
+                let look = Palette::new(c.dark, c.accent, 1.0, tone);
+                let edge = match () {
+                    _ if on => Stroke::new(1.5, p.accent),
+                    _ if r.hovered() => Stroke::new(1.5, p.faint),
+                    _ => Stroke::new(1.0, p.line),
+                };
+                let round = CornerRadius::same(7);
+                ui.painter().rect(rect, round, look.page, edge, egui::StrokeKind::Inside);
+                let font = theme::text(12.5, 550.0, false, look.text).font_id;
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Aa", font, look.text);
+                if r.on_hover_text(name).clicked() {
+                    c.tone = tone;
+                }
             }
         });
         setting(ui, &p, "Accent color", "Links, the cursor and whatever is chosen", |ui| {

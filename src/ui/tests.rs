@@ -1130,6 +1130,17 @@ fn appearance_settings_apply_and_survive_a_restart() {
     h.get_by_label("Moss").click();
     h.run_steps(3);
     assert_ne!(h.state().palette.accent, before);
+    // The page can be really black, and white with the other theme.
+    h.get_by_label("Black").click();
+    h.run_steps(3);
+    assert_eq!(h.state().palette.page, eframe::egui::Color32::BLACK);
+    h.get_by_label("Light").click();
+    h.run_steps(3);
+    assert_eq!(h.state().palette.page, eframe::egui::Color32::WHITE);
+    h.get_by_label("Warm").click();
+    h.run_steps(3);
+    let page = h.state().palette.page;
+    assert!(page.r() > page.b());
     h.state_mut().config.opacity = 0.5;
     h.state_mut().restyle(&ctx);
     assert!(h.state().palette.base_fill().a() < 140);
@@ -1137,6 +1148,7 @@ fn appearance_settings_apply_and_survive_a_restart() {
     h.state().config.save(&path).unwrap();
     let loaded = Config::load(&path);
     assert_eq!((loaded.accent, loaded.opacity), (h.state().config.accent, 0.5));
+    assert_eq!(loaded.tone, crate::theme::Tone::Warm);
 }
 
 #[test]

@@ -21,7 +21,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
 - **Finding things:** bookmarks, quick open, search in all notes with operators such as `tag:` and `line:`, find and replace, tags and outline
 - **At home in a vault:** daily notes, templates and attachments use the folders and date formats set in Obsidian
-- **Appearance:** light and dark themes, any accent color, the fonts you like, adjustable window opacity and blur
+- **Appearance:** light and dark themes with warm, cool or black pages, any accent color, the fonts you like, adjustable window opacity and blur
 - **Writing:** type `/` for a menu of blocks and `:tada` for an emoji, paste web pages as Markdown, plus several cursors, folding, autosave and templates
 - **Tasks:** one page with the tasks of all notes, by date or by note, with due dates (`@friday`) and tasks that come back (`@every 2 weeks`), in the notation of the Tasks plugin for Obsidian
 - **Days:** daily notes with a calendar that shows previews, and arrows from one day to the next

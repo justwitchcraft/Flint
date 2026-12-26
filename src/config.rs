@@ -1,7 +1,7 @@
 //! User settings, stored outside the vault so notes folders stay clean.
 
 use crate::edit::{Look, mix};
-use crate::theme::{Palette, Prose};
+use crate::theme::{Palette, Prose, Tone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -17,6 +17,7 @@ pub struct Config {
     pub follow: bool,
     pub dark: bool,
     pub accent: [u8; 3],
+    pub tone: Tone,
     /// Opacity of the window background, from 0.3 to 1.
     pub opacity: f32,
     /// Ask the desktop to blur what shows through the window.
@@ -73,6 +74,7 @@ impl Default for Config {
             follow: true,
             dark: true,
             accent: crate::theme::ACCENTS[0].1,
+            tone: Tone::default(),
             opacity: 1.0,
             blur: true,
             zoom: 1.0,
@@ -143,7 +145,7 @@ impl Config {
     /// All colors, and how text looks. `slant` is what installing the fonts returned.
     pub fn palette(&self, slant: bool) -> Palette {
         let prose = Prose { font: self.fonts(), slant };
-        Palette { prose, ..Palette::new(self.dark, self.accent, self.opacity) }
+        Palette { prose, ..Palette::new(self.dark, self.accent, self.opacity, self.tone) }
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {

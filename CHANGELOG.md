@@ -37,6 +37,7 @@
 - Several cursors: Ctrl+D selects the next occurrence, Alt+click adds a cursor.
 - Commands to move, duplicate and delete lines, and to turn lines into headings, lists, tasks and quotes.
 - Mermaid diagrams are drawn: flowcharts, sequences, classes, states, timelines, mind maps, charts and more, in the colors of the theme. While you write one, it is below its source, and a mistake says which line it is in. "Diagram" in the `/` menu starts one.
+- Page colors: neutral, warm, cool, and really black or white. Every accent color stays readable on all of them.
 - Choose the font for notes and the one for code: any that is installed, or Lora, which has serifs and comes with Flint. A sample in the settings shows the result, and the arrow keys try one font after another.
 - Settings are arranged in parts, and every shortcut can be changed there: click a command and press the new keys. Keys that something else had are taken from it, which can be undone.
 - Colors can be the same as those of the desktop, and change along with it. This is how new installations start.

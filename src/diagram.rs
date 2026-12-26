@@ -40,7 +40,7 @@ pub struct Style<'a> {
 impl Style<'_> {
     fn key(&self, source: &str) -> Key {
         let p = self.palette;
-        (source.to_owned(), mix((p.dark, p.accent.to_array(), self.size.to_bits())))
+        (source.to_owned(), mix((p.dark, p.tone, p.accent.to_array(), self.size.to_bits())))
     }
 }
 
@@ -446,7 +446,7 @@ mod tests {
     use super::*;
 
     fn palette() -> Palette {
-        Palette::new(true, crate::theme::ACCENTS[0].1, 1.0)
+        Palette::new(true, crate::theme::ACCENTS[0].1, 1.0, Default::default())
     }
 
     #[test]

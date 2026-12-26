@@ -87,7 +87,7 @@ fn pad_with(
         look,
         vault: Vault::open(&dir).unwrap(),
         images: Images::default(),
-        palette: Palette::new(dark, theme::ACCENTS[0].1, 1.0),
+        palette: Palette::new(dark, theme::ACCENTS[0].1, 1.0, Default::default()),
         actions: Vec::new(),
         ready: false,
         dir,
