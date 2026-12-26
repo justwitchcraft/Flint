@@ -26,6 +26,21 @@ const DOCUMENTS: &[&str] = &[
     "xz", "yaml", "yml", "zip",
 ];
 
+/// Lets what is printed appear in the terminal that Flint was started from. On Windows, programs
+/// with a window are not connected to it.
+pub fn use_terminal() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(process: u32) -> i32;
+        }
+        const PARENT: u32 = u32::MAX;
+        // SAFETY: This takes no pointers. Without a terminal it fails, and nothing is printed.
+        unsafe { AttachConsole(PARENT) };
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests only note what they would have opened.

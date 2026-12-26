@@ -68,7 +68,11 @@ fn main() -> eframe::Result {
     let paths = Paths::system();
     let config = paths.config.as_deref().map(Config::load).unwrap_or_default();
     let words: Vec<_> = std::env::args_os().skip(1).collect();
-    let start = match start::read(&words, &config.recent) {
+    let ask = start::read(&words, &config.recent);
+    if !matches!(ask, Ask::Open(_) | Ask::Capture) {
+        system::use_terminal();
+    }
+    let start = match ask {
         Ask::Open(start) => start,
         Ask::Add(text) => quietly(config, paths, |app| app.add_text(&text.unwrap_or_else(piped))),
         Ask::Task(text) => quietly(config, paths, |app| app.add_task(&text)),
