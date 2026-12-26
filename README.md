@@ -29,6 +29,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Writing:** type `/` for a menu of blocks and `:tada` for an emoji, paste web pages as Markdown, plus several cursors, folding, autosave and templates
 - **Tasks:** one page with the tasks of all notes, by date or by note, with due dates (`@friday`) and tasks that come back (`@every 2 weeks`), in the notation of the Tasks plugin for Obsidian
 - **Export:** a note as one web page with everything inside, as PDF, or copied with its formatting for mails and documents
+- **Quick capture:** a small window for a key of your desktop, and commands for the terminal, that write into today's note
 - **Days:** daily notes with a calendar that shows previews, and arrows from one day to the next
 
 ## Install
@@ -54,6 +55,12 @@ flint today                        # opens today's note
 ```
 
 A new daily note begins with its template, as in the app.
+
+`flint capture` asks for a line or a task in a small window and is gone again after Enter. Bind it to a key of your desktop, and there is a place for a thought wherever you are. On niri, for example:
+
+```kdl
+Mod+N { spawn-sh "~/.local/bin/flint capture"; }
+```
 
 ## Shortcuts
 

@@ -235,7 +235,9 @@ impl App {
 
     /// Writes a task into the note for new ones, which is created if it does not exist.
     pub fn add_task(&mut self, text: &str) -> bool {
-        let said = Said::new(text, Local::now().date_naive());
+        // A task is always one line.
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let said = Said::new(&text, Local::now().date_naive());
         if said.text.is_empty() {
             return false;
         }

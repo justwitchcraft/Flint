@@ -5,6 +5,7 @@ mod app;
 #[cfg(target_os = "linux")]
 mod blur;
 mod buffer;
+mod capture;
 mod clip;
 mod cmd;
 mod code;
@@ -45,6 +46,7 @@ mod watch;
 mod workspace;
 
 use app::App;
+use capture::Wish;
 use config::{Config, Paths};
 use eframe::egui::{Context, ViewportBuilder};
 use start::{Ask, Start};
@@ -61,6 +63,7 @@ fn main() -> eframe::Result {
         Ask::Open(start) => start,
         Ask::Add(text) => quietly(config, paths, |app| app.add_text(&text.unwrap_or_else(piped))),
         Ask::Task(text) => quietly(config, paths, |app| app.add_task(&text)),
+        Ask::Capture => return capture(config, paths),
         Ask::Help => {
             println!("{}", start::HELP);
             return Ok(());
@@ -104,6 +107,38 @@ fn piped() -> String {
     // Something that is not text cannot be part of a note.
     _ = input.read_to_string(&mut text);
     text
+}
+
+/// Asks for something to write down, and does so once the window is gone.
+fn capture(config: Config, paths: Paths) -> eframe::Result {
+    let draft = paths.state.as_ref().map(|dir| dir.join("draft.md"));
+    let left = draft.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let keep = move |text: &str| {
+        let Some(path) = &draft else { return };
+        if text.is_empty() {
+            _ = std::fs::remove_file(path);
+        } else {
+            _ = path.parent().map(std::fs::create_dir_all);
+            _ = std::fs::write(path, text);
+        }
+    };
+    let (text, task) = match capture::ask(&config, left)? {
+        Wish::Later(text) => {
+            keep(&text);
+            return Ok(());
+        }
+        Wish::Line(text) => (text, false),
+        Wish::Task(text) => (text, true),
+    };
+    // It is only forgotten once it is in a note.
+    keep(&text);
+    quietly(config, paths, |app| {
+        let done = if task { app.add_task(&text) } else { app.add_text(&text) };
+        if done {
+            keep("");
+        }
+        done
+    })
 }
 
 /// Changes notes without opening a window, and says what came out of it.

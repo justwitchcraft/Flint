@@ -10,6 +10,7 @@ Usage:
   flint today               Open today's note
   flint add [TEXT]          Write a line into today's note, or what is piped in
   flint task TEXT           Add a task, such as \"Call Ann @friday\"
+  flint capture             Ask for a line or task in a small window
 
 Without a folder, Flint uses the one that was open last. A note that belongs to a known folder,
 or to an Obsidian vault, opens there.";
@@ -34,6 +35,8 @@ pub enum Ask {
     /// Writes this into today's note without opening a window. Without a text it is piped in.
     Add(Option<String>),
     Task(String),
+    /// Asks for one of these in a small window.
+    Capture,
     Help,
     /// This cannot be done, and why.
     Refuse(String),
@@ -71,6 +74,7 @@ pub fn read(words: &[OsString], known: &[PathBuf]) -> Ask {
             return Ask::Refuse("What is the task? Try: flint task \"Call Ann @friday\"".into());
         }
         Some("task") => return Ask::Task(rest),
+        Some("capture") => return Ask::Capture,
         _ => {}
     }
     let path = Path::new(first);
@@ -149,6 +153,7 @@ mod tests {
         assert_eq!(ask(&["add"]), Ask::Add(None));
         assert_eq!(ask(&["task", "Call @friday"]), Ask::Task("Call @friday".into()));
         assert!(matches!(ask(&["task", " "]), Ask::Refuse(_)));
+        assert_eq!(ask(&["capture"]), Ask::Capture);
         assert_eq!(ask(&["today"]), Ask::Open(Start { today: true, ..Default::default() }));
     }
 

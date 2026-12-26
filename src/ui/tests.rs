@@ -924,6 +924,56 @@ fn a_card_shows_what_a_link_leads_to() {
 }
 
 #[test]
+fn a_small_window_asks_for_something_to_write_down() {
+    use crate::capture::{Capture, Wish};
+    let open = |draft: &str| {
+        let window = Capture::new(&Context::default(), &Config::default(), draft.into());
+        let (mut first, mut done) = (true, false);
+        let draw = move |ui: &mut eframe::egui::Ui, c: &mut Capture| {
+            if std::mem::take(&mut first) {
+                crate::theme::install_fonts(ui.ctx(), "", "");
+                crate::theme::apply(ui.ctx(), &Config::default().palette(false));
+                return;
+            }
+            // Nothing happens any more once it is closed.
+            done = done || c.draw(ui);
+        };
+        let size = vec2(580.0, 128.0) + vec2(16.0, 16.0);
+        let mut h = Harness::builder().with_size(size).build_ui_state(draw, window);
+        h.run_steps(4);
+        h
+    };
+    let press = |h: &mut Harness<Capture>, m: Modifiers, k: Key| {
+        h.key_press_modifiers(m, k);
+        h.run_steps(2);
+    };
+    let wish = |h: &Harness<Capture>| h.state().wish.borrow().clone();
+    let mut h = open("");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    h.event(Event::Text("Buy soil".into()));
+    h.run_steps(2);
+    press(&mut h, Modifiers::SHIFT, Key::Enter);
+    h.event(Event::Text("and seeds @friday".into()));
+    h.run_steps(2);
+    let both = "Buy soil\nand seeds @friday".to_owned();
+    assert_eq!(wish(&h), Wish::Later(both.clone()), "closing the window loses nothing");
+    if let Ok(dir) = std::env::var("FLINT_SHOTS") {
+        h.render().unwrap().save(format!("{dir}/capture.png")).unwrap();
+    }
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(wish(&h), Wish::Line(both.clone()));
+    // What was left behind is there again, and typing replaces it.
+    let mut h = open(&both);
+    press(&mut h, CTRL, Key::Enter);
+    assert_eq!(wish(&h), Wish::Task(both.clone()));
+    let mut h = open(&both);
+    h.event(Event::Text("Call Ann".into()));
+    h.run_steps(2);
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(wish(&h), Wish::Later("Call Ann".into()));
+}
+
+#[test]
 fn one_note_opens_without_its_folder_becoming_a_vault() {
     let files = [
         (

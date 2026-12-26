@@ -8,8 +8,12 @@ Terminal=false
 Categories=Office;TextEditor;
 MimeType=inode/directory;text/markdown;
 StartupWMClass=flint
-Actions=today;
+Actions=today;capture;
 
 [Desktop Action today]
 Name=Today's Note
 Exec=flint today
+
+[Desktop Action capture]
+Name=Write Something Down
+Exec=flint capture

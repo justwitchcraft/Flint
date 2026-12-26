@@ -45,6 +45,7 @@ Items are checked off in the commit that finishes them.
 - [x] Tasks from all notes in one list
 - [x] Calendar for daily notes
 - [x] Bookmarks
+- [x] Quick capture into today's note, from the desktop and the terminal
 
 ## 5. Safety
 
