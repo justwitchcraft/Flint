@@ -65,6 +65,11 @@ impl Drag {
 }
 
 impl eframe::App for App {
+    /// Runs before every frame, and also if there are none, such as behind a locked screen.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.go_on(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let blur = self.config.blur && self.config.opacity < 1.0;
         if self.blurred != Some(blur)

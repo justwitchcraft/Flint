@@ -405,10 +405,6 @@ impl App {
         self.follow_scheme(ctx);
         self.spelling.update();
         self.now = ctx.input(|i| i.time);
-        self.keep_synced(ctx);
-        if let Some(wait) = self.save_due() {
-            ctx.request_repaint_after(wait);
-        }
         let mut done = Vec::new();
         let mut waits = |rx: &mpsc::Receiver<Outcome>| match rx.try_recv() {
             Ok(outcome) => {
@@ -432,6 +428,15 @@ impl App {
         self.attach_files(&dropped);
         let wait = self.look_for_changes(ctx);
         ctx.request_repaint_after(wait);
+    }
+
+    /// What cannot wait until somebody looks at the window again: saving what was written, and
+    /// syncing it.
+    pub fn go_on(&mut self, ctx: &egui::Context) {
+        self.keep_synced(ctx);
+        if let Some(wait) = self.save_due() {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     /// Takes over what other programs changed. Returns how long to wait until the next look.

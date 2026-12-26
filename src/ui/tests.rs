@@ -61,6 +61,7 @@ fn begin(config: Config, paths: Paths, start: Start) -> Ui {
                     crate::theme::apply(ui.ctx(), &app.palette);
                     return; // Fonts become available on the next frame.
                 }
+                app.go_on(ui.ctx());
                 app.draw(ui)
             },
             app,
@@ -423,6 +424,20 @@ fn outside_changes_are_never_overwritten() {
     assert!(h.state_mut().save_all());
     assert_eq!(read(&d, "A.md"), "mine own old");
     assert_eq!(fs::read(d.0.join("Notes/A (other version) 1.md")).unwrap(), old);
+}
+
+#[test]
+fn what_was_written_is_saved_behind_a_locked_screen() {
+    let (d, mut h) = harness("locked", &[("A.md", "old")], Look::Live);
+    typed(&mut h, "new ");
+    // Nothing is drawn from here on.
+    let (ctx, start) = (h.ctx.clone(), Instant::now());
+    let mut frame = eframe::Frame::_new_kittest();
+    while read(&d, "A.md") == "old" && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+        eframe::App::logic(h.state_mut(), &ctx, &mut frame);
+    }
+    assert_eq!(read(&d, "A.md"), "new old");
 }
 
 #[test]
