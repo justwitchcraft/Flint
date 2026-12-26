@@ -155,6 +155,8 @@ fn blocks() -> Vec<(Item, &'static str)> {
     let now = |pattern| crate::date::format(&chrono::Local::now(), pattern);
     let (date, time) = (now("YYYY-MM-DD"), now("HH:mm"));
     let (grid, at) = table::blank(3, 2);
+    let diagram = "```mermaid\nflowchart LR\n    Start --> End\n```";
+    let at_name = diagram.len() - "\n```".len();
     vec![
         (item(icon::TEXT_H_ONE, "Heading 1", Put::Turn(Turn::Heading(1))), "h1 title"),
         (item(icon::TEXT_H_TWO, "Heading 2", Put::Turn(Turn::Heading(2))), "h2"),
@@ -173,6 +175,10 @@ fn blocks() -> Vec<(Item, &'static str)> {
         (item(icon::LINK, "Link to a note", Put::Run(Cmd::Link)), "wikilink"),
         (item(icon::IMAGE, "Picture or file", Put::Run(Cmd::Attach)), "image attachment pdf"),
         (item(icon::FUNCTION, "Math block", Put::Block("$$\n\n$$".into(), 3)), "latex formula"),
+        (
+            item(icon::FLOW_ARROW, "Diagram", Put::Block(diagram.into(), at_name)),
+            "mermaid flowchart",
+        ),
         (item(icon::CALENDAR_CHECK, "Due date", Put::Run(Cmd::Due)), "deadline task"),
         (item(icon::ARROWS_CLOCKWISE, "Repeat", Put::Run(Cmd::Repeat)), "recurring task every"),
         (item(icon::SMILEY, "Emoji", Put::Emojis), "smiley face icon"),

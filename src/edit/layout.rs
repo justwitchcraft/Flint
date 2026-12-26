@@ -6,6 +6,7 @@ use super::shown::{self, Look, Map, Shown, Style};
 use super::table::cell_text;
 use crate::code::{self, Carry};
 use crate::date;
+use crate::diagram::{self, Diagram};
 use crate::math::{self, Formula};
 use crate::md::Dest;
 use crate::render::{Images, is_image};
@@ -132,6 +133,8 @@ pub struct Laid {
     /// Notes shown inside this one, below the text.
     pub embeds: Vec<(Dest, String)>,
     pub height: f32,
+    /// How much of the height is a picture instead of the source, or below it.
+    pub below: f32,
     /// Left edge of the text.
     pub inset: f32,
     /// Middle of the first row, where bullets go.
@@ -511,6 +514,9 @@ impl Layouter<'_, '_> {
                 self.inline(i, inset, right, top)
             }
             Role::Blank => self.blank(l, inset, right, top),
+            Role::Fence | Role::Code if self.model.draws(l.block) => {
+                self.diagram(i, inset, right, top)
+            }
             Role::Fence | Role::Code => self.code(i, inset, right, top),
             Role::TableHead | Role::TableRule | Role::TableRow => self.row(i, inset, right, top),
             Role::Front | Role::Property => self.property(i, right),
@@ -914,6 +920,65 @@ impl Layouter<'_, '_> {
             self.sheet(&mut laid, m, right, old);
         }
         laid.height += space;
+        laid
+    }
+
+    /// A line of a diagram, which works like a formula with lines of its own.
+    fn diagram(&mut self, i: usize, inset: f32, right: f32, top: f32) -> Laid {
+        let l = &self.model.lines[i];
+        let lines = self.model.blocks[l.block].lines.clone();
+        let (start, end) =
+            (self.model.lines[lines.start].start, self.model.lines[lines.end - 1].end);
+        let open = self.env.look == Look::Live && self.at(start..end);
+        let Some(source) = self.model.diagram(self.text, l.block) else {
+            return self.code(i, inset, right, top);
+        };
+        let (palette, size) = (self.env.palette, (self.env.size * 0.92).round());
+        let style = diagram::Style { palette, size, room: (right - inset).max(40.0) };
+        let drawn = self.env.images.diagrams.get(self.ui.ctx(), &source, style);
+        let space = (self.env.size * 0.6).round();
+        if !open && !matches!(drawn, Diagram::Wrong(_)) {
+            let hidden = Shown::hidden(l.content - l.start, l.end - l.content);
+            let frag = self.frag(hidden, &self.mono(), vec2(inset, top), right - inset);
+            let mut laid = Laid { frags: vec![frag], inset, ..Default::default() };
+            if i == lines.start {
+                laid.height = top + space;
+                match drawn {
+                    Diagram::Ready(picture) => self.sheet(&mut laid, picture, right, false),
+                    // Its source is as good a guess as any for how high it will be.
+                    _ => laid.height += self.mono().row * lines.len() as f32,
+                }
+                laid.height += space;
+                laid.middle = laid.height / 2.0;
+                laid.below = laid.height;
+            }
+            return laid;
+        }
+        let mut laid = self.code(i, inset, right, top);
+        if i + 1 < lines.end {
+            return laid;
+        }
+        // While it is being written, the diagram is below its source.
+        let source = laid.height;
+        let good = self.good.as_ref().filter(|g| open && g.0 == start).map(|g| g.1.clone());
+        let (picture, old) = match drawn {
+            Diagram::Ready(m) => {
+                *self.good = Some((start, m.clone()));
+                (Some(m), false)
+            }
+            Diagram::Soon => (good, false),
+            Diagram::Wrong(e) => {
+                laid.mistake = Some((e, laid.height + 6.0));
+                laid.height += (self.env.size * 1.5).round() + 6.0;
+                (good, true)
+            }
+        };
+        if let Some(m) = picture {
+            laid.height += space;
+            self.sheet(&mut laid, m, right, old);
+            laid.height += space;
+        }
+        laid.below = laid.height - source;
         laid
     }
 

@@ -583,15 +583,16 @@ impl View {
         for f in &mut self.folds {
             *f = m.lines[m.line_of(*f)].start;
         }
-        let key = (cx.doc.version(), looks, mix(&self.folds));
+        let news = cx.env.images.diagrams.news(cx.ui.ctx());
+        let key = (cx.doc.version(), looks, mix((&self.folds, news)));
         if self.geo.key != key || self.geo.slots.is_empty() {
             self.geo.key = key;
             self.geo.width = width;
-            self.index(cx, looks);
+            self.index(cx, looks, news);
         }
     }
 
-    fn index(&mut self, cx: &Cx, looks: u64) {
+    fn index(&mut self, cx: &Cx, looks: u64, news: u64) {
         let (text, m) = (cx.doc.text(), cx.doc.model());
         let mut hidden = vec![false; m.lines.len()];
         self.folds.retain(|f| {
@@ -624,7 +625,11 @@ impl View {
                     (q.base, kind, q.lines.start == i, q.lines.end == i + 1).hash(&mut h);
                 }
             }
-            if l.inline() || l.table() || l.role == Role::Math {
+            let draws = m.draws(l.block);
+            if draws {
+                news.hash(&mut h);
+            }
+            if l.inline() || l.table() || l.role == Role::Math || draws {
                 if !span.0.contains(&i) {
                     let lines = m.span(i);
                     let (a, b) = (m.lines[lines.start].start, m.lines[lines.end - 1].end);
@@ -737,9 +742,9 @@ impl View {
         let area = m.lines[lines.start].start..m.lines[lines.end - 1].end + 1;
         let near = self.points.iter().filter(|p| area.contains(*p));
         match l.role {
+            // All of a formula or a diagram is either written or drawn.
+            _ if l.role == Role::Math || m.draws(l.block) => (near.count() > 0).into(),
             Role::Code | Role::Html => 0,
-            // All of a formula is either written or typeset.
-            Role::Math => (near.count() > 0).into(),
             Role::Fence | Role::Front | Role::Property => match near.count() {
                 0 => 0,
                 _ => mix(self.points.iter().filter(on_line).collect::<Vec<_>>()) | 1,

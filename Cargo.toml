@@ -9,13 +9,16 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }
 eframe = "0.38"
 egui-phosphor = "0.15"
+egui_system_font_provider = "0.38"
 emojis = "0.9.1"
 htmd = "0.8.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 katex-native = "0.1.1"
+mermaid-svg = "0.8"
 notify = "9"
 pulldown-cmark = "0.13"
 regex = "1"
+resvg = { version = "0.51", default-features = false, features = ["raster-images", "text"] }
 rfd = "0.18"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

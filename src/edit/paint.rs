@@ -243,11 +243,15 @@ impl View {
             match &block.kind {
                 BlockKind::Code { lang } => {
                     done = l.block;
-                    painter.rect_filled(
-                        rect.shrink2(vec2(0.0, 1.0)),
-                        CornerRadius::same(9),
-                        p.inset,
-                    );
+                    // A diagram takes the place of its first line, or is below the last one.
+                    let drawn = *i == block.lines.start && laid.below > 0.0;
+                    let last = lines.iter().find(|x| x.0 + 1 == block.lines.end);
+                    let mut rect = rect;
+                    rect.max.y -= last.filter(|_| !drawn).map_or(0.0, |x| x.1.below);
+                    if !drawn {
+                        let rect = rect.shrink2(vec2(0.0, 1.0));
+                        painter.rect_filled(rect, CornerRadius::same(9), p.inset);
+                    }
                     let first = m.lines[block.lines.start];
                     if first.role != Role::Fence {
                         continue;
@@ -258,7 +262,7 @@ impl View {
                         .points
                         .iter()
                         .any(|x| first.start <= *x && *x <= m.lines[block.lines.end - 1].end);
-                    if !raw && !lang.is_empty() {
+                    if !raw && !drawn && !lang.is_empty() {
                         let font = FontId::proportional(cx.env.size * 0.72);
                         let at = pos2(rect.left() + PAD, rect.top() + height / 2.0 + 2.0);
                         painter.text(at, Align2::LEFT_CENTER, lang, font, p.faint);

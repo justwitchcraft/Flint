@@ -12,6 +12,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 
 - **Live editor:** text is formatted while you type, and Markdown symbols appear only next to the cursor
 - **Markdown:** tables, footnotes, highlights, callouts, properties, comments, colored code, math, images and embeds
+- **Diagrams:** Mermaid blocks are drawn while you write them, in the colors of your theme
 - **Tables:** edited in place, cell by cell, with columns that line themselves up
 - **Checklists:** click a box and the file updates
 - **Links:** `[[wikilinks]]` with suggestions, previews under the pointer, embeds, backlinks, and link updates when you rename or move notes, files and folders
@@ -82,7 +83,7 @@ Click a link to follow it. Ctrl+click opens it in a new tab.
 
 Background blur depends on the desktop. It works where `ext-background-effect` or the KDE blur protocol is available, such as niri 26.04 and Plasma.
 
-Mermaid diagrams appear as source. There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
+There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
 
 ## Development
 
@@ -100,6 +101,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/edit/` | The editor: blocks, inline formatting, layout, commands and input |
 | `src/render.rs` | Images, and what clicks on links ask for |
 | `src/math.rs` | Typeset formulas |
+| `src/diagram.rs`, `src/svg.rs` | Mermaid diagrams, and drawings in SVG |
 | `src/tasks.rs`, `src/repeat.rs` | Tasks of all notes, their dates, and how often they come back |
 | `src/search.rs` | Search in all notes, its query language and snippets |
 | `src/system.rs` | Opening files with other applications |

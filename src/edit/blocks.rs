@@ -204,6 +204,22 @@ impl Model {
             .then(|| tex.to_owned())
     }
 
+    /// The source of the diagram in a code block, once the block has an end.
+    pub fn diagram(&self, text: &str, block: usize) -> Option<String> {
+        let lines = &self.lines[self.blocks[block].lines.clone()];
+        let code = lines.iter().filter(|l| l.role == Role::Code);
+        let source = code.map(|l| &text[l.content..l.end]).collect::<Vec<_>>().join("\n");
+        (self.draws(block) && !source.trim().is_empty()).then_some(source)
+    }
+
+    /// True for blocks that can be shown as a diagram.
+    pub fn draws(&self, block: usize) -> bool {
+        let b = &self.blocks[block];
+        let closed = b.lines.len() > 2 && self.lines[b.lines.end - 1].role == Role::Fence;
+        matches!(&b.kind, BlockKind::Code { lang } if lang.eq_ignore_ascii_case("mermaid"))
+            && closed
+    }
+
     /// The callout whose title is on `line`.
     pub fn callout(&self, line: usize) -> Option<&Callout> {
         self.quotes[self.lines[line].quote].callout.as_ref()

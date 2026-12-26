@@ -80,6 +80,19 @@ const LANGS: &[Lang] = &[
             void while yield",
     },
     Lang {
+        names: "mermaid",
+        line: &["%%"],
+        long: &[],
+        quotes: "\"",
+        words: "accDescr accTitle activate actor alt and architecture-beta as autonumber \
+            block-beta box branch C4Context checkout cherry-pick class classDef classDiagram \
+            click commit critical dateFormat deactivate direction else end erDiagram flowchart \
+            gantt gitGraph graph journey kanban linkStyle loop merge mindmap namespace note opt \
+            packet-beta par participant pie quadrantChart radar-beta rect requirementDiagram \
+            sankey-beta section sequenceDiagram state stateDiagram stateDiagram-v2 style subgraph \
+            timeline title treemap-beta xychart-beta",
+    },
+    Lang {
         names: "json jsonc json5",
         line: &["//"],
         long: &[C_COMMENT],

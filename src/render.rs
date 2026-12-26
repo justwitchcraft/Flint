@@ -1,5 +1,6 @@
 //! Pictures, and what clicks on links ask for.
 
+use crate::diagram::Diagrams;
 use crate::math::Formulas;
 use crate::vault::is_note;
 use eframe::egui::{self, TextureHandle};
@@ -18,6 +19,7 @@ pub enum Action {
 pub struct Images {
     files: HashMap<PathBuf, Option<TextureHandle>>,
     pub formulas: Formulas,
+    pub diagrams: Diagrams,
 }
 
 impl Images {

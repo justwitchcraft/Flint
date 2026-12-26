@@ -568,3 +568,148 @@ fn moving_through_a_formula_block() {
     let back: Vec<usize> = (0..12).rev().collect();
     assert_eq!(walk(&mut h, 12, Key::ArrowLeft, 12), back);
 }
+
+const FLOW: &str = "flowchart LR
+    A[Idea] --> B{Worth it?}
+    B -->|Yes| C(Write it down)
+    B -->|No| D[Forget it]
+    C --> E[(Vault)]
+    subgraph Later
+        E --> F([Read again 🎉])
+        F -.-> C
+    end";
+
+const TALK: &str = "sequenceDiagram
+    participant U as User
+    participant F as Flint
+    participant D as Disk
+    U->>F: types a word
+    F-->>U: shows it at once
+    Note over F: waits a second
+    F->>+D: saves the note
+    alt it worked
+        D-->>F: ok
+    else disk is full
+        D-->>-F: error
+    end";
+
+/// Diagrams with everything that has a color of its own.
+const DIAGRAMS: [(&str, &str); 16] = [
+    (
+        "own",
+        "flowchart LR\n A[Pink] --> B[Dark]:::own --> C{Plain}\n style A fill:#f9f,stroke:#333\n classDef own fill:#222,stroke:#f00,color:#fff",
+    ),
+    ("paper", "%%{init: {'theme': 'forest'}}%%\nflowchart LR\n A[Forest] --> B[Tree]"),
+    ("flow", FLOW),
+    ("talk", TALK),
+    (
+        "class",
+        "classDiagram\n class Note {\n  +String title\n  +save() bool\n }\n Vault \"1\" *-- \"many\" Note : holds\n Note <|-- DailyNote",
+    ),
+    (
+        "state",
+        "stateDiagram-v2\n [*] --> Clean\n Clean --> Dirty: edit\n Dirty --> Saving: after a second\n Saving --> Clean: written\n Clean --> [*]\n note right of Dirty: not saved yet",
+    ),
+    (
+        "er",
+        "erDiagram\n CUSTOMER ||--o{ ORDER : places\n ORDER ||--|{ LINE-ITEM : contains\n CUSTOMER {\n  string name\n  string email\n }",
+    ),
+    (
+        "gantt",
+        "gantt\n title Garden\n dateFormat YYYY-MM-DD\n section Beds\n Dig :done, a1, 2026-03-01, 5d\n Compost :active, a2, after a1, 3d\n section Plants\n Sow :crit, 2026-03-10, 2d\n Water :7d",
+    ),
+    (
+        "pie",
+        "pie title Pets\n \"Dogs\" : 38\n \"Cats\" : 25\n \"Rats\" : 15\n \"Fish\" : 9\n \"Birds\" : 5",
+    ),
+    (
+        "mind",
+        "mindmap\n root((Flint))\n  Writing\n   Live editor\n   Tables\n  Finding\n   Search\n   Graph",
+    ),
+    (
+        "git",
+        "gitGraph\n commit\n branch develop\n commit\n checkout main\n commit tag: \"v1\"\n merge develop",
+    ),
+    (
+        "time",
+        "timeline\n title Flint\n 2025 : Idea\n 2026 : First version : Live editor\n 2027 : Phones",
+    ),
+    (
+        "quadrant",
+        "quadrantChart\n title Reach\n x-axis Low --> High\n y-axis Cheap --> Dear\n quadrant-1 Now\n quadrant-2 Later\n A: [0.3, 0.6]\n B: [0.7, 0.3]",
+    ),
+    (
+        "xy",
+        "xychart-beta\n title Sales\n x-axis [jan, feb, mar, apr]\n y-axis Money 0 --> 100\n bar [20, 45, 70, 90]\n line [10, 50, 60, 95]",
+    ),
+    (
+        "journey",
+        "journey\n title My day\n section Work\n  Coffee: 5: Me\n  Meeting: 2: Me, Boss\n section Home\n  Read: 5: Me",
+    ),
+    ("kanban", "kanban\n todo[To do]\n  a[Water the plants]\n done[Done]\n  b[Buy seeds]"),
+];
+
+#[test]
+fn diagrams_are_drawn_and_can_be_edited() {
+    let text = format!(
+        "Before\n\n```mermaid\n{FLOW}\n```\n\nBetween\n\n> [!tip] Inside\n> ```mermaid\n> graph LR\n>   A --> B\n> ```\n\nAfter"
+    );
+    let mut h = pad("diagram", &text, Look::Live);
+    h.run_steps(4);
+    shot(&mut h, "diagram-dark");
+    let mut light = pad_with("diagram-light", &text, Look::Read, false, vec2(900.0, 700.0));
+    light.run_steps(4);
+    shot(&mut light, "diagram-light");
+    // Without a cursor the source takes no space, and with one it is above the picture.
+    let height = |h: &Harness<'static, Pad>| h.state().view.text_height();
+    let closed = height(&h);
+    focus(&mut h, text.find("Idea").unwrap() + 3);
+    h.key_press(Key::ArrowRight);
+    h.run_steps(2);
+    let open = height(&h);
+    assert!(open > closed + 200.0, "{open} {closed}");
+    typed(&mut h, "s");
+    shot(&mut h, "diagram-open");
+    assert!((height(&h) - open).abs() < 60.0);
+    // A mistake is explained, and the last good picture stays.
+    typed(&mut h, "] ((");
+    shot(&mut h, "diagram-mistake");
+    assert!(height(&h) > open);
+    focus(&mut h, 0);
+    shot(&mut h, "diagram-wrong");
+}
+
+#[test]
+fn all_kinds_of_diagrams_can_be_drawn() {
+    for dark in [true, false] {
+        for (name, source) in DIAGRAMS {
+            let text = format!("```mermaid\n{source}\n```\n");
+            let mut h =
+                pad_with(&format!("kind-{name}"), &text, Look::Read, dark, vec2(900.0, 640.0));
+            h.run_steps(2);
+            let p = h.state();
+            let style = crate::diagram::Style { palette: &p.palette, size: 15.0, room: 720.0 };
+            let drawn = p.images.diagrams.get(&h.ctx, source, style);
+            if let crate::diagram::Diagram::Wrong(e) = drawn {
+                panic!("{name}: {e}");
+            }
+            shot(&mut h, &format!("kind-{name}-{}", if dark { "dark" } else { "light" }));
+        }
+    }
+}
+
+#[test]
+fn moving_through_a_diagram() {
+    let text = "a\n\n```mermaid\npie\n \"b\" : 1\n```\n\nc";
+    let mut h = pad("diagram-move", text, Look::Live);
+    focus(&mut h, 0);
+    let walk: Vec<usize> = (0..7)
+        .map(|_| {
+            h.key_press(Key::ArrowDown);
+            h.run_steps(2);
+            let at = h.state().view.sels[0].head;
+            text[..at].matches('\n').count()
+        })
+        .collect();
+    assert_eq!(walk, [1, 2, 3, 4, 5, 6, 7]);
+}

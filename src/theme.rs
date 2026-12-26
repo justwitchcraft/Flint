@@ -51,7 +51,8 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     a.lerp_to_gamma(b, t)
 }
 
-fn contrast(a: Color32, b: Color32) -> f32 {
+/// How well a text in one color can be read on the other. From 4.5 on it is fine.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
     let luminance = |c: Color32| {
         let c = egui::Rgba::from(c);
         0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
@@ -181,7 +182,19 @@ pub fn append(job: &mut LayoutJob, text: &str, gap: f32, format: TextFormat) {
     add(from..text.len(), &format);
 }
 
-const INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
+pub const INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
+pub const INTER_ITALIC: &[u8] = include_bytes!("../assets/fonts/Inter-Italic.ttf");
+pub const EMOJI: &[u8] = include_bytes!("../assets/fonts/Twemoji.ttf");
+
+/// The font for code, which is the one that comes with egui.
+pub fn mono_font() -> &'static [u8] {
+    static FONT: LazyLock<Vec<u8>> = LazyLock::new(|| {
+        let fonts = FontDefinitions::default();
+        let name = fonts.families.get(&FontFamily::Monospace).and_then(|f| f.first());
+        name.and_then(|n| fonts.font_data.get(n)).map_or(INTER.to_vec(), |f| f.bytes().to_vec())
+    });
+    &FONT
+}
 
 /// The font of the text, for what is not drawn by the user interface.
 pub fn inter() -> &'static ttf_parser::Face<'static> {
@@ -193,7 +206,7 @@ pub fn inter() -> &'static ttf_parser::Face<'static> {
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let inter = FontData::from_static(INTER);
-    let italic = FontData::from_static(include_bytes!("../assets/fonts/Inter-Italic.ttf"));
+    let italic = FontData::from_static(INTER_ITALIC);
     fonts.font_data.insert("inter".into(), inter.into());
     fonts.font_data.insert("inter-italic".into(), italic.into());
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
@@ -207,7 +220,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     let icons = vec!["phosphor".into(), "emoji".into()];
     fonts.families.insert(FontFamily::Name("icons".into()), icons);
     // Many systems have no emoji of their own, and signs of tasks are emoji, too.
-    let emoji = FontData::from_static(include_bytes!("../assets/fonts/Twemoji.ttf"));
+    let emoji = FontData::from_static(EMOJI);
     fonts.font_data.insert("emoji".into(), emoji.into());
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         // The first font has the letters and digits.

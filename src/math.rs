@@ -150,6 +150,12 @@ pub struct Formula {
 }
 
 impl Formula {
+    /// A picture of something else that is placed like a formula.
+    pub fn picture(texture: TextureHandle, size: Vec2) -> Self {
+        let (up, width) = (size.y, size.x);
+        Self { texture, size, margin: Vec2::ZERO, up, down: 0.0, width, tag: None }
+    }
+
     pub fn height(&self) -> f32 {
         self.up + self.down
     }

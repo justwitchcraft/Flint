@@ -54,7 +54,7 @@ Items are checked off in the commit that finishes them.
 - [x] Paste images into the vault
 - [x] Shortcuts that can be changed
 - [x] Typeset math
-- [ ] Mermaid diagrams
+- [x] Mermaid diagrams
 - [ ] Export to HTML
 
 ## Rules that do not change
