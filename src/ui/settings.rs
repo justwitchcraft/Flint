@@ -94,8 +94,10 @@ fn setting(ui: &mut Ui, p: &Palette, name: &str, about: &str, control: impl FnOn
     ui.painter().galley(at, title, p.text);
     let room = Rect::from_min_max(pos2(rect.right() - 260.0, rect.top()), rect.max);
     let layout = Layout::right_to_left(Align::Center);
-    ui.scope_builder(UiBuilder::new().max_rect(room).layout(layout), control);
-    ui.add_space(12.0);
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(room).layout(layout));
+    control(&mut inner);
+    let more = inner.min_rect().bottom() - rect.bottom();
+    ui.add_space(12.0 + more.max(0.0));
 }
 
 /// Something that is either on or off.

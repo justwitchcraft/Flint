@@ -24,8 +24,17 @@ use crate::ui::search::Search;
 use crate::ui::settings::Settings;
 use crate::ui::viewer::Viewer;
 use crate::ui::{
-    Links, Outline, card::Cards, complete::Complete, due::Due, files::Tree, find::Find,
-    history::Past, month, pick::Picks, tasks::Tasks,
+    Links, Outline,
+    card::Cards,
+    complete::Complete,
+    dock::{Dock, Edge},
+    due::Due,
+    files::Tree,
+    find::Find,
+    history::Past,
+    month,
+    pick::Picks,
+    tasks::Tasks,
 };
 use crate::vault::{Vault, is_note, name, stem};
 use crate::watch::Watch;
@@ -92,6 +101,7 @@ pub struct App {
     pub web: Web,
     pub images: Images,
     pub side: Side,
+    pub dock: Dock,
     pub expanded: HashSet<PathBuf>,
     pub tree: Tree,
     pub bookmarks: Vec<Bookmark>,
@@ -220,6 +230,7 @@ impl App {
             web: Web::default(),
             images: Images::default(),
             side: Side::Files,
+            dock: Dock::default(),
             expanded: HashSet::new(),
             tree: Tree::default(),
             bookmarks: Vec::new(),
@@ -1066,7 +1077,7 @@ impl App {
                 self.restyle(ctx);
             }
             Cmd::Search => {
-                self.config.left = true;
+                self.show_panel(Edge::Left);
                 self.side = Side::Search;
                 self.search.focus = true;
             }
@@ -1089,8 +1100,10 @@ impl App {
                 }
             }
             Cmd::Calendar => {
-                self.config.calendar = !(self.config.calendar && self.config.left);
-                self.config.left |= self.config.calendar;
+                self.config.calendar = !(self.config.calendar && self.panel_shown(Edge::Left));
+                if self.config.calendar {
+                    self.show_panel(Edge::Left);
+                }
             }
             Cmd::Graph | Cmd::Tasks => {
                 let page = if cmd == Cmd::Graph { Page::Graph } else { Page::Tasks };
@@ -1248,11 +1261,13 @@ impl App {
             Cmd::Attach => self.pick(ctx, |dialog| {
                 Outcome::Files(dialog.set_title("Insert a picture or file").pick_files())
             }),
-            Cmd::LeftPanel => self.config.left = !self.config.left,
-            Cmd::RightPanel => self.config.right = !self.config.right,
+            Cmd::LeftPanel => self.toggle_panel(Edge::Left),
+            Cmd::RightPanel => self.toggle_panel(Edge::Right),
             Cmd::Map => {
-                self.config.map = !(self.config.map && self.config.right);
-                self.config.right |= self.config.map;
+                self.config.map = !(self.config.map && self.panel_shown(Edge::Right));
+                if self.config.map {
+                    self.show_panel(Edge::Right);
+                }
             }
             Cmd::Theme => {
                 (self.config.follow, self.config.dark) = (false, !self.config.dark);

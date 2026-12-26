@@ -237,7 +237,7 @@ fn search_leads_to_every_place_with_the_keyboard() {
     typed(&mut h, "rose");
     let found = &h.state().search.list.found;
     assert_eq!(found.iter().map(|f| f.count).collect::<Vec<_>>(), [0, 3], "names come first");
-    h.get_by_label("3 places in 2 notes");
+    h.get_by_label("3 in 2 notes");
     h.get_by_label("first rose");
     // The third row is the first place in the second note.
     for _ in 0..3 {
@@ -1655,6 +1655,65 @@ fn commands_from_the_list_lead_to_where_they_should() {
     run(&mut h, "show or hide the calendar");
     typed(&mut h, "x");
     assert_eq!(text(&mut h), "xtwo");
+}
+
+#[test]
+fn panels_lie_over_the_note_in_a_narrow_window() {
+    use super::dock::Edge;
+    let files = [("A.md", "# One\ntext [[B]]\n"), ("B.md", "# Two\nsoil\n")];
+    let (_d, mut h) = harness("narrow", &files, Look::Live);
+    let ctx = h.ctx.clone();
+    let docked = |h: &Ui| (h.state().docked(Edge::Left), h.state().docked(Edge::Right));
+    let shown = |h: &Ui| (h.state().panel_shown(Edge::Left), h.state().panel_shown(Edge::Right));
+    let resize = |h: &mut Ui, width: f32| {
+        h.set_size(vec2(width, 780.0));
+        h.run_steps(3);
+    };
+    assert_eq!(docked(&h), (true, true));
+    // The one at the right goes first, and nothing in the settings changes.
+    resize(&mut h, 880.0);
+    assert_eq!(docked(&h), (true, false));
+    resize(&mut h, 620.0);
+    assert_eq!(docked(&h), (false, false));
+    assert!(h.state().config.left && h.state().config.right);
+    // A panel that is asked for lies over the note, and leaves once a note was chosen.
+    h.get_by_label("Show left panel").click();
+    h.run_steps(12);
+    assert_eq!(shown(&h), (true, false));
+    h.get_by_role_and_label(Role::ListItem, "B").click();
+    h.run_steps(12);
+    assert_eq!((current(&h).as_str(), shown(&h)), ("B.md", (false, false)));
+    // Escape first empties the search, then goes back to writing.
+    h.state_mut().run(Cmd::Search, &ctx);
+    h.run_steps(12);
+    typed(&mut h, "soil");
+    assert_eq!(h.state().search.query, "soil");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!((h.state().search.query.as_str(), shown(&h)), ("", (true, false)));
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(12);
+    assert_eq!(shown(&h), (false, false));
+    typed(&mut h, "x");
+    assert_eq!(text(&mut h), "x# Two\nsoil\n");
+    // So does a click beside it.
+    h.state_mut().run(Cmd::RightPanel, &ctx);
+    h.run_steps(12);
+    assert_eq!(shown(&h), (false, true));
+    shot(&mut h, "narrow");
+    click(&mut h, pos2(200.0, 600.0), PointerButton::Primary, 1);
+    assert_eq!(shown(&h), (false, false));
+    // With more room it stays in sight beside the note.
+    h.state_mut().run(Cmd::RightPanel, &ctx);
+    h.state_mut().config.right = false;
+    h.run_steps(12);
+    resize(&mut h, 1200.0);
+    assert_eq!(docked(&h), (true, true));
+    // Several panes need more room than one.
+    resize(&mut h, 980.0);
+    assert_eq!(docked(&h), (true, true));
+    h.state_mut().run(Cmd::Split, &ctx);
+    h.run_steps(3);
+    assert_eq!(docked(&h), (true, false));
 }
 
 #[test]

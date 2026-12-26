@@ -32,8 +32,10 @@ use std::time::{Duration, Instant};
 
 /// Room above the title.
 const TOP: f32 = 30.0;
-/// Least room beside the text, where heading marks and fold arrows go.
+/// Least room beside the text, where heading marks and fold arrows go, and what is left of it on
+/// narrow pages.
 const SIDE: f32 = 52.0;
+const SIDE_NARROW: f32 = 30.0;
 /// Time spent per frame on measuring lines that are not visible yet.
 const SPARE: Duration = Duration::from_millis(2);
 /// Seconds a jump to another place takes.
@@ -299,6 +301,11 @@ pub(super) fn frag_at(laid: &Laid, at: usize) -> Option<usize> {
         s.start.saturating_sub(at).max(at.saturating_sub(s.end))
     };
     (0..laid.frags.len()).rev().min_by_key(gap)
+}
+
+/// The room beside the text of a page. Usually it is `most`.
+pub fn side(page: f32, most: f32) -> f32 {
+    ((page - 240.0) * 0.2).clamp(SIDE_NARROW, most)
 }
 
 impl View {
@@ -937,7 +944,8 @@ impl View {
         header: impl FnOnce(&mut Ui),
     ) -> Output {
         let mut out = Output::default();
-        let width = env.line_width.min(view.width() - 2.0 * SIDE).max(140.0).round();
+        let width =
+            env.line_width.min(view.width() - 2.0 * side(view.width(), SIDE)).max(140.0).round();
         let left = (view.left() + (view.width() - width) / 2.0).round();
         let head = TOP + self.header;
         let focused = |ui: &Ui, id: Id| ui.memory(|m| m.has_focus(id));

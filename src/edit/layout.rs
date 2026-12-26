@@ -29,7 +29,7 @@ pub const QUOTE: f32 = 18.0;
 pub const PAD: f32 = 14.0;
 /// Room above the title and below the text of a callout.
 pub const CALLOUT: f32 = 9.0;
-/// Column in which the values of properties start.
+/// Column in which the values of properties start, unless there is little room.
 const VALUES: f32 = 130.0;
 /// Space around the text of a table cell.
 const CELL: Vec2 = vec2(12.0, 7.0);
@@ -1083,6 +1083,7 @@ impl Layouter<'_, '_> {
     fn property(&self, i: usize, right: f32) -> Laid {
         let size = self.env.size * 0.92;
         let base = Base { size, row: (size * 1.6).round(), ..self.base() };
+        let values = VALUES.min((right * 0.36).round());
         let line = |x: usize| self.src(self.model.lines[x].range());
         let l = &self.model.lines[i];
         let block = self.model.blocks[l.block].lines.clone();
@@ -1116,7 +1117,7 @@ impl Layouter<'_, '_> {
             }
             let muted = Base { color: self.env.palette.muted, ..base };
             let name = Shown::plain(&body[..k], 0, 0);
-            laid.frags.push(self.frag(name, &muted, Vec2::ZERO, VALUES - 10.0));
+            laid.frags.push(self.frag(name, &muted, Vec2::ZERO, values - 10.0));
             from = k + 1 + (body.len() - k - 1 - body[k + 1..].trim_start().len());
         } else if let Some(rest) = body.trim_start().strip_prefix("- ") {
             // The dash of a list stays out of the way until the cursor is at it.
@@ -1172,7 +1173,7 @@ impl Layouter<'_, '_> {
                 s.add("", from, 0, 0);
             }
         }
-        let frag = self.frag(s, &base, vec2(VALUES, 0.0), right - VALUES);
+        let frag = self.frag(s, &base, vec2(values, 0.0), right - values);
         laid.height = frag.size.y.max(base.row);
         laid.frags.push(frag);
         laid

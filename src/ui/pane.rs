@@ -2,6 +2,7 @@
 
 use super::bookmarks::Bookmark;
 use super::card::Over;
+use super::dock::Edge;
 use super::files::{REFUSED, clean_name};
 use super::menu::{entry, export_menu};
 use super::{BAR, Drag, job};
@@ -42,6 +43,11 @@ enum Act {
     Run(Cmd),
 }
 
+/// Size of a title, relative to the text of the note. Narrow pages have no room for large ones.
+pub(super) fn title_size(page: f32) -> f32 {
+    2.0 * ((page - 40.0) / 340.0).clamp(0.75, 1.0)
+}
+
 /// Whether something is dragged to where it opens beside the page.
 fn at_side(page: Rect, pos: Pos2) -> bool {
     pos.x > page.right() - (page.width() * 0.25).min(180.0)
@@ -64,8 +70,8 @@ impl App {
     pub(super) fn panes(&mut self, ui: &mut Ui) {
         let mut area = ui.max_rect();
         // Leave some room at the edges of the window, unless a panel is there.
-        area.min.x += if self.config.left { 0.0 } else { GAP };
-        area.max.x -= if self.config.right { 0.0 } else { GAP };
+        area.min.x += if self.docked(Edge::Left) { 0.0 } else { GAP };
+        area.max.x -= if self.docked(Edge::Right) { 0.0 } else { GAP };
         area.max.y -= GAP;
         let n = self.panes.len();
         let room = area.width() - GAP * (n - 1) as f32;
@@ -193,18 +199,18 @@ impl App {
     /// The tabs of a pane and the buttons beside them.
     fn strip(&mut self, ui: &mut Ui, i: usize, bar: Rect) -> Option<Act> {
         let mut act = None;
-        if i == 0 && !self.config.left {
+        if i == 0 && !self.docked(Edge::Left) {
             ui.add_space(4.0);
             if self.panel_button(ui, "Show left panel", false).clicked() {
-                self.config.left = true;
+                self.show_panel(Edge::Left);
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if i + 1 == self.panes.len() && !self.config.right {
+            if i + 1 == self.panes.len() && !self.docked(Edge::Right) {
                 self.window_buttons(ui);
                 ui.add_space(8.0);
                 if self.panel_button(ui, "Show right panel", true).clicked() {
-                    self.config.right = true;
+                    self.show_panel(Edge::Right);
                 }
             }
             let look = self.panes[i].tab().filter(|t| t.page.note().is_some()).map(|t| t.look);
@@ -219,7 +225,8 @@ impl App {
             }
             let history = |back| self.panes[i].tab().is_some_and(|t| t.has_history(back));
             let (back, forward) = (history(true), history(false));
-            if back || forward {
+            // Where there is little room, the tabs need it more.
+            if (back || forward) && bar.width() > 400.0 {
                 for (cmd, glyph, tip, on) in [
                     (Cmd::Forward, icon::ARROW_RIGHT, "Forward", forward),
                     (Cmd::Back, icon::ARROW_LEFT, "Back", back),
@@ -526,7 +533,7 @@ impl App {
             path,
             edited: &mut tab.title,
             focus: if front { &mut self.focus_title } else { &mut None },
-            size: self.config.font_size * 2.0,
+            size: self.config.font_size * title_size(page.width()),
             palette: &p,
             locked: tab.look == Look::Read,
             down: false,

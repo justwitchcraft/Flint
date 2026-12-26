@@ -239,7 +239,7 @@ impl App {
 
     /// Goes to the file tree, so that it can be used with the keyboard.
     pub fn enter_tree(&mut self) {
-        self.config.left = true;
+        self.show_panel(super::dock::Edge::Left);
         self.side = crate::app::Side::Files;
         self.tree.at = self.current().map(Path::to_owned).or(self.tree.at.take());
         self.tree.follow = true;

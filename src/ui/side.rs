@@ -2,6 +2,7 @@
 
 use super::bookmarks::Bookmark;
 use super::card::Over;
+use super::dock::Edge;
 use super::month::{self, Field, Marks, Month};
 use super::search::{Clicked, List, Mark, Style, within};
 use super::{BAR, job, many};
@@ -33,7 +34,7 @@ impl App {
         let bar = top(ui);
         self.bar(ui, bar, |app, ui| {
             if app.panel_button(ui, "Hide left panel", false).clicked() {
-                app.config.left = false;
+                app.hide_panel(Edge::Left);
             }
             for (side, glyph, tip) in [
                 (Side::Files, icon::FOLDER_SIMPLE, "Files".to_owned()),
@@ -169,7 +170,7 @@ impl App {
                 app.window_buttons(ui);
                 ui.add_space(8.0);
                 if app.panel_button(ui, "Hide right panel", true).clicked() {
-                    app.config.right = false;
+                    app.hide_panel(Edge::Right);
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let on = app.config.map;

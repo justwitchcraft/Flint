@@ -416,7 +416,7 @@ impl App {
     pub fn search_for(&mut self, query: impl Into<String>) {
         self.search.query = query.into();
         self.side = crate::app::Side::Search;
-        self.config.left = true;
+        self.show_panel(super::dock::Edge::Left);
     }
 
     /// Runs the query again if it or the notes changed.
@@ -528,20 +528,32 @@ impl App {
     /// How much was found, and how the results are sorted.
     fn search_summary(&mut self, ui: &mut Ui) {
         let p = self.palette;
-        ui.horizontal(|ui| {
+        let row = vec2(ui.available_width(), 28.0);
+        ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             let s = &self.search;
             let found = &s.list.found;
             let (notes, count) = (found.len(), found.iter().map(|f| f.count).sum());
             let more = if found.iter().any(|f| f.more) { "Over " } else { "" };
+            let long = format!("{more}{} in {}", many(count, "place"), many(notes, "note"));
             let text = match &s.error {
                 Some(_) => "Incomplete expression".to_owned(),
                 None if notes == 0 => "Nothing found".to_owned(),
                 None if count == 0 => many(notes, "note"),
-                None => format!("{more}{} in {}", many(count, "place"), many(notes, "note")),
+                None => long.clone(),
             };
             ui.add_space(4.0);
-            let r = ui.add(Label::new(RichText::new(text).size(12.0).color(p.faint)).truncate());
+            // The buttons need their room.
+            let size = vec2(ui.available_width() - 126.0, 28.0);
+            let font = egui::FontId::proportional(12.0);
+            let galley = ui.painter().layout_no_wrap(text.clone(), font.clone(), p.faint);
+            let short = text == long && galley.size().x > size.x;
+            let text =
+                if short { format!("{more}{count} in {}", many(notes, "note")) } else { text };
+            let text = Label::new(RichText::new(text).font(font).color(p.faint)).truncate();
+            let left = Layout::left_to_right(Align::Center);
+            let r = ui.allocate_ui_with_layout(size, left, |ui| ui.add(text)).inner;
+            let r = if short { r.on_hover_text(long) } else { r };
             if let Some(e) = &s.error {
                 r.on_hover_text(e);
             }

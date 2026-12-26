@@ -3,6 +3,7 @@
 pub mod bookmarks;
 pub mod card;
 pub mod complete;
+pub mod dock;
 pub mod due;
 pub mod files;
 pub mod find;
@@ -28,8 +29,7 @@ use crate::system;
 use crate::theme;
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, CornerRadius, CursorIcon, Frame, Layout, Margin,
-    Panel, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, ViewportCommand,
-    vec2,
+    Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, ViewportCommand, vec2,
 };
 use egui_phosphor::regular as icon;
 use std::path::PathBuf;
@@ -120,25 +120,9 @@ impl App {
             return;
         }
         let base = self.palette.base_fill();
-        let side =
-            Frame::new().fill(base).inner_margin(Margin { left: 10, right: 10, top: 0, bottom: 8 });
-        if self.config.left {
-            Panel::left("left")
-                .frame(side)
-                .default_size(250.0)
-                .size_range(210.0..=480.0)
-                .show_separator_line(false)
-                .show(ui, |ui| self.left(ui));
-        }
-        if self.config.right {
-            Panel::right("right")
-                .frame(side)
-                .default_size(240.0)
-                .size_range(190.0..=460.0)
-                .show_separator_line(false)
-                .show(ui, |ui| self.right(ui));
-        }
+        self.docked_panels(ui);
         CentralPanel::default().frame(Frame::new().fill(base)).show(ui, |ui| self.panes(ui));
+        self.floating_panels(&ctx);
         self.card(&ctx);
         self.due(&ctx);
         self.overlays(&ctx);

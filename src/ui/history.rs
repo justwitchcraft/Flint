@@ -120,7 +120,7 @@ impl App {
         self.past.chosen = self.past.chosen.min(n - 1);
         let height = (ui.ctx().content_rect().height() - 260.0).clamp(160.0, 520.0);
         ui.horizontal_top(|ui| {
-            let list = vec2(230.0, height);
+            let list = vec2((ui.available_width() * 0.27).clamp(130.0, 230.0), height);
             ui.allocate_ui_with_layout(list, Layout::top_down(Align::Min), |ui| {
                 ui.set_min_size(list);
                 self.past_list(ui, trash, down || up);
@@ -203,10 +203,12 @@ impl App {
         let p = self.palette;
         let trash = *overlay == Overlay::Trash;
         let whole = self.past.whole || trash;
+        let tight = !trash && ui.available_width() < 480.0;
         let frame =
             Frame::new().fill(p.inset).corner_radius(8).inner_margin(Margin::symmetric(14, 10));
         frame.show(ui, |ui| {
-            let size = vec2(ui.available_width(), height - 62.0);
+            // The buttons below need two rows if there is little room.
+            let size = vec2(ui.available_width(), height - if tight { 96.0 } else { 62.0 });
             ui.set_min_size(size);
             let area = ScrollArea::vertical().id_salt(("past", self.past.chosen, whole));
             area.max_height(size.y).auto_shrink(false).show(ui, |ui| {
@@ -227,6 +229,13 @@ impl App {
             });
         });
         ui.add_space(8.0);
+        let views = |app: &mut Self, ui: &mut Ui| {
+            ui.selectable_value(&mut app.past.whole, false, "Changes since then");
+            ui.selectable_value(&mut app.past.whole, true, "Whole text");
+        };
+        if tight {
+            ui.horizontal(|ui| views(self, ui));
+        }
         ui.horizontal(|ui| {
             let main = |text: &str| {
                 let text = RichText::new(text).color(p.page);
@@ -241,10 +250,13 @@ impl App {
                         ui.copy_text(self.past.text.clone());
                         self.say("Copied");
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.selectable_value(&mut self.past.whole, true, "Whole text");
-                        ui.selectable_value(&mut self.past.whole, false, "Changes since then");
-                    });
+                    if !tight {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let size = vec2(210.0, ui.available_height());
+                            let row = Layout::left_to_right(Align::Center);
+                            ui.allocate_ui_with_layout(size, row, |ui| views(self, ui));
+                        });
+                    }
                 }
                 _ => {
                     let i = self.past.chosen;

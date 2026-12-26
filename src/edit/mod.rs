@@ -19,7 +19,7 @@ pub use {
     layout::{Env, brief, mix, sign_icon},
     paint::{callout_icon, capitalize, checkbox},
     shown::Look,
-    view::{Asked, Output, Place, View},
+    view::{Asked, Output, Place, View, side},
 };
 
 use blocks::Role;

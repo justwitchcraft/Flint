@@ -321,6 +321,7 @@ impl App {
             self.focus = self.side();
         }
         self.focus_editor = true;
+        self.dock.leave();
         self.remember();
         let look = self.tab().map_or(self.config.look, |t| t.look);
         let pane = &mut self.panes[self.focus];

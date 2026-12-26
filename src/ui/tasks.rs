@@ -2,10 +2,11 @@
 
 use super::card::Over;
 use super::menu::entry;
+use super::pane::title_size;
 use super::{job, many};
 use crate::app::App;
 use crate::date;
-use crate::edit::{Asked, brief, checkbox, mix};
+use crate::edit::{Asked, brief, checkbox, mix, side};
 use crate::find::fold;
 use crate::moves::Text;
 use crate::render::Dest;
@@ -299,7 +300,8 @@ impl App {
             self.focus_editor = false;
         }
 
-        let width = self.config.line_width.min(page.width() - 2.0 * SIDE).max(120.0);
+        let width = self.config.line_width.min(page.width() - 2.0 * side(page.width(), SIDE));
+        let width = width.max(120.0);
         let left = (page.center().x - width / 2.0).round();
         let head = Rect::from_min_size(pos2(left, page.top() + TOP), vec2(width, 0.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(head).id_salt("tasks head"));
@@ -318,7 +320,7 @@ impl App {
     fn tasks_head(&mut self, ui: &mut Ui, front: bool) {
         let p = self.palette;
         let today = Local::now().date_naive();
-        let size = self.config.font_size * 2.0;
+        let size = self.config.font_size * title_size(ui.available_width());
         ui.add(Label::new(job("Tasks", size, 720.0, p.text)).selectable(false));
         ui.add_space(8.0);
         let mut add = false;
@@ -375,7 +377,8 @@ impl App {
             self.find_tasks();
         }
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        let row = vec2(ui.available_width(), 22.0);
+        ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
             self.tasks.arrange(self.config.tasks_by_note, today);
             let (open, done) = self.tasks.counts;
             let name = |name: &str, n| format!("{name} {n}");
@@ -386,7 +389,7 @@ impl App {
                 self.tasks.just.clear();
                 self.tasks.shown = None;
             }
-            ui.add_space(26.0);
+            ui.add_space(if ui.available_width() < 280.0 { 8.0 } else { 26.0 });
             let by_note = self.config.tasks_by_note;
             let words = [("By date".to_owned(), !by_note), ("By note".to_owned(), by_note)];
             if let Some(i) = choice(ui, &p, &words) {
@@ -405,6 +408,8 @@ impl App {
                 }
                 let field = TextEdit::singleline(&mut self.tasks.filter)
                     .id(id)
+                    .font(egui::FontId::proportional(13.0))
+                    .align(Align2::LEFT_CENTER)
                     .margin(Margin::ZERO)
                     .hint_text(hint)
                     .frame(Frame::NONE)
