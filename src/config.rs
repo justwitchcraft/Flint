@@ -205,17 +205,26 @@ impl Paths {
     }
 
     pub fn system() -> Self {
-        let base = |name: &str, home: &str| {
-            std::env::var_os(name)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(home)))
+        let place =
+            |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        let base = |name: &str, windows: &str, mac: &str, other: &str| {
+            let home = || {
+                if cfg!(windows) {
+                    return place(windows);
+                }
+                Some(place("HOME")?.join(if cfg!(target_os = "macos") { mac } else { other }))
+            };
+            place(name).or_else(home)
         };
-        let config = base("XDG_CONFIG_HOME", ".config").map(|p| p.join("flint"));
+        const MAC: &str = "Library/Application Support";
+        let config = base("XDG_CONFIG_HOME", "APPDATA", MAC, ".config").map(|p| p.join("flint"));
+        let state = base("XDG_STATE_HOME", "LOCALAPPDATA", MAC, ".local/state");
         Self {
             dictionaries: crate::spell::folders(config.as_ref().map(|c| c.join("dictionaries"))),
             config: config.map(|c| c.join("config.json")),
-            state: base("XDG_STATE_HOME", ".local/state").map(|p| p.join("flint")),
+            // What was open lies beside the settings on a Mac, but not among them.
+            state: state
+                .map(|p| p.join(if cfg!(target_os = "macos") { "flint/state" } else { "flint" })),
         }
     }
 }
