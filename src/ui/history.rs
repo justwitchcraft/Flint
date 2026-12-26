@@ -415,7 +415,7 @@ fn changes(ui: &mut Ui, p: &Palette, lines: &[Line]) {
             if *changed {
                 f.background = color.gamma_multiply(0.28);
             }
-            job.append(text, 0.0, f);
+            theme::append(&mut job, text, 0.0, f);
         }
         if line.parts.is_empty() {
             job.append(" ", 0.0, format(color));

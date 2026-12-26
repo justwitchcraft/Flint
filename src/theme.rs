@@ -1,17 +1,12 @@
 //! Flint's look: quiet neutrals tinted by one accent the user picks, and the Inter typeface.
 
-use crate::math::Pen;
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
     Stroke, TextFormat,
-    epaint::text::{
-        GlyphBitmap, GlyphRasterizer, GlyphRasterizerRequest, RasterizedGlyph, VariationCoords,
-    },
-    vec2,
+    epaint::text::{LayoutJob, VariationCoords},
 };
-use egui_phosphor::regular as icon;
 use std::sync::LazyLock;
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -163,56 +158,27 @@ pub fn icons(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
 }
 
-/// Signs of tasks that the fonts lack, and the icons that are drawn for them.
-const SIGNS: [(char, &str); 16] = [
-    ('\u{1f4c5}', icon::CALENDAR_BLANK),
-    ('\u{1f4c6}', icon::CALENDAR_BLANK),
-    ('\u{1f5d3}', icon::CALENDAR_BLANK),
-    ('\u{23f3}', icon::HOURGLASS_MEDIUM),
-    ('\u{231b}', icon::HOURGLASS_MEDIUM),
-    ('\u{1f6eb}', icon::FLAG),
-    ('\u{2795}', icon::PLUS),
-    ('\u{2705}', icon::CHECK),
-    ('\u{274c}', icon::X),
-    ('\u{274e}', icon::X),
-    ('\u{1f53a}', icon::CARET_DOUBLE_UP),
-    ('\u{23eb}', icon::CARET_DOUBLE_UP),
-    ('\u{1f53c}', icon::CARET_UP),
-    ('\u{1f53d}', icon::CARET_DOWN),
-    ('\u{23ec}', icon::CARET_DOUBLE_DOWN),
-    ('\u{1f501}', icon::ARROWS_CLOCKWISE),
-];
-
-/// Draws a sign that no font has.
-fn sign(r: &GlyphRasterizerRequest) -> Option<RasterizedGlyph> {
-    static ICONS: LazyLock<Option<ttf_parser::Face<'static>>> = LazyLock::new(|| {
-        ttf_parser::Face::parse(egui_phosphor::Variant::Regular.font_bytes(), 0).ok()
-    });
-    let c = r.cluster.chars().next()?;
-    let icon = SIGNS.iter().find(|s| s.0 == c)?.1.chars().next()?;
-    let face = ICONS.as_ref()?;
-    let glyph = face.glyph_index(icon)?;
-    let scale = r.font_size_px / f32::from(face.units_per_em());
-    // Icons reach down to the lower end of the letters.
-    let (up, side) = (r.font_size_px * 0.87, r.font_size_px.ceil() as u32 + 2);
-    let mut pen = Pen {
-        path: PathBuilder::new(),
-        x: 1.0 + r.subpixel_offset_px,
-        y: 1.0 + r.font_size_px + f32::from(face.descender()) * scale,
-        scale: vec2(scale, scale),
+/// Adds a text to a job. A mark after a sign can ask for a picture of it, such as a red heart, but
+/// the first font that has the sign would draw it like a letter.
+pub fn append(job: &mut LayoutJob, text: &str, gap: f32, format: TextFormat) {
+    const PICTURE: char = '\u{fe0f}';
+    if !text.contains(PICTURE) {
+        return job.append(text, gap, format);
+    }
+    let mut picture = format.clone();
+    picture.font_id.family = FontFamily::Name("emoji".into());
+    let (mut from, mut gap) = (0, gap);
+    let mut add = |range: std::ops::Range<usize>, format: &TextFormat| {
+        if !range.is_empty() {
+            job.append(&text[range], std::mem::take(&mut gap), format.clone());
+        }
     };
-    face.outline_glyph(glyph, &mut pen)?;
-    let mut map = Pixmap::new(side, side)?;
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(255, 255, 255, 255);
-    let path = pen.path.finish()?;
-    map.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
-    let pixels = map.pixels().iter().map(|p| Color32::from_white_alpha(p.alpha())).collect();
-    let image = egui::ColorImage::new([side as usize; 2], pixels);
-    let offset_px = vec2(-1.0, -1.0 - up);
-    let bitmap = GlyphBitmap { image, offset_px, is_color: false };
-    let advance = f32::from(face.glyph_hor_advance(glyph)?) * scale;
-    Some(RasterizedGlyph { bitmap, advance_px: advance })
+    for (at, sign) in text.grapheme_indices(true).filter(|g| g.1.contains(PICTURE)) {
+        add(from..at, &format);
+        from = at + sign.len();
+        add(at..from, &picture);
+    }
+    add(from..text.len(), &format);
 }
 
 const INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
@@ -238,11 +204,19 @@ pub fn install_fonts(ctx: &egui::Context) {
         std::sync::Arc::make_mut(f).tweak.y_offset_factor -= 0.085;
     }
     fonts.families.insert(FontFamily::Name("icons".into()), vec!["phosphor".into()]);
+    // Many systems have no emoji of their own, and signs of tasks are emoji, too.
+    let emoji = FontData::from_static(include_bytes!("../assets/fonts/Twemoji.ttf"));
+    fonts.font_data.insert("emoji".into(), emoji.into());
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        // The first font has the letters and digits.
+        fonts.families.entry(family).or_default().insert(1, "emoji".into());
+    }
+    let pictures = vec!["emoji".into(), "inter".into()];
+    fonts.families.insert(FontFamily::Name("emoji".into()), pictures);
     let mut family = fonts.families[&FontFamily::Proportional].clone();
     family.insert(0, "inter-italic".into());
     fonts.families.insert(FontFamily::Name("italic".into()), family);
     ctx.set_fonts(fonts);
-    ctx.add_glyph_rasterizer(GlyphRasterizer::new("flint signs", sign));
 }
 
 pub fn apply(ctx: &egui::Context, p: &Palette) {
@@ -296,6 +270,34 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marked_signs_become_pictures() {
+        let parts = |text: &str| {
+            let mut job = LayoutJob::default();
+            append(
+                &mut job,
+                text,
+                5.0,
+                TextFormat::simple(FontId::proportional(16.0), Color32::RED),
+            );
+            assert_eq!(job.text, text);
+            assert!(job.sections.iter().skip(1).all(|s| s.leading_space == 0.0));
+            let part = |s: &egui::text::LayoutSection| {
+                let picture = s.format.font_id.family == FontFamily::Name("emoji".into());
+                (text[s.byte_range.start.0..s.byte_range.end.0].to_owned(), picture)
+            };
+            job.sections.iter().map(part).collect::<Vec<_>>()
+        };
+        let part = |text: &str, picture| (text.to_owned(), picture);
+        assert_eq!(parts("a \u{2764} b"), [part("a \u{2764} b", false)]);
+        assert_eq!(
+            parts("a \u{2764}\u{fe0f} b"),
+            [part("a ", false), part("\u{2764}\u{fe0f}", true), part(" b", false)]
+        );
+        assert_eq!(parts("1\u{fe0f}\u{20e3}"), [part("1\u{fe0f}\u{20e3}", true)]);
+        assert_eq!(parts(""), [part("", false)]);
+    }
 
     #[test]
     fn every_accent_stays_readable() {

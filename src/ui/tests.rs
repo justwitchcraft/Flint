@@ -1722,6 +1722,18 @@ fn every_view_draws() {
     h.get_by_role_and_label(Role::Button, "Does not repeat").click();
     h.run_steps(4);
     shot(&mut h, "repeat");
+    let emoji = "# Party \u{1f389} for Zo\u{eb}\n\n\u{1f600} \u{1f44d}\u{1f3fd} \u{1f1f5}\u{1f1f1} \
+                 \u{1f469}\u{200d}\u{1f4bb} \u{2764}\u{fe0f} \u{2705} \u{274c} \u{23f3} 1\u{fe0f}\u{20e3} \
+                 \u{1f3f3}\u{fe0f}\u{200d}\u{1f308} \u{1f431} \u{1f355} 2026 \u{2192} \u{2713} \u{26a0}\u{fe0f}\n\n\
+                 - [ ] Cake \u{1f382} \u{1f4c5} 2026-12-24\n- `code \u{1f680} x`\n- **bold \u{1f525} text**\n\n\
+                 > [!tip] Idea \u{1f4a1}\n> quoted \u{1f338}\n";
+    fs::write(d.0.join("Notes/Party \u{1f389}.md"), emoji).unwrap();
+    h.state_mut().rescan();
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    h.state_mut().open_note(Path::new("Party \u{1f389}.md"), To::NewTab);
+    h.run_steps(5);
+    shot(&mut h, "emoji");
+    h.state_mut().open_note(Path::new("Tasks.md"), To::NewTab);
     key(&mut h, Modifiers::NONE, Key::Escape);
     let log = "Notes from the garden\n\n- [ ] Sharpen the tools\n- [ ] Bring back the ladder\n\
          - [ ] Write to [[Seeds|the seed shop]] about the *late* order of beans, peas and the \

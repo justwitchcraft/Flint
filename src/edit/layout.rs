@@ -252,7 +252,7 @@ pub fn brief(text: &str, size: f32, color: Color32, done: bool, p: &Palette) -> 
         if style & shown::DATE != 0 {
             date(&mut job, &s.text[r.clone()], f);
         } else {
-            job.append(&s.text[r.clone()], 0.0, f);
+            theme::append(&mut job, &s.text[r.clone()], 0.0, f);
         }
     }
     job
@@ -376,7 +376,8 @@ impl Layouter<'_, '_> {
             let mut from = r.start;
             while let Some((place, m)) = next.filter(|n| n.0.end <= r.end) {
                 if from < place.start {
-                    job.append(&s.text[from..place.start], 0.0, self.format(*style, base));
+                    let text = &s.text[from..place.start];
+                    theme::append(&mut job, text, 0.0, self.format(*style, base));
                 }
                 let mut f = self.format(*style & !shown::MATH, base);
                 f.line_height = Some(feet.room(m));
@@ -394,7 +395,7 @@ impl Layouter<'_, '_> {
             if from < r.end && style & shown::DATE != 0 {
                 date(&mut job, &s.text[from..r.end], self.format(*style, base));
             } else if from < r.end {
-                job.append(&s.text[from..r.end], gap, self.format(*style, base));
+                theme::append(&mut job, &s.text[from..r.end], gap, self.format(*style, base));
             }
             for (flag, fill) in [
                 (shown::CODE, Fill::Code),
@@ -850,7 +851,7 @@ impl Layouter<'_, '_> {
         for (r, t) in code::tokens(body, lang, &mut carry) {
             let mut f = theme::mono(base.size, t.color(self.env.palette));
             f.line_height = Some(base.row);
-            job.append(&body[r], 0.0, f);
+            theme::append(&mut job, &body[r], 0.0, f);
         }
         if body.is_empty() {
             job.append("", 0.0, self.format(0, &base));
@@ -925,7 +926,7 @@ impl Layouter<'_, '_> {
             let dollars = body[r.clone()].trim_matches('$').is_empty();
             let mut f = theme::mono(base.size, if dollars { p.faint } else { t.color(p) });
             f.line_height = Some(base.row);
-            job.append(&body[r], 0.0, f);
+            theme::append(&mut job, &body[r], 0.0, f);
         }
         if body.is_empty() {
             job.append("", 0.0, self.format(0, &base));

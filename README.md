@@ -106,4 +106,4 @@ cargo clippy --all-targets -- -D warnings
 | `src/workspace.rs` | Open notes, tabs, panes and saving |
 | `src/app.rs`, `src/ui/` | Commands and interface |
 
-Flint is an independent project and is not affiliated with Obsidian. It bundles the Inter typeface and, for formulas, the KaTeX typefaces, both under the SIL Open Font License ([Inter](assets/fonts/Inter-OFL.txt), [KaTeX](assets/fonts/KaTeX-OFL.txt)).
+Flint is an independent project and is not affiliated with Obsidian. It bundles the Inter typeface and, for formulas, the KaTeX typefaces, both under the SIL Open Font License ([Inter](assets/fonts/Inter-OFL.txt), [KaTeX](assets/fonts/KaTeX-OFL.txt)). Emoji are drawn with [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in the [font made by Mozilla](https://github.com/mozilla/twemoji-colr) ([license](assets/fonts/Twemoji-LICENSE.md)).

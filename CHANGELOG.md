@@ -33,6 +33,7 @@
 - A bar above selected text for formatting, and a menu on right click for links, blocks and tables: insert, move, align, sort and delete rows and columns.
 - New commands for underline (Ctrl+U), math (Ctrl+M) and comments (Ctrl+/).
 - Bookmarks above the file tree for notes, headings, folders and searches (Ctrl+Shift+B, or a right click). Drag them into another order, or drop something from the tree among them. Bookmarks made in Obsidian are taken over the first time a vault is opened.
+- Emoji are shown in color, also on systems without a font for them.
 - Several cursors: Ctrl+D selects the next occurrence, Alt+click adds a cursor.
 - Commands to move, duplicate and delete lines, and to turn lines into headings, lists, tasks and quotes.
 - Changed shortcuts: today's note is now Ctrl+Shift+D, Ctrl+\ opens the note to the side, and Ctrl+Shift+\ goes to the next pane.

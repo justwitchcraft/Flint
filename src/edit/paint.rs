@@ -539,7 +539,7 @@ impl View {
             let mut job = egui::text::LayoutJob::default();
             let mut f = theme::text(size * 0.92, 400.0, false, p.muted);
             f.line_height = Some(height);
-            job.append(name, 0.0, f);
+            theme::append(&mut job, name, 0.0, f);
             painter.galley(at, cx.galley(&job), p.muted);
         }
         let mut arrow = left - 15.0;
@@ -617,7 +617,8 @@ impl View {
                     if cx.doc.text()[l.content..l.end].trim().is_empty() {
                         let mut job = egui::text::LayoutJob::default();
                         let title = capitalize(&c.kind);
-                        job.append(&title, 0.0, theme::text(size, 650.0, false, color));
+                        let format = theme::text(size, 650.0, false, color);
+                        theme::append(&mut job, &title, 0.0, format);
                         let y = laid.frags.last().map_or(0.0, |f| f.pos.y);
                         painter.galley(pos2(left, at.y + y), cx.galley(&job), color);
                     }

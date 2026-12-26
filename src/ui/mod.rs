@@ -98,7 +98,7 @@ pub fn job(text: &str, size: f32, weight: f32, color: egui::Color32) -> egui::te
     let mut j = egui::text::LayoutJob::default();
     let mut f = theme::text(size, weight, false, color);
     f.line_height = None;
-    j.append(text, 0.0, f);
+    theme::append(&mut j, text, 0.0, f);
     j
 }
 

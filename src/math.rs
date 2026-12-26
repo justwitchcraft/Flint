@@ -227,11 +227,11 @@ fn face(faces: &mut Faces, font: Font) -> Option<&Face<'static>> {
 }
 
 /// Collects the outline of a letter.
-pub struct Pen {
-    pub path: PathBuilder,
-    pub x: f32,
-    pub y: f32,
-    pub scale: Vec2,
+struct Pen {
+    path: PathBuilder,
+    x: f32,
+    y: f32,
+    scale: Vec2,
 }
 
 impl Pen {

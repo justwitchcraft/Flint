@@ -242,7 +242,7 @@ impl List {
                 pieces(&name, &found.name, |text, mark| {
                     let mut f = theme::text(13.5, 550.0, false, color);
                     s.style.mark.style(&mut f, mark.is_some(), p);
-                    job.append(text, 0.0, f);
+                    theme::append(&mut job, text, 0.0, f);
                 });
                 if let Some(dir) = found.path.parent().filter(|d| !d.as_os_str().is_empty()) {
                     let mut f = theme::text(11.5, 400.0, false, p.faint);
@@ -280,7 +280,7 @@ impl List {
                     });
                     s.style.mark.style(&mut f, mark.is_some(), p);
                     f.line_height = Some(17.0);
-                    let Some(new) = new else { return job.append(text, 0.0, f) };
+                    let Some(new) = new else { return theme::append(&mut job, text, 0.0, f) };
                     // The old text is crossed out, and the new one follows it.
                     let old = egui::TextFormat {
                         color: p.faint,
@@ -288,7 +288,7 @@ impl List {
                         strikethrough: Stroke::new(1.0, p.faint),
                         ..f.clone()
                     };
-                    job.append(text, 0.0, old);
+                    theme::append(&mut job, text, 0.0, old);
                     f.background = p.accent_soft;
                     job.append(&new.replace('\n', " "), 0.0, f);
                 });
