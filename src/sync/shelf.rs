@@ -559,7 +559,8 @@ impl Shelf {
         }
         fs::create_dir_all(self.root.join(".trash"))?;
         let kept = self.root.join(trash_place(&self.root, rel));
-        fs::hard_link(full, &kept).or_else(|_| fs::copy(full, &kept).map(drop))
+        // Not every drive can give a file a second name.
+        fs::hard_link(full, &kept).or_else(|_| copy_new(full, &kept))
     }
 
     /// Moves a file to the trash if it is what was expected. Returns where it is now.
@@ -567,12 +568,14 @@ impl Shelf {
         let rel = allowed(path)?;
         let (stamp, _) = self.expect(path, was)?;
         fs::create_dir_all(self.root.join(".trash"))?;
-        let kept = trash_place(&self.root, rel);
-        {
+        let kept = {
             let _alone = alone();
             self.still(rel, Some(stamp))?;
+            // Somebody may be throwing away another file with this name.
+            let kept = trash_place(&self.root, rel);
             fs::rename(self.root.join(rel), self.root.join(&kept))?;
-        }
+            kept
+        };
         self.seen.remove(path);
         self.tidy(rel);
         Ok(kept)
@@ -630,6 +633,15 @@ impl Shelf {
             }
         }
     }
+}
+
+/// Copies a file to a place where nothing is. If something got there first, that stays.
+fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
+    let mut from = File::open(from)?;
+    let mut new = File::options().write(true).create_new(true).open(to)?;
+    io::copy(&mut from, &mut new).map(drop).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
 }
 
 const DRAFT: &str = ".flint-";
@@ -765,6 +777,28 @@ pub mod tests {
         let found = shelf.scan().unwrap();
         assert!(found.unclear.covers("a.png") && found.unclear.busy());
         assert!(!found.files.contains_key("a.png"));
+    }
+
+    #[test]
+    fn nothing_in_the_trash_is_replaced() {
+        let d = Place::new("trash");
+        let read = |name: &str| fs::read_to_string(d.join(name)).unwrap();
+        d.write("a.png", "one");
+        d.write("Dir/a.png", "two");
+        d.write("Dir/Sub/a.png", "three");
+        let mut shelf = d.shelf();
+        shelf.remove("a.png", &Sum::of(b"one")).unwrap();
+        shelf.remove("Dir/a.png", &Sum::of(b"two")).unwrap();
+        let new = draft(&d, "Dir/Sub/a.png", &mut &b"new"[..], 3, 0).unwrap().unwrap();
+        shelf.put("Dir/Sub/a.png", new, Some(&Sum::of(b"three"))).unwrap();
+        assert_eq!(
+            [".trash/a.png", ".trash/a 1.png", ".trash/a 2.png"].map(read),
+            ["one", "two", "three"]
+        );
+        // On drives where a file cannot have two names, it is copied.
+        copy_new(&d.join("Dir/Sub/a.png"), &d.join("b.png")).unwrap();
+        assert!(copy_new(&d.join(".trash/a.png"), &d.join("b.png")).is_err());
+        assert_eq!(fs::read_to_string(d.join("b.png")).unwrap(), "new");
     }
 
     #[test]
