@@ -1,0 +1,91 @@
+name: Release
+
+# A tag such as v0.1.0 builds everything and publishes it. Started by hand, it only builds.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest systems there are, as programs also run on newer ones but not on older ones.
+          - { name: linux-x86_64, os: ubuntu-22.04 }
+          - { name: linux-aarch64, os: ubuntu-22.04-arm }
+          - { name: macos, os: macos-latest }
+          - { name: windows-x64, os: windows-latest, arch: x64 }
+          - { name: windows-arm64, os: windows-latest, arch: arm64 }
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - if: runner.os == 'Windows'
+        run: rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+      - if: runner.os == 'Linux'
+        run: |
+          packaging/linux/build.sh
+          packaging/smoke.sh dist/Flint-*/flint
+          sudo apt-get update
+          sudo apt-get install -y ./dist/flint_*.deb
+          packaging/smoke.sh /usr/bin/flint
+      - if: runner.os == 'macOS'
+        run: |
+          packaging/macos/build.sh
+          packaging/smoke.sh dist/image/Flint.app/Contents/MacOS/flint
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/windows/build.ps1 ${{ matrix.arch }}
+      # The installed program is tried, as the command and as the program with the window.
+      - if: matrix.name == 'windows-x64'
+        shell: bash
+        run: |
+          MSYS2_ARG_CONV_EXCL='*' dist/Flint-*-setup.exe /VERYSILENT /SUPPRESSMSGBOXES "/DIR=C:\\Flint test"
+          packaging/smoke.sh "/c/Flint test/flint.com"
+          packaging/smoke.sh "/c/Flint test/flint.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qx "version = \"$version\"" Cargo.toml
+          (cd files && sha256sum -- * > SHA256SUMS)
+          sed "s/VERSION/$version/g" packaging/notes.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "Flint $version" --notes-file notes.md files/*

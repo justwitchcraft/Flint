@@ -1,11 +1,15 @@
 #!/bin/sh
-# Builds Flint and installs it for the current user. No root needed.
+# Installs Flint for the current user, and builds it first if it is not here yet. No root needed.
 set -eu
 cd "$(dirname "$0")"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 bin="$HOME/.local/bin"
-cargo build --release
-install -Dm755 target/release/flint "$bin/flint"
+flint=./flint
+if [ ! -f "$flint" ]; then
+    cargo build --release
+    flint=target/release/flint
+fi
+install -Dm755 "$flint" "$bin/flint"
 install -Dm644 assets/flint.png "$data/icons/hicolor/256x256/apps/flint.png"
 install -Dm644 assets/flint.desktop "$data/applications/flint.desktop"
 # Launchers do not always search ~/.local/bin, so use the full path.

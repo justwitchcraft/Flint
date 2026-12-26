@@ -28,7 +28,7 @@ tags: [obsidian, flint, reference]
 | Older versions of a note | Snapshots, kept for a week by default | Kept longer, with the changes marked |
 | Spelling | Yes, languages are chosen in the settings | Yes, with the dictionaries of the system and a key that goes from word to word |
 | Fonts, accent color, text size | Yes | Yes |
-| Translucent window | On macOS only | On Linux, with adjustable opacity and blur |
+| Translucent window | On macOS only | With adjustable opacity, and blur on macOS and Linux |
 | Themes made by others, CSS | Yes | No |
 | Export of a note | PDF | PDF, web page, formatted text for mails |
 | Replace in all notes | With a plugin | Yes, with a preview and undo |

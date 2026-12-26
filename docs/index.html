@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flint: Markdown notes, without the weight</title>
-<meta name="description" content="A minimalist notes app for Linux, written in Rust. It opens a plain folder of Markdown files, such as your Obsidian vault, and keeps it the same on your computers through a server of your own.">
+<meta name="description" content="A minimalist notes app for Linux, macOS and Windows, written in Rust. It opens a plain folder of Markdown files, such as your Obsidian vault, and keeps it the same on your computers through a server of your own.">
 <meta name="theme-color" content="#1a181d" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#eae9ec" media="(prefers-color-scheme: light)">
 <meta property="og:title" content="Flint: Markdown notes, without the weight">
-<meta property="og:description" content="A minimalist notes app for Linux that opens a plain folder of Markdown files, such as your Obsidian vault.">
+<meta property="og:description" content="A minimalist notes app for Linux, macOS and Windows that opens a plain folder of Markdown files, such as your Obsidian vault.">
 <meta property="og:image" content="https://justwitchcraft.github.io/Flint/images/write.png">
 <meta property="og:url" content="https://justwitchcraft.github.io/Flint/">
 <link rel="icon" href="flint.png">
@@ -153,13 +153,13 @@ footer nav { display: flex; flex-wrap: wrap; gap: 4px 20px }
 
 <main>
   <h1>Markdown notes, without the weight</h1>
-  <p class="lead">Flint is a minimalist notes app for Linux. It opens a plain folder of Markdown files, such as your Obsidian vault, in a fraction of a second.</p>
+  <p class="lead">Flint is a minimalist notes app for Linux, macOS and Windows. It opens a plain folder of Markdown files, such as your Obsidian vault, in a fraction of a second.</p>
   <dl class="facts">
     <dt>files</dt><dd>stay where they are, as plain Markdown</dd>
     <dt>account</dt><dd>none</dd>
     <dt>written in</dt><dd>Rust, without a web browser inside</dd>
   </dl>
-  <div class="go"><a href="#install">Install</a><a href="https://github.com/justwitchcraft/Flint">See the code</a></div>
+  <div class="go"><a href="#install">Download</a><a href="https://github.com/justwitchcraft/Flint">See the code</a></div>
 
   <picture class="wide shot">
     <source srcset="images/light.png" media="(prefers-color-scheme: light)">
@@ -187,7 +187,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 4px 20px }
     <li><label><input type="checkbox"><span><b>Your own server for notes.</b> The same notes on all your computers, encrypted on the way, without a subscription.</span></label></li>
     <li><label><input type="checkbox"><span><b>PDF files beside your notes.</b> One shortcut quotes selected text with a link to its page.</span></label></li>
     <li><label><input type="checkbox"><span><b>Replace in all notes,</b> with a preview of every change and a way back.</span></label></li>
-    <li><label><input type="checkbox"><span><b>A translucent window on Linux,</b> with adjustable opacity and blur. In Obsidian this exists only on macOS.</span></label></li>
+    <li><label><input type="checkbox"><span><b>A translucent window,</b> with adjustable opacity, and blur on macOS and Linux. In Obsidian this exists only on macOS.</span></label></li>
     <li><label><input type="checkbox"><span><b>Quick capture.</b> <code>flint add</code> in a terminal, or a small window for a key of your desktop, writes a thought into today’s note.</span></label></li>
     <li><label><input type="checkbox"><span><b>A long memory.</b> Older versions of every note stay, and deleting, moving and renaming can be undone.</span></label></li>
     <li><label><input type="checkbox"><span><b>Private by design.</b> Opening a note never loads anything from the internet, not even the pictures it links to.</span></label></li>
@@ -220,7 +220,14 @@ flint connect 192.168.1.20 ~/notes   <span># on your other computers</span></pre
   <p><a href="https://github.com/justwitchcraft/Flint/blob/main/docs/Sync.md">How to set it up, and how it is protected</a></p>
 
   <h2 id="install">Install</h2>
-  <p>You need Rust and a C linker. This puts Flint into <code>~/.local/bin</code> and into your app launcher:</p>
+  <p>Files for all systems are on <a href="https://github.com/justwitchcraft/Flint/releases/latest">the page of the latest release</a>:</p>
+  <ul class="plain">
+    <li><b>Windows</b> 10 and 11: an installer, or a zip file</li>
+    <li><b>macOS</b> 11 and newer: a disk image for Apple and Intel processors</li>
+    <li><b>Linux</b>: a package for Debian and Ubuntu, and an archive for everything else</li>
+  </ul>
+  <p>Flint is not signed with a paid certificate, so Windows and macOS warn about it at the first start. The page of the release says what to do then.</p>
+  <p>To build it yourself on Linux, you need Rust and a C compiler:</p>
   <div class="code"><button type="button" hidden>Copy</button><pre>git clone https://github.com/justwitchcraft/Flint
 cd Flint
 ./install.sh</pre></div>

@@ -1,6 +1,6 @@
 # Flint
 
-A minimalist Markdown notes app for the desktop, written in Rust. It opens a plain folder of `.md` files, including an existing Obsidian vault, and needs no account or import. There is also [a page about it](https://justwitchcraft.github.io/Flint/).
+A minimalist Markdown notes app for Linux, macOS and Windows, written in Rust. It opens a plain folder of `.md` files, including an existing Obsidian vault, and needs no account or import. There is also [a page about it](https://justwitchcraft.github.io/Flint/).
 
 ![Writing a note](docs/images/write.png)
 
@@ -31,7 +31,7 @@ Both work on the same plain folder of Markdown files. Open your vault in Flint, 
 - **Planning without plugins.** One page has the tasks of all notes, with due dates and tasks that come back, and a calendar leads to daily notes.
 - **PDF files beside your notes.** One shortcut quotes selected text with a link to its page, and what you quoted is marked in the file.
 - **Replace in all notes,** with a preview of every change and a way back.
-- **A translucent window on Linux,** with adjustable opacity and blur. In Obsidian this exists only on macOS.
+- **A translucent window,** with adjustable opacity on every system, and blur on macOS and Linux. In Obsidian this exists only on macOS.
 - **Quick capture.** `flint add` in a terminal, or a small window for a key of your desktop, writes a thought into today's note.
 - **A long memory.** Older versions of every note stay, with the changes marked, and deleting, moving and renaming can be undone.
 - **Private by design.** Opening a note never loads anything from the internet, not even the pictures it links to.
@@ -65,10 +65,20 @@ Stay with Obsidian if you need a phone app, community plugins, Canvas or Bases, 
 
 ## Install
 
-You need Rust and a C linker. This installs to `~/.local/bin` and adds Flint to your app launcher:
+Everything is on [the page of the latest release](https://github.com/justwitchcraft/Flint/releases/latest):
+
+| System | File |
+|:--|:--|
+| Windows 10 and 11 | `windows-x64-setup.exe`, or `arm64` for ARM processors. The `.zip` files need no installation |
+| macOS 11 and newer | `macos-universal.dmg`, for Apple and Intel processors |
+| Debian and Ubuntu | `.deb` |
+| Other Linux | `linux-x86_64.tar.gz` or `linux-aarch64.tar.gz`. Unpack it and run `./install.sh` |
+
+Flint is not signed with a paid certificate, so there is a warning at the first start. On Windows, choose *More info* and *Run anyway*. On a Mac, open Flint once, and then choose *Open Anyway* in *System Settings › Privacy & Security*.
+
+To build it yourself, you need Rust and a C compiler. On Linux, `./install.sh` in this repository does that, installs to `~/.local/bin` and adds Flint to your app launcher. Elsewhere, `cargo build --release` makes the program.
 
 ```sh
-./install.sh
 flint "/path/to/notes"
 ```
 
@@ -86,6 +96,12 @@ flint today                        # opens today's note
 ```
 
 A new daily note begins with its template, as in the app.
+
+On Windows, the installer offers to set up the command `flint`. On a Mac, this does it:
+
+```sh
+sudo ln -s /Applications/Flint.app/Contents/MacOS/flint /usr/local/bin/flint
+```
 
 `flint capture` asks for a line or a task in a small window and is gone again after Enter. Bind it to a key of your desktop, and there is a place for a thought wherever you are. On niri, for example:
 
@@ -107,11 +123,11 @@ flint sync                             # sends and receives now
 
 ## Spelling
 
-Flint uses the Hunspell dictionaries of your system, all languages at once. If there are none yet, install the packages for yours: `hunspell-pl` and `hunspell-en_us` on Arch Linux, for example. The two files of a dictionary (`.aff` and `.dic`) can also be put into `~/.config/flint/dictionaries`.
+Flint uses the Hunspell dictionaries of your system, all languages at once. If there are none yet, install the packages for yours: `hunspell-pl` and `hunspell-en_us` on Arch Linux, for example. The two files of a dictionary (`.aff` and `.dic`) can also be put into the folder `dictionaries` beside [the settings](#your-files), which is the way to do it on Windows and macOS.
 
 ## Shortcuts
 
-All of them can be changed in the settings (Ctrl+,).
+All of them can be changed in the settings (Ctrl+,). On a Mac, use Cmd instead of Ctrl and Option instead of Alt. A few are different there, because Option writes letters: Cmd+J sets a due date, Cmd+Option+C copies with formatting, Cmd+Option+F replaces, and Cmd+[ and Cmd+] go back and forward.
 
 | Keys | Action |
 |:--|:--|
@@ -151,13 +167,22 @@ Click a link to follow it. Ctrl+click opens it in a new tab.
 - Changes by other programs appear at once, so Flint can be used next to Obsidian or a sync client.
 - Saves are atomic. If another program changed the same note while you were writing, both changes are joined. Where both changed the same words, that version is kept as a separate note.
 - Deleted notes move to `.trash` inside the folder and can be put back. Deleting, moving and renaming can be undone.
-- Older versions of notes are kept in `~/.local/state/flint`, as plain Markdown files. Turn this off in the settings if you do not want copies there. Deleting a note for good removes its versions too.
-- Flint never writes to `.obsidian`. Its settings are in `~/.config/flint/config.json`, and what was open in a folder is in `~/.local/state/flint`.
+- Older versions of notes are kept outside of the folder, as plain Markdown files. Turn this off in the settings if you do not want copies there. Deleting a note for good removes its versions too.
+- Flint never writes to `.obsidian`. Its own files are in these places:
+
+  | | Settings | Older versions, and what was open |
+  |:--|:--|:--|
+  | Linux | `~/.config/flint` | `~/.local/state/flint` |
+  | macOS | `~/Library/Application Support/flint` | `state` in the same folder |
+  | Windows | `%APPDATA%\flint` | `%LOCALAPPDATA%\flint` |
+
 - Opening a note never loads anything from the internet. Remote images appear as links. Flint only connects to a server that you have set up yourself.
 
 ## Not supported
 
-Background blur depends on the desktop. It works where `ext-background-effect` or the KDE blur protocol is available, such as niri 26.04 and Plasma.
+Background blur does not exist on Windows. On Linux it depends on the desktop: it works where `ext-background-effect` or the KDE blur protocol is available, such as niri 26.04 and Plasma.
+
+On a Mac, a double click on a note in the Finder cannot open it in Flint yet. Open its folder in Flint instead.
 
 There are no plugins, canvas, bases or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
 
@@ -169,6 +194,8 @@ FLINT_SHOTS=/tmp cargo test every_view   # writes screenshots
 FLINT_SHOTS=docs/images cargo test readme -- --ignored   # those above
 cargo clippy --all-targets -- -D warnings
 ```
+
+Every push is checked on Linux, macOS and Windows. To publish a release, set the version in `Cargo.toml` and `CHANGELOG.md` and push a tag such as `v0.1.0`: GitHub builds all files with the scripts in `packaging/`, tries them, and puts them on the page of the release.
 
 The website is `docs/index.html`, one file without scripts or styles from other places. GitHub Pages serves the folder `docs/` as it is on `main`.
 
