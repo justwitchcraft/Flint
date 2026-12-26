@@ -188,7 +188,10 @@ impl App {
                         let field = TextEdit::singleline(&mut self.find.query).id(id);
                         let field = field.hint_text("Find").margin(Margin::symmetric(8, 6));
                         let r = ui.add(field.desired_width(width - 300.0));
-                        if std::mem::take(&mut self.find.focus) {
+                        // It takes a frame until a dialog that was closed gives it away.
+                        let free = ui.memory(|m| m.allows_interaction(ui.layer_id()));
+                        if self.find.focus && free {
+                            self.find.focus = false;
                             r.request_focus();
                             select_all(ui, id, &self.find.query);
                         }

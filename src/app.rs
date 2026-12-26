@@ -1137,7 +1137,7 @@ impl App {
                     self.duplicate_note(&p);
                 }
             }
-            Cmd::Files => self.enter_tree(ctx),
+            Cmd::Files => self.enter_tree(),
             Cmd::Trash => {
                 if let Some(p) = current {
                     self.trash(&p);

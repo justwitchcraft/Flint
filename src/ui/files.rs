@@ -69,6 +69,8 @@ pub struct Tree {
     at: Option<PathBuf>,
     /// Brings that entry into view.
     follow: bool,
+    /// The keys should act on the tree.
+    pub focus: bool,
     /// The note that was in front in the last frame.
     front: Option<PathBuf>,
     rename: Option<Rename>,
@@ -236,13 +238,13 @@ impl App {
     }
 
     /// Goes to the file tree, so that it can be used with the keyboard.
-    pub fn enter_tree(&mut self, ctx: &egui::Context) {
+    pub fn enter_tree(&mut self) {
         self.config.left = true;
         self.side = crate::app::Side::Files;
         self.tree.at = self.current().map(Path::to_owned).or(self.tree.at.take());
         self.tree.follow = true;
         self.focus_editor = false;
-        ctx.memory_mut(|m| m.request_focus(id()));
+        self.tree.focus = true;
     }
 
     fn toggle_folder(&mut self, path: &Path) {
@@ -287,6 +289,11 @@ impl App {
         let rows = std::mem::take(&mut self.tree.rows);
         let area = ui.available_rect_before_wrap();
         ui.interact(area, id(), Sense::focusable_noninteractive());
+        // Nothing below a dialog can have the focus, even in the frame after it was closed.
+        if self.tree.focus && ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+            self.tree.focus = false;
+            ui.memory_mut(|m| m.request_focus(id()));
+        }
         let focused = ui.memory(|m| m.has_focus(id()));
         if focused {
             let keep = EventFilter {

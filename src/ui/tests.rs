@@ -1617,6 +1617,36 @@ fn the_graph_leads_to_notes() {
 }
 
 #[test]
+fn commands_from_the_list_lead_to_where_they_should() {
+    let (_d, mut h) = harness("lead", &[("A.md", "one two\n"), ("B.md", "two")], Look::Live);
+    let run = |h: &mut Ui, name: &str| {
+        let ctx = h.ctx.clone();
+        h.state_mut().run(Cmd::Palette, &ctx);
+        h.run_steps(3);
+        typed(h, name);
+        key(h, Modifiers::NONE, Key::Enter);
+        h.run_steps(3);
+        assert!(h.state().overlay.is_none());
+    };
+    run(&mut h, "search in all notes");
+    typed(&mut h, "two");
+    assert_eq!(h.state().search.query, "two");
+    run(&mut h, "find in note");
+    typed(&mut h, "one");
+    assert_eq!(h.state().find.query, "one");
+    // The keys move through the file tree, and nothing is written.
+    run(&mut h, "go to the file tree");
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(current(&h), "B.md");
+    assert_eq!(text(&mut h), "two");
+    // Without a command the note goes on.
+    run(&mut h, "show or hide the calendar");
+    typed(&mut h, "x");
+    assert_eq!(text(&mut h), "xtwo");
+}
+
+#[test]
 fn a_map_shows_what_is_around_the_open_note() {
     let (_d, mut h) = harness(
         "map",

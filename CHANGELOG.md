@@ -9,7 +9,7 @@
 - Select text and press Ctrl+K to link it to another note. The text stays as it is.
 - One box for notes, headings, tags and commands (Ctrl+O). `>` shows only commands and `#` only headings, which also have a shortcut of their own (Ctrl+Shift+O). Alt+Enter opens a note to the side, and Shift+Enter creates one even if others fit.
 - Names are found by words in any order, by first letters (`gp` for "Garden plan") and with a typing mistake. The letters that fit are marked.
-- Commands are found by other words too, such as "preferences" or "dark mode", and those you used last come first.
+- Commands are found by other words too, such as "preferences" or "dark mode", and those you used last come first. Those that lead to a field, such as the search, let you type there at once.
 - While you type a link, a note that does not exist yet is offered as well.
 - Find and replace in a note (Ctrl+F, Ctrl+H, F3), with whole words, case and regular expressions.
 - The right panel also lists notes that mention a note without linking to it, by its name or one of its aliases. A click makes one mention, all in a note, or all of them links.

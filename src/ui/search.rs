@@ -479,7 +479,9 @@ impl App {
         let at = r.rect.left_center() + vec2(16.0, 0.0);
         let glyph = icon::MAGNIFYING_GLASS;
         ui.painter().text(at, Align2::CENTER_CENTER, glyph, theme::icons(15.0), p.faint);
-        if std::mem::take(&mut self.search.focus) {
+        // Nothing below a dialog can have the focus, even in the frame after it was closed.
+        if self.search.focus && ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+            self.search.focus = false;
             r.request_focus();
             super::find::select_all(ui, id, &self.search.query);
         }

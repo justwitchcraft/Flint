@@ -53,8 +53,9 @@ impl App {
             self.overlay = None;
         }
         if self.overlay.is_none() {
-            // Go on writing where the overlay was opened.
-            self.focus_editor |= self.focus_title.is_none();
+            // Go on writing where the overlay was opened, unless a command led to somewhere else.
+            let elsewhere = self.focus_title.is_some() || self.search.focus || self.tree.focus;
+            self.focus_editor |= !elsewhere;
             if overlay == Overlay::Settings {
                 self.leave_settings();
             }
