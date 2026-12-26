@@ -278,6 +278,17 @@ fn search_leads_to_every_place_with_the_keyboard() {
     h.run_steps(2);
     h.get_by_label("Incomplete expression");
     assert_eq!(read(&d, "Rose.md"), "about them");
+    // Escape empties the query first, and then goes back to the note.
+    h.state_mut().run(Cmd::Search, &Context::default());
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    typed(&mut h, "new");
+    assert_eq!(h.state().search.query, "new");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    typed(&mut h, "More ");
+    assert_eq!(h.state().search.query, "");
+    assert_eq!(text(&mut h), "More about them");
 }
 
 #[test]

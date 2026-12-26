@@ -11,15 +11,19 @@ use crate::theme::{self, Palette};
 use crate::vault::{self, Vault};
 use crate::workspace::To;
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, CursorIcon, Id, Key, Label, Layout, Margin,
-    Modifiers, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
-    containers::menu::MenuButton, pos2, text::LayoutJob, vec2,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, EventFilter, Id, Key, Label, Layout,
+    Margin, Modifiers, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    UiBuilder, containers::menu::MenuButton, pos2, text::LayoutJob, vec2,
 };
 use egui_phosphor::regular as icon;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
 
+/// Keys that the fields here want for themselves. Without this, Escape would take the focus away
+/// before it is known what for.
+const KEYS: EventFilter =
+    EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
 /// Lines of a note that are listed before there is an entry to show the others.
 const FEW: usize = 8;
 
@@ -472,6 +476,7 @@ impl App {
         let clear = !self.search.query.is_empty();
         let field = TextEdit::singleline(&mut self.search.query)
             .id(id)
+            .event_filter(KEYS)
             .hint_text("Search in all notes")
             .margin(Margin { left: 30, right: if clear { 28 } else { 10 }, top: 7, bottom: 7 })
             .desired_width(f32::INFINITY);
@@ -581,7 +586,8 @@ impl App {
     fn replace_field(&mut self, ui: &mut Ui) {
         let p = self.palette;
         let id = Id::unique("search replace");
-        let field = TextEdit::singleline(&mut self.search.with).id(id).hint_text("Replace with");
+        let field = TextEdit::singleline(&mut self.search.with).id(id).event_filter(KEYS);
+        let field = field.hint_text("Replace with");
         let field = field.margin(Margin::symmetric(10, 7)).desired_width(f32::INFINITY);
         let r = ui.add(field);
         if r.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
