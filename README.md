@@ -17,7 +17,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Diagrams:** Mermaid blocks are drawn while you write them, in the colors of your theme
 - **Tables:** edited in place, cell by cell, with columns that line themselves up
 - **Checklists:** click a box and the file updates
-- **Links:** `[[wikilinks]]` with suggestions, previews under the pointer, embeds, backlinks, and link updates when you rename or move notes, files and folders
+- **Links:** `[[wikilinks]]` with suggestions, previews under the pointer, embeds, backlinks, and link updates when you rename or move notes, files and folders. Ctrl+Shift+N makes a section or selection a note of its own
 - **Pictures and files:** paste a screenshot, drop a file, or drag a note into the text to link it. A click shows pictures and diagrams in the whole window
 - **Workspace:** notes side by side, tabs you can drag and pin, and everything reopens where you left it. In narrow windows the side panels make room for the note
 - **Map:** what the open note is connected with, always in sight in the right panel
@@ -52,6 +52,7 @@ All of them can be changed in the settings (Ctrl+,).
 | Ctrl+O | Go to a note, heading, tag or command, or create a note |
 | Ctrl+Shift+O | Go to a heading |
 | Ctrl+N | New note |
+| Ctrl+Shift+N | Move the selection or section to a new note |
 | Ctrl+E | Switch between reading and writing |
 | Ctrl+Shift+E | Show the Markdown source |
 | Ctrl+\, Ctrl+Shift+\ | Open the note to the side, go to the next pane |

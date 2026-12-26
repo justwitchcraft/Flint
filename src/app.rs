@@ -9,6 +9,7 @@ use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
 use crate::export::{self, For};
+use crate::extract;
 use crate::graph::{Graph, Web};
 use crate::html;
 use crate::images::Images;
@@ -575,8 +576,39 @@ impl App {
         let made = self.vault.as_ref()?.missing_folders(&dir.join(name));
         let path = self.create(dir, name, text)?;
         let words = if say { format!("Created \"{}\"", stem(&path)) } else { String::new() };
-        self.done(Change::Create { path: path.clone(), text: text.to_owned(), made }, &words);
+        let change =
+            Change::Create { path: path.clone(), text: text.to_owned(), made, texts: Vec::new() };
+        self.done(change, &words);
         Some(path)
+    }
+
+    /// Makes a note of what is selected, or of the section or paragraph around the cursor.
+    pub fn split_off(&mut self) {
+        if !self.save_all() {
+            return;
+        }
+        let Some((tab, file)) = self.front() else { return };
+        let sel = tab.view.sels.last().copied().unwrap_or_default();
+        let part = extract::find(&file.doc, sel);
+        let Some(path) = tab.page.note().map(Path::to_owned) else { return };
+        let Some(mut part) = part else { return self.say("There is no text to move here") };
+        if part.name.is_empty() {
+            part.name = format!("Part of {}", stem(&path));
+        }
+        let Some(vault) = self.vault.as_mut() else { return };
+        let result = vault.split_off(&path, &part);
+        self.revision += 1;
+        let Some((change, end)) = self.check("Could not create the note", result) else { return };
+        let name = match &change {
+            Change::Create { path, .. } => stem(path),
+            _ => String::new(),
+        };
+        self.done(change, &format!("Moved to \"{name}\""));
+        self.reload();
+        if let Some((tab, file)) = self.front() {
+            tab.view.select(&file.doc, end..end);
+        }
+        self.focus_editor = true;
     }
 
     pub fn new_note(&mut self, dir: &Path) {
@@ -1245,6 +1277,7 @@ impl App {
                 ops::move_lines(n, sel, cmd == Cmd::MoveDown).unwrap_or(Edit::new(Vec::new()))
             }),
             Cmd::Duplicate => self.edit(ops::duplicate),
+            Cmd::Extract => self.split_off(),
             Cmd::DeleteLine => self.edit(ops::delete_lines),
             Cmd::SelectNext => {
                 if let Some((tab, file)) = self.front() {

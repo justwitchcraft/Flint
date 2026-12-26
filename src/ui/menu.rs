@@ -159,6 +159,7 @@ impl App {
                 self.command(ui, cmd, glyph, label);
             }
         });
+        self.command(ui, Cmd::Extract, icon::FILE_PLUS, "Move to a new note");
         if let Some(spot) = table {
             ui.separator();
             self.table_menu(ui, spot);

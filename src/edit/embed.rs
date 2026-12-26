@@ -72,7 +72,7 @@ fn lines(doc: &Doc, name: &str) -> Option<Range<usize>> {
 }
 
 /// The paragraph, table or list item with everything below it that a line belongs to.
-fn block(m: &Model, i: usize) -> Range<usize> {
+pub fn block(m: &Model, i: usize) -> Range<usize> {
     let lines = m.blocks[m.lines[i].block].lines.clone();
     let first = lines.start;
     if matches!(m.lines[first].role, Role::Item(_)) {

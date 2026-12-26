@@ -918,6 +918,39 @@ fn a_card_shows_what_a_link_leads_to() {
 }
 
 #[test]
+fn text_moves_to_a_note_of_its_own() {
+    let old = "First.\n\n## Soil\n\nWet and heavy.\n\n## End\n";
+    let files = [("A.md", old), ("B.md", "[[A#Soil]]"), ("Empty.md", "")];
+    let (d, mut h) = harness("extract", &files, Look::Live);
+    let at = spot(&mut h, old.find("heavy").unwrap());
+    click(&mut h, at, PointerButton::Primary, 1);
+    let top = spot(&mut h, old.find("Soil").unwrap());
+    click(&mut h, top, PointerButton::Primary, 1);
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::N);
+    h.run_steps(3);
+    assert_eq!(read(&d, "A.md"), "First.\n\n[[Soil]]\n\n## End\n");
+    assert_eq!(read(&d, "Soil.md"), "Wet and heavy.\n");
+    assert_eq!(read(&d, "B.md"), "[[Soil]]");
+    assert_eq!(current(&h), "A.md");
+    assert_eq!(h.state().toast.as_ref().unwrap().text, "Moved to \"Soil\"");
+    // Writing goes on behind the link.
+    typed(&mut h, " is done");
+    assert!(text(&mut h).contains("[[Soil]] is done\n"));
+    for _ in 0..8 {
+        key(&mut h, Modifiers::NONE, Key::Backspace);
+    }
+    h.state_mut().undo_files();
+    h.run_steps(2);
+    assert_eq!((read(&d, "A.md"), read(&d, "B.md")), (old.into(), "[[A#Soil]]".into()));
+    assert!(!d.0.join("Notes/Soil.md").exists());
+    // There is nothing in an empty note.
+    h.state_mut().open_note(Path::new("Empty.md"), To::Here);
+    h.run_steps(2);
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::N);
+    assert_eq!(h.state().toast.as_ref().unwrap().text, "There is no text to move here");
+}
+
+#[test]
 fn a_tag_gets_another_name_in_all_notes() {
     let files = [
         ("A.md", "---\ntags: [garden/soil, idea]\n---\nAbout #garden here"),

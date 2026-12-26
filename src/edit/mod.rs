@@ -15,7 +15,7 @@ mod view;
 
 pub use {
     doc::Doc,
-    embed::{Inner, file_kind, part, shown_part},
+    embed::{Inner, block, file_kind, part, shown_part},
     layout::{Env, brief, mix, sign_icon},
     paint::{callout_icon, capitalize, checkbox},
     shown::Look,
@@ -23,6 +23,7 @@ pub use {
 };
 
 use blocks::Role;
+use std::collections::HashMap;
 
 /// A heading and where its line begins.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,13 +34,22 @@ pub struct Heading {
     pub pos: usize,
 }
 
-fn heading(doc: &Doc, line: &blocks::Line) -> Option<Heading> {
-    let Role::Heading(level) = line.role else { return None };
-    let text = &doc.text()[line.content..line.end];
-    let elems = inline::parse(text, &doc.model().refs);
+/// A line of text without its formatting.
+pub fn plain(text: &str) -> String {
+    unformatted(text, &Default::default())
+}
+
+fn unformatted(text: &str, refs: &HashMap<String, String>) -> String {
+    let elems = inline::parse(text, refs);
     let all = 0..text.len();
     let shown = shown::show(Default::default(), text, &elems, all, 0, Look::Read, |_| false);
-    Some(Heading { level, text: shown.text.trim().to_owned(), pos: line.start })
+    shown.text.trim().to_owned()
+}
+
+fn heading(doc: &Doc, line: &blocks::Line) -> Option<Heading> {
+    let Role::Heading(level) = line.role else { return None };
+    let text = unformatted(&doc.text()[line.content..line.end], &doc.model().refs);
+    Some(Heading { level, text, pos: line.start })
 }
 
 pub fn headings(doc: &Doc) -> Vec<Heading> {

@@ -150,6 +150,14 @@ fn end_of_text(line: &str) -> usize {
     text[..named.unwrap_or(text.len())].trim_end().len()
 }
 
+/// The words of a task, before its dates, its rule and other signs.
+pub fn words(text: &str) -> &str {
+    let dates = stamps(text).into_iter().map(|s| s.range.start);
+    let others = signs(text).into_iter().map(|s| s.0.start);
+    let first = dates.chain(others).chain(rule(text).map(|r| r.0.start)).min();
+    text[..first.unwrap_or(end_of_text(text))].trim_end()
+}
+
 /// Sets, moves or removes the due date of a task. Returns what to replace in its line.
 pub fn set_due(line: &str, day: Option<NaiveDate>) -> Option<(Range<usize>, String)> {
     let known = stamps(line).into_iter().find(|s| s.when == When::Due);

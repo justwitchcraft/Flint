@@ -31,16 +31,16 @@ pub enum Change {
     },
     /// Texts were changed in several notes.
     Edit(Vec<Text>),
-    /// A note was added with this text.
-    Create { path: PathBuf, text: String, made: Vec<PathBuf> },
+    /// A note was added with this text. Others may lead to it since then.
+    Create { path: PathBuf, text: String, made: Vec<PathBuf>, texts: Vec<Text> },
 }
 
 impl Change {
     /// Notes whose text was changed.
     pub fn texts(&self) -> &[Text] {
         match self {
-            Self::Move { texts, .. } | Self::Edit(texts) => texts,
-            Self::Trash { .. } | Self::Create { .. } => &[],
+            Self::Move { texts, .. } | Self::Edit(texts) | Self::Create { texts, .. } => texts,
+            Self::Trash { .. } => &[],
         }
     }
 }
@@ -59,7 +59,7 @@ fn taken() -> io::Error {
 }
 
 /// The source of a link that has to lead somewhere else. `home` is the note it is in.
-fn retarget(span: &str, link: &Link, to: &Path, home: &Path, names: &Names) -> String {
+pub fn retarget(span: &str, link: &Link, to: &Path, home: &Path, names: &Names) -> String {
     let near = is_relative(&link.target);
     let bare = |path: String| match path.strip_suffix(".md") {
         Some(name) if !link.target.ends_with(".md") => name.to_owned(),
@@ -175,7 +175,7 @@ impl Vault {
     }
 
     /// Writes texts and returns the ones that worked, so that the others are not taken back.
-    fn write_texts(&self, texts: Vec<Text>) -> Vec<Text> {
+    pub fn write_texts(&self, texts: Vec<Text>) -> Vec<Text> {
         let written = |t: &Text| write_atomic(&self.abs(&t.path), &t.after).is_ok();
         texts.into_iter().filter(written).collect()
     }
@@ -230,7 +230,7 @@ impl Vault {
                 Vec::new()
             }
             Change::Edit(texts) => texts.clone(),
-            Change::Create { path, text, made } => {
+            Change::Create { path, text, made, texts } => {
                 // Only what nobody wrote may go without a trace.
                 if fs::read_to_string(self.abs(path)).is_ok_and(|now| now == *text) {
                     fs::remove_file(self.abs(path))?;
@@ -238,7 +238,7 @@ impl Vault {
                     self.trash(path)?;
                 }
                 made.iter().for_each(|dir| _ = fs::remove_dir(self.abs(dir)));
-                Vec::new()
+                texts.clone()
             }
         };
         let mut left = 0;

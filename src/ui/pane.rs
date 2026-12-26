@@ -3,7 +3,6 @@
 use super::bookmarks::Bookmark;
 use super::card::Over;
 use super::dock::Edge;
-use super::files::{REFUSED, clean_name};
 use super::menu::{entry, export_menu};
 use super::{BAR, Drag, job};
 use crate::app::App;
@@ -12,6 +11,7 @@ use crate::cmd::{COMMANDS, Cmd, shortcut_text};
 use crate::date;
 use crate::edit::{Asked, Env, Look};
 use crate::export::For;
+use crate::names::{REFUSED, clean_name};
 use crate::render::same_heading;
 use crate::theme::{self, Palette};
 use crate::vault::stem;

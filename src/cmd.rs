@@ -71,6 +71,7 @@ pub enum Cmd {
     Duplicate,
     DeleteLine,
     SelectNext,
+    Extract,
     FoldAll,
     UnfoldAll,
     Template,
@@ -111,7 +112,7 @@ impl Cmd {
                 | Repeat
         ) || matches!(self, Underline | Math | Comment | Callout | Attach)
             || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
-            || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
+            || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext | Extract)
     }
 
     /// Commands that go on while their key is held down.
@@ -207,6 +208,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Duplicate, "Duplicate lines", Some((ALT_SHIFT, Key::ArrowDown))),
     (Cmd::DeleteLine, "Delete lines", Some((CTRL_SHIFT, Key::K))),
     (Cmd::SelectNext, "Select next occurrence", Some((CTRL, Key::D))),
+    (Cmd::Extract, "Move the text or section to a new note", Some((CTRL_SHIFT, Key::N))),
     (Cmd::FoldAll, "Fold all sections", Some((CTRL_ALT, Key::OpenBracket))),
     (Cmd::UnfoldAll, "Unfold all sections", Some((CTRL_ALT, Key::CloseBracket))),
     (Cmd::LeftPanel, "Show or hide left panel", Some((CTRL_SHIFT, Key::L))),
@@ -233,6 +235,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::Search => "find everywhere",
         Cmd::Bookmark => "pin star favorite favourite",
         Cmd::Palette => "palette actions",
+        Cmd::Extract => "extract split refactor selection own page",
         Cmd::Files => "explorer sidebar",
         Cmd::Replace => "substitute",
         Cmd::Graph => "map network links",

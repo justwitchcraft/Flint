@@ -6,6 +6,7 @@ use crate::app::{App, Overlay};
 use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::mix;
 use crate::find::fold;
+use crate::names::clean_name;
 use crate::theme;
 use crate::vault::{self, Vault};
 use crate::workspace::To;
@@ -141,16 +142,6 @@ fn rows(v: &Vault, open: &HashSet<PathBuf>, order: Order, notes_only: bool) -> V
         }
     }
     out
-}
-
-/// Characters that cannot be part of a name, or would break links to it.
-pub(super) const REFUSED: &str = "/\\[]#^|\n";
-
-/// What was typed as a name, the way it can be used.
-pub(super) fn clean_name(name: &str) -> String {
-    let kept: String = name.chars().filter(|c| !REFUSED.contains(*c)).collect();
-    let words: Vec<_> = kept.split_whitespace().collect();
-    words.join(" ").trim_start_matches('.').trim().to_owned()
 }
 
 /// Whether a new name is still being typed.
@@ -701,11 +692,5 @@ mod tests {
         assert_eq!(new.last().unwrap(), "pic");
         let old = list(&v, &[], Order::ChangedBack, false);
         assert_eq!((old[2].as_str(), old.last().unwrap().as_str()), ("Note 10", "pic"));
-    }
-
-    #[test]
-    fn names_lose_what_breaks_links() {
-        assert_eq!(clean_name(" ..a/b [c]#d|e "), "ab cde");
-        assert_eq!(clean_name("  "), "");
     }
 }

@@ -1,7 +1,8 @@
 //! Dialogs: prompts and the frame around all the others.
 
-use super::{files::clean_name, job};
+use super::job;
 use crate::app::{App, Overlay};
+use crate::names::clean_name;
 use eframe::egui::{self, Align2, Frame, Key, Margin, TextEdit, Ui, vec2};
 
 fn dialog(ctx: &egui::Context) -> Frame {

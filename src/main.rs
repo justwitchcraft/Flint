@@ -14,6 +14,7 @@ mod diagram;
 mod edit;
 mod emoji;
 mod export;
+mod extract;
 mod find;
 mod fit;
 mod fonts;

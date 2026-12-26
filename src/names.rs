@@ -30,6 +30,16 @@ fn clean(path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Characters that cannot be part of a name, or would break links to it.
+pub const REFUSED: &str = "/\\[]#^|\n";
+
+/// What was typed as a name, the way it can be used.
+pub fn clean_name(name: &str) -> String {
+    let kept: String = name.chars().filter(|c| !REFUSED.contains(*c)).collect();
+    let words: Vec<_> = kept.split_whitespace().collect();
+    words.join(" ").trim_start_matches('.').trim().to_owned()
+}
+
 /// Whether a link is written from the folder of its note.
 pub fn is_relative(target: &str) -> bool {
     target.starts_with("./") || target.starts_with("../")
@@ -101,6 +111,12 @@ mod tests {
 
     fn names(paths: &[&str]) -> Names {
         Names::new(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn names_lose_what_breaks_links() {
+        assert_eq!(clean_name(" ..a/b [c]#d|e "), "ab cde");
+        assert_eq!(clean_name("  "), "");
     }
 
     #[test]
