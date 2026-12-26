@@ -1,5 +1,6 @@
 //! PDF files: what their pages look like, what is written on them and where their links lead.
 
+use crate::find::Pattern;
 use eframe::egui::{ColorImage, Pos2, Rect, Vec2, pos2, vec2};
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::BfString;
@@ -18,10 +19,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// How many files stay open.
 const KEPT: usize = 8;
+/// Pages can have parts in parts, which takes a lot of stack.
+const STACK: usize = 64 << 20;
 /// What a page is taken for until its file was read.
 const USUAL: Vec2 = vec2(595.0, 842.0);
 /// No table of contents needs more entries than this, and none is deeper.
@@ -97,6 +101,8 @@ pub struct Paper {
     /// Places that have a name.
     names: OnceLock<HashMap<Vec<u8>, Place>>,
     written: Vec<OnceLock<Written>>,
+    /// Whether all pages are being read, or were.
+    asked: AtomicBool,
 }
 
 type Opened = Result<Arc<Paper>, Trouble>;
@@ -161,7 +167,8 @@ impl Paper {
             return Err(Trouble::Broken);
         }
         let written = pages.iter().map(|_| OnceLock::new()).collect();
-        let mut paper = Self { pdf, pages, parts: Vec::new(), names: OnceLock::new(), written };
+        let (parts, names, asked) = Default::default();
+        let mut paper = Self { pdf, pages, parts, names, written, asked };
         // A broken table of contents does not make the pages useless.
         paper.parts = catch_unwind(AssertUnwindSafe(|| paper.contents())).unwrap_or_default();
         Ok(paper)
@@ -193,6 +200,28 @@ impl Paper {
                 .get(n)?
                 .get_or_init(|| catch_unwind(read).ok().flatten().unwrap_or_default()),
         )
+    }
+
+    /// Reads all pages in the background, and calls `news` whenever there are more.
+    pub fn read_all(self: &Arc<Self>, news: impl Fn() + Send + 'static) {
+        if self.asked.swap(true, Relaxed) {
+            return;
+        }
+        let paper = self.clone();
+        let work = move || {
+            for n in 0..paper.pages.len() {
+                paper.write_out(n);
+                if n % 16 == 15 || n + 1 == paper.pages.len() {
+                    news();
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("pages".into()).stack_size(STACK);
+        // Without a thread, only the pages that were seen are searched.
+        let running = thread.spawn(work);
+        if cfg!(test) {
+            running.unwrap().join().unwrap();
+        }
     }
 
     fn text(&self, n: usize) -> Option<Text> {
@@ -376,8 +405,9 @@ pub struct Text {
     /// Where each letter begins in it, and its place on the page in points.
     letters: Vec<(usize, Rect)>,
     lines: Vec<Row>,
-    /// Only the letters and digits, all of them small, and where each is in the text.
-    bare: (String, Vec<(usize, usize)>),
+    /// Only the letters and digits, all of them small, and where each is in the text. This is only
+    /// needed for pages with quotes.
+    bare: OnceLock<(String, Vec<(usize, usize)>)>,
 }
 
 #[derive(Debug)]
@@ -441,7 +471,16 @@ impl Text {
 
     /// The part of the text that a quote was taken from, and whether it goes on on the next page.
     pub fn quoted(&self, quote: &str) -> Option<(Range<usize>, bool)> {
-        let (all, places) = &self.bare;
+        let (all, places) = self.bare.get_or_init(|| {
+            let (mut all, mut places) = (String::new(), Vec::new());
+            for (at, c) in self.all.char_indices() {
+                if let Some(c) = bare(c) {
+                    places.push((all.len(), at));
+                    all.push(c);
+                }
+            }
+            (all, places)
+        });
         let quote: String = quote.chars().filter_map(bare).collect();
         // Everything between the first and the last words belongs to it, even a changed word.
         let ends = quote.char_indices().nth(ENDS).map_or(quote.len(), |c| c.0);
@@ -494,9 +533,7 @@ impl Text {
             }
             let text = &self.all[from..to];
             if let Some(last) = last.replace(row) {
-                let whole = |c: char| c.is_alphabetic();
-                let hyphen = out.ends_with(['-', '\u{ad}', '‐']);
-                let hyphen = hyphen && out.chars().rev().nth(1).is_some_and(whole);
+                let hyphen = hyphen(&out).is_some();
                 match self.between(last, row) {
                     Between::Paragraph => out.push_str("\n\n"),
                     Between::Line => {
@@ -517,6 +554,38 @@ impl Text {
             out.push_str(text);
         }
         out.trim().replace('\u{ad}', "")
+    }
+
+    /// Everything that a pattern finds. That may go on in the next line, even with a word that is
+    /// divided there.
+    pub fn find(&self, pattern: &Pattern) -> Vec<Range<usize>> {
+        let mut flat = String::with_capacity(self.all.len());
+        // Where something was left out, and how much that is up to there.
+        let mut cuts = vec![(0, 0)];
+        for (i, line) in self.all.split('\n').enumerate() {
+            let gone = match hyphen(&flat) {
+                Some(n) if line.starts_with(char::is_lowercase) => {
+                    flat.truncate(flat.len() - n);
+                    n + 1
+                }
+                Some(_) => 1,
+                None => {
+                    flat.push_str(if i == 0 { "" } else { " " });
+                    0
+                }
+            };
+            if gone > 0 {
+                let before = cuts.last().map_or(0, |c| c.1);
+                cuts.push((flat.len(), before + gone));
+            }
+            flat.push_str(line);
+        }
+        let left_out = |at: usize| cuts[cuts.partition_point(|c| c.0 <= at) - 1].1;
+        let place = |m: Range<usize>| {
+            let last = m.end.max(1) - 1;
+            m.start + left_out(m.start)..m.end + left_out(last)
+        };
+        pattern.all(&flat).into_iter().map(place).collect()
     }
 
     fn between(&self, a: &Row, b: &Row) -> Between {
@@ -642,16 +711,15 @@ impl Pen {
 
     fn finish(mut self) -> Text {
         self.end_line();
-        let mut found = (String::new(), Vec::new());
-        for (at, c) in self.text.all.char_indices() {
-            if let Some(c) = bare(c) {
-                found.1.push((found.0.len(), at));
-                found.0.push(c);
-            }
-        }
-        self.text.bare = found;
         self.text
     }
+}
+
+/// How long the hyphen is that a text ends with, if it is there because a word was divided.
+fn hyphen(text: &str) -> Option<usize> {
+    let mut end = text.chars().rev();
+    let hyphen = end.next().filter(|c| ['-', '\u{ad}', '‐'].contains(c))?;
+    end.next().filter(|c| c.is_alphabetic()).map(|_| hyphen.len_utf8())
 }
 
 /// A letter or digit as it is compared. Everything else may differ between a text and its quote.
@@ -703,6 +771,7 @@ impl<'a> Device<'a> for Pen {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::find::Options;
 
     /// A file with lines of text on every page. The first page links to the web and to the last
     /// page, and every page is in the table of contents under its first line.
@@ -858,6 +927,14 @@ pub mod tests {
         let rest = "early in the year, if the ground is not fro-\nzen";
         assert_eq!(quoted(long), Some((rest, true)));
         assert_eq!((quoted("Something else"), quoted("")), (None, None));
+        let find = |query: &str| {
+            let pattern = Pattern::new(query, Options::default()).unwrap().unwrap();
+            text.find(&pattern).into_iter().map(|r| &text.all[r]).collect::<Vec<_>>()
+        };
+        assert_eq!(find("frozen"), ["fro-\nzen"]);
+        assert_eq!(find("not frozen."), ["not fro-\nzen."]);
+        assert_eq!(find("THE SEEDS"), ["the seeds"]);
+        assert_eq!((find("zen").len(), find("fro-").len()), (1, 0));
     }
 
     #[test]

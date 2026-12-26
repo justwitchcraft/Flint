@@ -5,6 +5,7 @@ use crate::buffer::{Change, Edit, Sel};
 use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::{Look, mix};
 use crate::find::{Options, Pattern};
+use crate::workspace::Tab;
 use eframe::egui::{
     Align, Area, Button, Context, CornerRadius, Frame, Id, Key, Layout, Margin, Modifiers, Order,
     Rect, RichText, TextEdit, Ui, pos2, vec2,
@@ -21,9 +22,9 @@ pub struct Find {
     pub replacing: bool,
     focus: bool,
     /// Hash of the query, and of everything the matches depend on.
-    asked: u64,
-    key: u64,
-    error: Option<String>,
+    pub(super) asked: u64,
+    pub(super) key: u64,
+    pub(super) error: Option<String>,
 }
 
 impl App {
@@ -32,10 +33,15 @@ impl App {
         if replacing {
             self.write();
         }
-        let Some((tab, file)) = self.front() else { return };
-        let chosen = match tab.view.sels[..] {
-            [s] if !s.is_empty() => Some(file.doc.text()[s.range()].to_owned()),
-            _ => None,
+        let chosen = if self.on_pdf() {
+            self.chosen_on_page()
+        } else if let Some((tab, file)) = self.front() {
+            match tab.view.sels[..] {
+                [s] if !s.is_empty() => Some(file.doc.text()[s.range()].to_owned()),
+                _ => None,
+            }
+        } else {
+            return;
         };
         if let Some(text) = chosen.filter(|t| !t.contains('\n')) {
             self.find.query = text;
@@ -46,18 +52,26 @@ impl App {
     }
 
     pub fn close_find(&mut self) {
-        for t in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
-            t.view.matches.clear();
-        }
+        self.forget_matches();
         self.find.open = false;
         (self.find.key, self.find.asked) = (0, 0);
         self.focus_editor = true;
+    }
+
+    pub(super) fn forget_matches(&mut self) {
+        for t in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
+            t.view.matches.clear();
+            t.reader.found.clear();
+        }
     }
 
     /// Keeps the matches in line with the query and the note in front.
     fn find_matches(&mut self) {
         if !self.find.open {
             return;
+        }
+        if self.on_pdf() {
+            return self.find_on_pages();
         }
         let Some((tab, file)) = self.front() else { return };
         let (id, version) = (tab.id, file.doc.version());
@@ -70,9 +84,7 @@ impl App {
         (self.find.key, self.find.asked) = (key, asked);
         let pattern = Pattern::new(&self.find.query, self.find.options);
         self.find.error = pattern.as_ref().err().cloned();
-        for t in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
-            t.view.matches.clear();
-        }
+        self.forget_matches();
         let Some((tab, file)) = self.front() else { return };
         let found = pattern.ok().flatten().map(|p| p.all(file.doc.text())).unwrap_or_default();
         let from = tab.view.sels.last().map_or(0, |s| s.start());
@@ -87,15 +99,24 @@ impl App {
 
     /// Goes to the next or the previous match.
     pub fn find_next(&mut self, back: bool) {
+        let left = |t: &Tab| !t.view.matches.is_empty() || t.reader.count().0 > 0;
         // A search in all notes may have left matches to go through.
-        if !self.find.open && self.tab().is_none_or(|t| t.view.matches.is_empty()) {
+        if !self.find.open && !self.tab().is_some_and(left) {
             // Go on with what was looked for the last time.
             if self.find.query.is_empty() {
                 return self.open_find(false);
             }
             self.find.open = true;
         }
+        let shown = self.tab().is_some_and(|t| t.reader.count().1.is_some());
         self.find_matches();
+        if let Some(tab) = self.tab_mut().filter(|t| t.page.pdf().is_some()) {
+            // The first match was just found and is shown already.
+            if shown || back {
+                tab.reader.step(back);
+            }
+            return;
+        }
         let Some((tab, file)) = self.front() else { return };
         let at = tab.view.sels.last().copied().unwrap_or_default();
         let found = &tab.view.matches;
@@ -158,7 +179,7 @@ impl App {
             return;
         }
         let p = self.palette;
-        let read = self.tab().is_some_and(|t| t.look == Look::Read);
+        let read = self.tab().is_some_and(|t| t.look == Look::Read) || self.on_pdf();
         let width = 430.0f32.min(page.width() - 24.0);
         let mut close = false;
         Area::new(Id::unique("find"))
@@ -223,8 +244,11 @@ impl App {
                                     r.request_focus();
                                 }
                             }
-                            let view = self.tab().map(|t| (t.view.matches.len(), t.view.current));
-                            let (n, at) = view.unwrap_or_default();
+                            let count = |t: &Tab| match t.page.pdf() {
+                                Some(_) => t.reader.count(),
+                                None => (t.view.matches.len(), t.view.current),
+                            };
+                            let (n, at) = self.tab().map(count).unwrap_or_default();
                             let count = match (&self.find.error, n, at) {
                                 _ if self.find.query.is_empty() => String::new(),
                                 (Some(_), ..) => "Incomplete".into(),

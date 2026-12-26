@@ -273,9 +273,7 @@ impl App {
             let text = RichText::new("This file has no table of contents").size(12.5);
             ui.add(Label::new(text.color(self.palette.faint)).wrap());
         }
-        let here = self.tab().map_or((0, 0.0), |t| t.reader.place);
-        // What is a little below the edge is what someone looks at.
-        let here = (here.0, here.1 + 90.0);
+        let here = self.tab().map_or((0, 0.0), |t| t.reader.here());
         let current = paper.parts.iter().rposition(|p| p.place <= here);
         let mut go = None;
         let half = ui.available_height() * 0.65;

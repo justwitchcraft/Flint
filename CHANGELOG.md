@@ -83,6 +83,7 @@
 - The list of suggestions stays in its place while you type, and grows again when there is more to show.
 - PDF files open in a tab, also beside a note, where they are read page by page and remember how far you came. Text can be selected and copied without the line breaks of the page, links in the file work, and the right panel has its table of contents and the notes that link to it. Pinch or hold Ctrl and scroll to make pages larger.
 - `[[file.pdf#page=3]]` opens a PDF on that page, and `![[file.pdf#page=3]]` shows the page in the note.
+- Find works in PDF files too (Ctrl+F, F3). It also finds what goes on in the next line, even a word that is divided there.
 - Text selected in a PDF becomes a quote in the note beside it, with a link to its page (Ctrl+Shift+9, or the button above the text). What notes quote is marked in the file, which itself stays as it is, and a click on a mark leads to the note.
 - Spelling: dots appear under words that are in none of the Hunspell dictionaries on your computer. F7 goes from one to the next and offers corrections, and a right click does the same. Words you add are kept in `~/.config/flint/words.txt`. Code, links, tags, names such as GitHub and other alphabets are left alone.
 - In a `query` block, the parts of a search are suggested as well: operators with what they do, tags, folders, and properties with their values.

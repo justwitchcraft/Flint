@@ -3245,3 +3245,44 @@ fn text_in_pdf_files_becomes_a_quote() {
     let head = h.state().tab().unwrap().view.head();
     assert_eq!(head, both.find("> the").unwrap());
 }
+
+#[test]
+fn text_is_found_in_pdf_files() {
+    let (d, mut h) = harness("pdf-find", &[("A.md", "")], Look::Live);
+    let pages: Vec<Vec<String>> =
+        (1..=9).map(|i| vec![format!("Page {i}"), "Sow the".into(), "seeds".into()]).collect();
+    let pages: Vec<Vec<&str>> = pages.iter().map(|p| p.iter().map(|l| &**l).collect()).collect();
+    let pages: Vec<&[&str]> = pages.iter().map(|p| &p[..]).collect();
+    add_pdf(&d, &mut h, "Seeds.pdf", &pages);
+    h.state_mut().open_page(Path::new("Seeds.pdf"), 0, To::Here);
+    h.run_steps(5);
+    key(&mut h, CTRL, Key::F);
+    h.run_steps(2);
+    typed(&mut h, "THE seeds");
+    h.run_steps(3);
+    h.get_by_label("1 of 9");
+    let place = |h: &Ui| h.state().tab().unwrap().reader.place.0;
+    for _ in 0..4 {
+        key(&mut h, Modifiers::NONE, Key::Enter);
+    }
+    h.run_steps(5);
+    h.get_by_label("5 of 9");
+    assert!([3, 4].contains(&place(&h)), "{}", place(&h));
+    // The footer and the contents agree on the page, although some of the one before is there.
+    h.get_by_label("Page 5 of 9");
+    assert_eq!(h.state().tab().unwrap().reader.here().0, 4);
+    shot(&mut h, "pdf-find");
+    key(&mut h, Modifiers::SHIFT, Key::Enter);
+    h.run_steps(5);
+    h.get_by_label("4 of 9");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(3);
+    assert!(!h.state().find.open && h.state().tab().unwrap().reader.count().0 == 0);
+    // F3 goes on with it later, from the page that is read then.
+    key(&mut h, Modifiers::NONE, Key::End);
+    h.run_steps(3);
+    key(&mut h, Modifiers::NONE, Key::F3);
+    h.run_steps(3);
+    let shown = h.state().tab().unwrap().reader.count();
+    assert!(shown.0 == 9 && shown.1 >= Some(7), "{shown:?}");
+}

@@ -5,7 +5,8 @@ use super::{job, pane::FOOT};
 use crate::app::App;
 use crate::buffer::Sel;
 use crate::cmd::{Cmd, shortcut_text};
-use crate::edit::ops;
+use crate::edit::{mix, ops};
+use crate::find::Pattern;
 use crate::html::escaped;
 use crate::pdf::{self, Paper, Place, Text, To, Trouble};
 use crate::render::{Action, Dest};
@@ -13,8 +14,8 @@ use crate::vault::{Vault, name, stem};
 use crate::workspace::{self, Page};
 use eframe::egui::{
     self, Align, Area, Color32, CursorIcon, Event, EventFilter, Frame, Id, Key, Label, Layout,
-    Margin, Modifiers, Order, Pos2, Rect, ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2, pos2,
-    vec2,
+    Margin, Modifiers, Order, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    UiBuilder, Vec2, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use std::collections::HashMap;
@@ -34,6 +35,11 @@ const ZOOM: (f32, f32) = (0.3, 6.0);
 const PAUSE: f64 = 0.12;
 /// Where a page is seen after going to something on it.
 const ABOVE: f32 = 24.0;
+/// How far below the edge of the window someone reads, in points of the page.
+const BELOW: f32 = 90.0;
+/// The color behind what someone looks for, and around the match that is shown.
+const FOUND: Color32 = Color32::from_rgba_premultiplied(80, 46, 0, 80);
+const CURRENT: Color32 = Color32::from_rgb(214, 104, 0);
 /// The color behind text that is quoted in a note.
 const QUOTED: Color32 = Color32::from_rgba_premultiplied(102, 84, 24, 102);
 
@@ -56,8 +62,16 @@ pub struct Reader {
     since: f64,
     /// Selected text, from where it was started to where it goes.
     chosen: Option<(Spot, Spot)>,
+    /// The page that is being read. The place may still be on the one before it.
+    now: usize,
     /// The number of a page that is being typed.
     asked: Option<String>,
+    /// Where on each page there is what someone looks for, if the page was searched already.
+    pub found: Vec<Option<Vec<Range<usize>>>>,
+    /// The one of them that is shown, with its page.
+    current: Option<Spot>,
+    /// It has to come into view.
+    follow: bool,
     #[cfg(test)]
     probe: Vec<Pos2>,
 }
@@ -73,7 +87,11 @@ impl Reader {
             painted: 0.0,
             since: 0.0,
             chosen: None,
+            now: place.0,
             asked: None,
+            found: Vec::new(),
+            current: None,
+            follow: false,
             #[cfg(test)]
             probe: Vec::new(),
         }
@@ -89,6 +107,36 @@ impl Reader {
     #[cfg(test)]
     pub fn probe(&self, n: usize) -> (Pos2, f32) {
         (self.probe[n], self.scale)
+    }
+
+    /// What someone looks at: a little below the edge of the window, on the page being read.
+    pub fn here(&self) -> Place {
+        let (n, y) = self.place;
+        if self.now > n { (self.now, BELOW) } else { (n, y + BELOW) }
+    }
+
+    /// How many matches there are, and which one is shown.
+    pub fn count(&self) -> (usize, Option<usize>) {
+        let on = |n: usize| self.found[n].as_ref().map_or(0, Vec::len);
+        let before = |(n, i): Spot| (0..n).map(on).sum::<usize>() + i;
+        let current = self.current.filter(|c| c.1 < self.found.get(c.0).map_or(0, |_| on(c.0)));
+        ((0..self.found.len()).map(on).sum(), current.map(before))
+    }
+
+    /// Goes to the next or the previous match.
+    pub fn step(&mut self, back: bool) {
+        let all = self.found.iter().enumerate();
+        let all = all.flat_map(|(n, f)| (0..f.as_ref().map_or(0, Vec::len)).map(move |i| (n, i)));
+        let all: Vec<Spot> = all.collect();
+        // Without a match before, it goes on from the page that is being read.
+        let here = self.current.unwrap_or((self.place.0, 0));
+        let next = if back {
+            all.iter().rfind(|m| **m < here).or(all.last())
+        } else {
+            let first = self.current.is_none();
+            all.iter().find(|m| **m > here || first && **m == here).or(all.first())
+        };
+        (self.current, self.follow) = (next.copied(), next.is_some());
     }
 
     /// The selected part of a page.
@@ -263,6 +311,19 @@ impl<'a> Sheets<'a> {
     fn y(&self, (n, y): Place) -> f32 {
         self.tops[n.min(self.tops.len() - 1)] + y * self.scale
     }
+
+    /// The page that is being read: the one with the largest part in the window, or the first of
+    /// them if there are several.
+    fn read(&self, from: f32, high: f32) -> usize {
+        let part = |n: usize| {
+            let rect = self.rect(n);
+            rect.bottom().min(from + high) - rect.top().max(from)
+        };
+        let first = self.place(from).0;
+        let seen = (first..self.pages.len()).take_while(|n| self.tops[*n] < from + high);
+        // Rounding must not decide between two pages.
+        seen.fold(first, |best, n| if part(n) > part(best) + 2.0 { n } else { best })
+    }
 }
 
 impl App {
@@ -288,6 +349,47 @@ impl App {
             tab.reader.go(place);
         }
         self.focus_editor = true;
+    }
+
+    pub(super) fn on_pdf(&self) -> bool {
+        self.tab().is_some_and(|t| t.page.pdf().is_some())
+    }
+
+    /// The selected text of the PDF in front.
+    pub(super) fn chosen_on_page(&self) -> Option<String> {
+        let tab = self.tab()?;
+        let paper = self.images.known(&self.vault.as_ref()?.abs(tab.page.pdf()?))?;
+        tab.reader.text(&paper).map(|t| t.1)
+    }
+
+    /// Keeps the matches in the PDF in front in line with the query.
+    pub(super) fn find_on_pages(&mut self) {
+        let Some(tab) = self.tab() else { return };
+        let file = tab.page.pdf().zip(self.vault.as_ref()).map(|(p, v)| v.abs(p));
+        let Some(paper) = file.and_then(|f| self.images.known(&f)) else { return };
+        let asked = mix((&self.find.query, self.find.options));
+        let key = mix((asked, tab.id, Arc::as_ptr(&paper) as usize));
+        let new = key != self.find.key;
+        if !new && !tab.reader.found.contains(&None) {
+            return;
+        }
+        let pattern = Pattern::new(&self.find.query, self.find.options);
+        if new {
+            self.find.error = pattern.as_ref().err().cloned();
+            (self.find.key, self.find.asked) = (key, asked);
+            self.forget_matches();
+        }
+        let (Ok(Some(pattern)), Some(tab)) = (pattern, self.tab_mut()) else { return };
+        let reader = &mut tab.reader;
+        if new {
+            (reader.found, reader.current) = (vec![None; paper.pages.len()], None);
+        }
+        for (n, found) in reader.found.iter_mut().enumerate().filter(|f| f.1.is_none()) {
+            *found = paper.written(n).map(|w| w.text.find(&pattern));
+        }
+        if reader.current.is_none() && reader.count().0 > 0 {
+            reader.step(false);
+        }
     }
 
     /// The note that quotes go to: the one beside, or else the one that was read last.
@@ -449,6 +551,19 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
+        // A match only moves the page if it is out of sight.
+        if std::mem::take(&mut reader.follow)
+            && let Some((n, i)) = reader.current
+            && let Some(m) = reader.found.get(n).and_then(|f| f.as_ref()?.get(i))
+            && let Some(rect) = paper.written(n).and_then(|w| w.text.areas(m).first().copied())
+        {
+            let (top, high) = (sheets.y((n, rect.top())), rect.height() * sheets.scale);
+            let seen = sheets.y(reader.place);
+            if top < seen + 50.0 || top + high > seen + body.height() - 30.0 {
+                let y = (top - body.height() * 0.3).max(0.0);
+                (reader.place, reader.moved) = (sheets.place(y), true);
+            }
+        }
         let start = reader.moved || reader.scale != sheets.scale;
         (reader.moved, reader.scale) = (false, sheets.scale);
 
@@ -502,6 +617,21 @@ impl App {
                 };
                 for (part, _) in self.quotes.on(path, &quotes, &paper, n).iter() {
                     paint(part, QUOTED);
+                }
+                for (i, m) in reader.found.get(n).into_iter().flatten().flatten().enumerate() {
+                    paint(m, FOUND);
+                    if reader.current == Some((n, i)) {
+                        for area in written.text.areas(m) {
+                            let area = (area * sheets.scale).translate(rect.min.to_vec2());
+                            let line = Stroke::new(1.5, CURRENT);
+                            ui.painter().rect_stroke(
+                                area.expand(1.0),
+                                2,
+                                line,
+                                StrokeKind::Outside,
+                            );
+                        }
+                    }
                 }
                 if let Some(part) = reader.part(n, &written.text) {
                     let area = paint(&part, p.accent.gamma_multiply(0.34));
@@ -614,8 +744,8 @@ impl App {
 
         let Some(tab) = self.panes[pane].tabs.get_mut(active) else { return };
         let reader = &mut tab.reader;
-        // The page that is being read is the one in the middle of the window.
-        let now = sheets.place(offset.y + body.height() * 0.4).0;
+        let now = sheets.read(offset.y, body.height());
+        reader.now = now;
         let last = paper.pages.len() - 1;
         if turn != 0 {
             go = Some((now.saturating_add_signed(turn as isize).min(last), 0.0));
@@ -623,13 +753,18 @@ impl App {
         if end.0 || end.1 {
             go = Some((if end.1 { last } else { 0 }, 0.0));
         }
+        let mut close = false;
         if key(Key::Escape) {
             reader.chosen = None;
+            close = reader.count().0 > 0;
         }
         let select = Modifiers::COMMAND;
         if focused && ui.input_mut(|i| i.consume_key(select, Key::A)) {
             let text = paper.written(now).map_or(0, |w| w.text.all.len());
             reader.chosen = Some(((now, 0), (now, text)));
+        }
+        if close {
+            self.close_find();
         }
         if focused && ui.input(|i| i.events.contains(&Event::Copy)) {
             self.copy_from_page(&ctx, pane);
@@ -639,6 +774,13 @@ impl App {
             let first = self.panes[pane].tab().and_then(|t| t.reader.chosen);
             let link = self.page_link(path, first.map_or(now, |(a, b)| a.0.min(b.0)));
             self.page_bar(&ctx, body, chosen, link);
+        }
+        if front {
+            if self.find.open {
+                let ctx = ctx.clone();
+                paper.read_all(move || ctx.request_repaint());
+            }
+            self.find_bar(&ctx, page);
         }
         r.context_menu(|ui| self.page_menu(ui, pane, path, now));
         self.page_foot(ui, page, pane, (now, last));

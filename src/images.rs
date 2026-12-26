@@ -81,6 +81,11 @@ impl Images {
         self.diagrams.news(ctx) + self.files.borrow().changes
     }
 
+    /// A PDF file, if it was read already.
+    pub fn known(&self, file: &Path) -> Option<Arc<Paper>> {
+        self.files.borrow().papers.known(file)?.ok()
+    }
+
     /// The picture as it is shown with a width in pixels. `None` until it was read.
     pub fn show(&self, ctx: &Context, path: &Path, width: f32) -> Option<Shown> {
         let size = self.size(path)?;
