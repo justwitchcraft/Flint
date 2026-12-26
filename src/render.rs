@@ -1,5 +1,6 @@
 //! Reading view: parses Markdown into blocks and draws them with egui.
 
+use crate::code;
 use crate::editor::heading_scale;
 use crate::md::{self, dest};
 use crate::theme::{self, Palette};
@@ -711,7 +712,7 @@ impl View<'_> {
         let r = Frame::new().fill(p.inset).corner_radius(8).inner_margin(12).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             egui::ScrollArea::horizontal().show(ui, |ui| {
-                let job = code_job(text, lang, self.size * 0.88, p);
+                let job = code::job(text, lang, self.size * 0.88, p);
                 ui.add(Label::new(job).selectable(true).extend());
             });
         });
@@ -957,60 +958,6 @@ fn section<'a>(text: &'a str, heading: &str) -> &'a str {
     let start = &info.headings[i];
     let end = info.headings[i + 1..].iter().find(|h| h.level <= start.level);
     &text[start.offset..end.map_or(text.len(), |h| h.offset)]
-}
-
-/// Small language-agnostic highlighter: comments, strings, numbers and common keywords.
-fn code_job(text: &str, lang: &str, size: f32, p: &Palette) -> LayoutJob {
-    const KEYWORDS: &str = " as async await break case catch class const continue def default do elif \
-        else enum export extends false finally fn for from func function if impl import in interface \
-        lambda let loop match mod move mut new nil None not null or pass pub raise ref return self \
-        Self static struct super switch this throw trait True False true try type typeof undefined \
-        use var void where while with yield and echo fi then done local select insert update delete \
-        SELECT FROM WHERE INSERT UPDATE DELETE JOIN ";
-    let mut job = LayoutJob::default();
-    let plain = matches!(lang, "" | "text" | "txt" | "md" | "markdown" | "html");
-    let hash =
-        matches!(lang, "py" | "python" | "sh" | "bash" | "zsh" | "yaml" | "yml" | "toml" | "ruby");
-    let line_comment = if hash { "#" } else { "//" };
-    let mut i = 0;
-    while i < text.len() {
-        let rest = &text[i..];
-        let c = rest.chars().next().unwrap_or(' ');
-        let (len, color) = if plain {
-            (rest.len(), p.text)
-        } else if rest.starts_with(line_comment) {
-            (rest.find('\n').unwrap_or(rest.len()), p.faint)
-        } else if rest.starts_with("/*") {
-            (rest.find("*/").map_or(rest.len(), |e| e + 2), p.faint)
-        } else if c == '"' || c == '\'' || c == '`' {
-            let mut escaped = false;
-            let end = rest.char_indices().skip(1).find(|(_, x)| {
-                let stop = !escaped && (*x == c || *x == '\n');
-                escaped = !escaped && *x == '\\';
-                stop
-            });
-            match end {
-                Some((e, x)) if x == c => (e + 1, p.green),
-                _ => (1, p.text), // A lone quote, such as a Rust lifetime.
-            }
-        } else if c.is_alphanumeric() || c == '_' {
-            let end = rest.find(|x: char| !(x.is_alphanumeric() || x == '_')).unwrap_or(rest.len());
-            let word = &rest[..end];
-            let color = if c.is_ascii_digit() {
-                p.blue
-            } else if KEYWORDS.contains(&format!(" {word} ")) {
-                p.accent
-            } else {
-                p.text
-            };
-            (end, color)
-        } else {
-            (c.len_utf8(), p.muted)
-        };
-        job.append(&rest[..len], 0.0, theme::mono(size, color));
-        i += len;
-    }
-    job
 }
 
 /// True when a link target names an attachment rather than a note.

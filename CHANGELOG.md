@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Code blocks are colored by language, for about 60 language names.
 - Custom title bar that holds the tabs, view buttons and window buttons.
 - Accent colors with violet as the default, a custom color, window opacity and background blur.
 - README with screenshots and a reference on how Obsidian works.
