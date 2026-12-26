@@ -54,7 +54,7 @@ Flint remembers the folder, so next time run `flint` alone.
 | Ctrl+B, Ctrl+I, Ctrl+K | Bold, italic, link |
 | Ctrl+D | Select the next occurrence |
 | Alt+Up, Alt+Down | Move lines |
-| F2 | Rename or move |
+| F2 | Rename |
 | Alt+Left, Alt+Right | Back, forward |
 
 Click a link to follow it. Ctrl+click opens it in a new tab.

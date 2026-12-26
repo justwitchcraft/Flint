@@ -15,6 +15,9 @@
 - Notes side by side in up to four panes. Drag a tab or a note to the edge of a page, or press Ctrl+\.
 - Tabs can be reordered, pinned and reopened (Ctrl+Shift+T), and each has its own history.
 - Flint reopens where you left it: tabs, panes, folded sections, scroll position and cursor.
+- The file tree sorts by name or by date, counts `Note 2` before `Note 10`, and can hide files that are not notes. Names are changed in place, folders open when something is held over them, and a button in each folder adds a note.
+- The tree works with the keyboard: arrow keys, Enter, F2 and Delete. "Go to the file tree" in the command list leads there.
+- Commands to move a note to another folder, which can be typed or chosen, and to duplicate it.
 - Moving, renaming and deleting can be taken back, so nothing asks for confirmation any more. An Undo button appears for a moment, and the command list has it too.
 - Folders and other files can be renamed, moved and deleted like notes. Links in and to everything that moves are updated: relative ones, those in properties, and the files on a canvas.
 - Edit the title above a note to rename it. Links to it are updated.

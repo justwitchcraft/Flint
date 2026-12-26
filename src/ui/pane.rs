@@ -1,5 +1,6 @@
 //! Panes next to each other, each with its tabs and the page of the active one.
 
+use super::files::{REFUSED, clean_name};
 use super::{BAR, Drag, job, menu::entry};
 use crate::app::{App, COMMANDS, Cmd, shortcut_text};
 use crate::buffer::Sel;
@@ -659,10 +660,11 @@ impl Title<'_> {
         if focused {
             let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
             self.down = key(Key::Enter) || key(Key::ArrowDown) || key(Key::Tab);
-            if key(Key::Escape) {
-                name = stem(self.path);
-                self.down = true;
-            }
+        }
+        // Escape takes the focus away before this is reached.
+        if before && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            name = stem(self.path);
+            self.down = true;
         }
         let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
             ui.fonts_mut(|f| f.layout_job(look(text.as_str(), width)))
@@ -685,20 +687,15 @@ impl Title<'_> {
             state.store(ui.ctx(), id);
             ui.memory_mut(|m| m.request_focus(id));
         }
-        // These would end the name or the links to it.
-        let clean: String = name
-            .chars()
-            .map(|c| if c == '\n' { ' ' } else { c })
-            .filter(|c| !"/\\[]#^|".contains(*c))
-            .collect();
+        name.retain(|c| !REFUSED.contains(c));
         if self.down {
             ui.memory_mut(|m| m.surrender_focus(id));
         }
         let editing = !self.down && ui.memory(|m| m.has_focus(id));
-        *self.edited = editing.then(|| clean.clone());
-        let clean = clean.trim().trim_start_matches('.');
+        let clean = clean_name(&name);
+        *self.edited = editing.then_some(name);
         if before && !editing && !clean.is_empty() && clean != stem(self.path) {
-            self.name = Some(clean.to_owned());
+            self.name = Some(clean);
         }
         ui.add_space(12.0);
     }

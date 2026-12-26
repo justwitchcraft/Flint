@@ -5,6 +5,7 @@ use crate::edit::blocks::Role;
 use crate::edit::{Doc, Look, Place, View};
 use crate::moves::follow;
 use crate::search::Sort;
+use crate::ui::files::{Order, Tree};
 use crate::ui::search::Search;
 use crate::vault::stem;
 use eframe::egui::Id;
@@ -208,6 +209,8 @@ pub struct Session {
     places: Vec<(PathBuf, Place)>,
     searches: Vec<String>,
     sort: Sort,
+    order: Order,
+    notes_only: bool,
 }
 
 /// State of the workspace that the interface does not need to know about.
@@ -673,6 +676,8 @@ impl App {
             expanded: self.expanded.iter().cloned().collect(),
             searches: self.search.history.clone(),
             sort: self.search.sort,
+            order: self.tree.order,
+            notes_only: self.tree.notes_only,
         };
         let written = path
             .parent()
@@ -691,6 +696,7 @@ impl App {
         self.recent = s.recent;
         self.expanded = s.expanded.into_iter().collect();
         (self.search.history, self.search.sort) = (s.searches, s.sort);
+        (self.tree.order, self.tree.notes_only) = (s.order, s.notes_only);
         let mut panes = Vec::new();
         for (k, saved) in s.panes.into_iter().enumerate() {
             let mut pane = Pane { share: saved.share.clamp(0.05, 1.0), ..Default::default() };
@@ -727,6 +733,7 @@ impl App {
         self.focus = 0;
         self.recent.clear();
         self.expanded.clear();
+        self.tree = Tree::default();
         self.search = Search::default();
         self.changes.clear();
         self.memory = Memory { counter: self.memory.counter, ..Default::default() };

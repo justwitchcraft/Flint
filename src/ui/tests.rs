@@ -474,7 +474,7 @@ fn a_new_note_is_named_first_and_written_then() {
     typed(&mut h, "My / plan");
     key(&mut h, Modifiers::NONE, Key::Enter);
     typed(&mut h, "Go");
-    assert_eq!((current(&h).as_str(), text(&mut h).as_str()), ("x/My  plan.md", "Go"));
+    assert_eq!((current(&h).as_str(), text(&mut h).as_str()), ("x/My plan.md", "Go"));
     // Up from the first line goes back to the title, and links follow the new name.
     h.state_mut().open_note(Path::new("x/Old.md"), To::Reuse);
     h.state_mut().write();
@@ -484,6 +484,12 @@ fn a_new_note_is_named_first_and_written_then() {
     key(&mut h, CTRL, Key::S);
     assert_eq!(current(&h), "x/Old and new.md");
     assert_eq!(read(&d, "x/A.md"), "[[Old and new]]");
+    // Escape takes back what was typed.
+    key(&mut h, Modifiers::NONE, Key::ArrowUp);
+    typed(&mut h, " x");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    typed(&mut h, "Y");
+    assert_eq!((current(&h).as_str(), text(&mut h).as_str()), ("x/Old and new.md", "Ytext"));
 }
 
 #[test]
@@ -532,6 +538,103 @@ fn renaming_moves_everything_that_knows_the_note() {
     h.state_mut().trash(Path::new("d/Better.md"));
     key(&mut h, Modifiers::ALT, Key::ArrowRight);
     assert_eq!(current(&h), "A.md", "there is nothing to go forward to");
+}
+
+#[test]
+fn the_tree_works_with_the_keyboard() {
+    let files = [("A.md", "[[C]]"), ("d/B.md", "b"), ("d/C.md", "c"), ("e.pdf", "")];
+    let (d, mut h) = harness("tree", &files, Look::Live);
+    let ctx = Context::default();
+    let press = |h: &mut Ui, keys: &[Key]| {
+        for k in keys {
+            key(h, Modifiers::NONE, *k);
+        }
+    };
+    let exists = |p: &str| d.0.join("Notes").join(p).exists();
+    let ui = h.ctx.clone();
+    h.state_mut().run(Cmd::Files, &ui);
+    h.run_steps(2);
+    // From the note in front up to the folder, into it, and to its second note.
+    press(&mut h, &[Key::ArrowUp, Key::ArrowRight, Key::ArrowRight, Key::ArrowDown, Key::Enter]);
+    assert_eq!(current(&h), "d/C.md");
+    // A new name can be typed in place, and links follow it.
+    h.state_mut().run(Cmd::Files, &ui);
+    h.run_steps(2);
+    press(&mut h, &[Key::F2]);
+    typed(&mut h, "New/ name");
+    press(&mut h, &[Key::Enter]);
+    assert!(exists("d/New name.md") && read(&d, "A.md") == "[[New name]]");
+    assert_eq!(current(&h), "d/New name.md");
+    h.state_mut().run(Cmd::Files, &ui);
+    h.run_steps(2);
+    press(&mut h, &[Key::F2]);
+    typed(&mut h, "x");
+    press(&mut h, &[Key::Escape]);
+    assert!(exists("d/New name.md"), "Escape leaves the name alone");
+    press(&mut h, &[Key::Delete]);
+    assert!(!exists("d/New name.md"));
+    key(&mut h, CTRL, Key::Z);
+    assert!(exists("d/New name.md"));
+    h.state_mut().undo_files();
+    assert!(exists("d/C.md") && read(&d, "A.md") == "[[C]]");
+    // The other way to move something is to choose a folder.
+    h.state_mut().show(Overlay::Move("e.pdf".into()));
+    h.run_steps(2);
+    typed(&mut h, "Papers/2026");
+    press(&mut h, &[Key::Enter]);
+    assert!(exists("Papers/2026/e.pdf"));
+    h.state_mut().open_note(Path::new("d/B.md"), To::Reuse);
+    h.state_mut().run(Cmd::CopyNote, &ctx);
+    assert_eq!((current(&h).as_str(), read(&d, "d/B 1.md").as_str()), ("d/B 1.md", "b"));
+}
+
+#[test]
+fn the_tree_takes_what_is_dropped_on_it() {
+    let files = [("A.md", ""), ("d/B.md", "b"), ("e/f/C.md", "c")];
+    let (d, mut h) = harness("drop", &files, Look::Live);
+    let exists = |p: &str| d.0.join("Notes").join(p).exists();
+    let row = |h: &Ui, name: &str| h.get_by_role_and_label(Role::ListItem, name).rect().center();
+    let (from, to) = (row(&h, "A"), row(&h, "d"));
+    drag(&mut h, from, to);
+    assert!(exists("d/A.md"));
+    // Dropping on something in a folder means the folder as well.
+    h.get_by_role_and_label(Role::ListItem, "d").click();
+    h.run_steps(2);
+    let (from, to) = (row(&h, "e"), row(&h, "B"));
+    drag(&mut h, from, to);
+    assert!(exists("d/e/f/C.md") && !exists("e"));
+    // A folder cannot go into itself, and nothing below the rows is the top of the vault.
+    let (from, to) = (row(&h, "d"), row(&h, "e"));
+    drag(&mut h, from, to);
+    assert!(exists("d/e/f/C.md"));
+    let (from, end) = (row(&h, "e"), row(&h, "B") + vec2(0.0, 120.0));
+    drag(&mut h, from, end);
+    assert!(exists("e/f/C.md"));
+}
+
+#[test]
+fn new_folders_get_their_name_in_the_tree() {
+    let (d, mut h) = harness("folder", &[("A.md", "a")], Look::Live);
+    let at = h.get_by_role_and_label(Role::ListItem, "A").rect().center();
+    // The menu of the tree stands next to the button for new notes.
+    let menu = h.get_by_label("New note (Ctrl+N)").rect().center() - vec2(30.0, 0.0);
+    click(&mut h, menu, PointerButton::Primary, 1);
+    h.get_by_label_contains("New folder").click();
+    h.run_steps(4);
+    typed(&mut h, "Plans");
+    // Clicking somewhere else is as good as pressing Enter.
+    click(&mut h, at + vec2(0.0, 28.0), PointerButton::Primary, 1);
+    assert!(d.0.join("Notes/Plans").is_dir(), "{:?}", h.state().vault.as_ref().unwrap().folders);
+    let folder = h.get_by_role_and_label(Role::ListItem, "Plans").rect();
+    h.event(Event::PointerMoved(folder.center()));
+    h.run_steps(2);
+    h.get_by_label("New note in Plans").click();
+    h.run_steps(4);
+    assert_eq!(current(&h), "Plans/Untitled.md");
+    typed(&mut h, "First");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, "text");
+    assert_eq!((current(&h).as_str(), text(&mut h).as_str()), ("Plans/First.md", "text"));
 }
 
 #[test]
@@ -869,7 +972,7 @@ fn every_view_draws() {
     files.sort_by_key(|f| f.0 != "Welcome.md");
     let refs: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     assert_eq!(refs[0].1, HOME);
-    let (_d, mut h) = harness("views", &refs, Look::Live);
+    let (d, mut h) = harness("views", &refs, Look::Live);
     let ctx = h.ctx.clone();
     let shots = std::env::var_os("FLINT_SHOTS").map(PathBuf::from);
     let shot = |h: &mut Ui, name: &str| {
@@ -879,6 +982,13 @@ fn every_view_draws() {
         }
     };
     shot(&mut h, "write");
+    fs::write(d.0.join("Notes/Projects/Beds.png"), "").unwrap();
+    h.state_mut().rescan();
+    h.state_mut().expanded.insert("Projects".into());
+    h.run_steps(2);
+    let folder = h.get_by_role_and_label(Role::ListItem, "Projects").rect();
+    h.event(Event::PointerMoved(folder.center()));
+    shot(&mut h, "tree");
     let at = text(&mut h).find("plain Markdown").unwrap();
     let at = spot(&mut h, at + 2);
     click(&mut h, at, PointerButton::Primary, 2);

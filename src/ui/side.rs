@@ -2,7 +2,7 @@
 
 use super::search::{Clicked, Mark, Style};
 use super::{BAR, job};
-use crate::app::{App, Cmd, Overlay, Side};
+use crate::app::{App, Cmd, Side, shortcut_text};
 use crate::edit::{self, Heading};
 use crate::search;
 use crate::theme;
@@ -37,11 +37,12 @@ impl App {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if app.icon_button(ui, icon::NOTE_PENCIL, "New note", false).clicked() {
+                let tip = format!("New note ({})", shortcut_text(Cmd::NewNote));
+                if app.icon_button(ui, icon::NOTE_PENCIL, &tip, false).clicked() {
                     app.run(Cmd::NewNote, ui.ctx());
                 }
-                if app.icon_button(ui, icon::FOLDER_PLUS, "New folder", false).clicked() {
-                    app.show(Overlay::NewFolder(PathBuf::new()));
+                if app.side == Side::Files {
+                    app.tree_menu(ui);
                 }
             });
         });

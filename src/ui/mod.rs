@@ -1,7 +1,7 @@
 //! Window layout: side panels, panes and whatever floats above them.
 
 pub mod complete;
-mod files;
+pub mod files;
 pub mod find;
 mod menu;
 mod overlay;

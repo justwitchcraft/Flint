@@ -1,10 +1,10 @@
 //! Dialogs: the note switcher, the command list, prompts and settings.
 
-use super::job;
+use super::{files::clean_name, job};
 use crate::app::{App, COMMANDS, Cmd, Overlay, fuzzy, shortcut_text};
 use crate::edit::Look;
 use crate::theme;
-use crate::vault::stem;
+use crate::vault::{self, stem};
 use crate::workspace::To;
 use eframe::egui::{
     self, Align2, FontId, Frame, Key, Margin, Modifiers, RichText, ScrollArea, Sense, Stroke,
@@ -20,6 +20,7 @@ fn dialog(ctx: &egui::Context) -> Frame {
 /// What an entry of a list stands for.
 enum Pick {
     Note(PathBuf),
+    Folder(PathBuf),
     Create(String),
     Run(Cmd),
 }
@@ -37,22 +38,19 @@ impl App {
                 match &overlay {
                     Overlay::Settings => self.settings(ui),
                     Overlay::Rename(path) => {
-                        if self.prompt(ui, "Rename or move", "Folder/Name") {
-                            let name = self.query.clone();
-                            self.rename(path, &name);
-                            self.overlay = None;
-                        }
-                    }
-                    Overlay::NewFolder(dir) => {
-                        if self.prompt(ui, "New folder", "Name") {
-                            let name = self.query.trim().to_owned();
+                        if self.prompt(ui, "Rename", "Name") {
+                            let name = clean_name(&self.query);
                             if !name.is_empty() {
-                                self.new_folder(&dir.join(name));
+                                let to = path.with_file_name(name);
+                                self.rename(path, &to.to_string_lossy());
                             }
                             self.overlay = None;
                         }
                     }
-                    Overlay::Switcher | Overlay::Commands | Overlay::Templates => {
+                    Overlay::Switcher
+                    | Overlay::Commands
+                    | Overlay::Templates
+                    | Overlay::Move(_) => {
                         self.picker_list(ui, &overlay);
                     }
                 }
@@ -101,6 +99,24 @@ impl App {
                     items.push((score, label.to_string(), shortcut_text(*cmd), Pick::Run(*cmd)));
                 }
             }
+        } else if let (Overlay::Move(from), Some(v)) = (overlay, &self.vault) {
+            let top = PathBuf::new();
+            for dir in std::iter::once(&top).chain(&v.folders) {
+                if from.parent() == Some(dir) || dir.starts_with(from) {
+                    continue;
+                }
+                let name = match dir.to_string_lossy().into_owned() {
+                    name if name.is_empty() => "Top of the vault".to_owned(),
+                    name => name,
+                };
+                let Some(mut score) = fuzzy(query, &name) else { continue };
+                if query.is_empty() {
+                    // Folders that were used last come first.
+                    let at = self.recent.iter().position(|p| p.parent() == Some(dir));
+                    score = at.unwrap_or(1000 + items.len());
+                }
+                items.push((score, name, String::new(), Pick::Folder(dir.clone())));
+            }
         } else {
             let paths: Vec<PathBuf> = match (overlay, &self.vault) {
                 (Overlay::Templates, _) => self.templates(),
@@ -126,7 +142,8 @@ impl App {
         items.truncate(60);
         let exact = items.iter().any(|i| i.1.to_lowercase() == query.to_lowercase());
         let mut items: Vec<_> = items.into_iter().map(|(_, a, b, c)| (a, b, c)).collect();
-        if *overlay == Overlay::Switcher && !query.is_empty() && !exact {
+        let creates = matches!(overlay, Overlay::Switcher | Overlay::Move(_));
+        if creates && !query.is_empty() && !exact {
             let new = Pick::Create(query.to_owned());
             items.push((format!("Create \"{query}\""), String::new(), new));
         }
@@ -145,6 +162,7 @@ impl App {
         let hint = match overlay {
             Overlay::Switcher => "Find or create a note",
             Overlay::Commands => "Run a command",
+            Overlay::Move(_) => "Move to a folder",
             _ => "Choose a template",
         };
         let edit = TextEdit::singleline(&mut self.query)
@@ -187,6 +205,7 @@ impl App {
             for (i, (label, detail, pick)) in items.iter().enumerate() {
                 let glyph = match pick {
                     Pick::Note(_) => icon::FILE_TEXT,
+                    Pick::Folder(_) => icon::FOLDER_SIMPLE,
                     Pick::Create(_) => icon::PLUS,
                     Pick::Run(_) => "",
                 };
@@ -207,6 +226,10 @@ impl App {
         match pick {
             Pick::Note(path) if *overlay == Overlay::Templates => self.insert_template(&path),
             Pick::Note(path) => _ = self.open_note(&path, To::click(ctrl)),
+            Pick::Folder(dir) => self.move_to(overlay, &dir),
+            Pick::Create(name) if matches!(overlay, Overlay::Move(_)) => {
+                self.move_to(overlay, Path::new(name.trim_matches('/')));
+            }
             Pick::Create(name) => {
                 let path = PathBuf::from(&name);
                 let dir = path.parent().unwrap_or(Path::new("")).to_owned();
@@ -217,6 +240,12 @@ impl App {
                 }
             }
             Pick::Run(cmd) => self.run(cmd, ui.ctx()),
+        }
+    }
+
+    fn move_to(&mut self, overlay: &Overlay, dir: &Path) {
+        if let Overlay::Move(from) = overlay {
+            self.relocate(from, &dir.join(vault::name(from)));
         }
     }
 

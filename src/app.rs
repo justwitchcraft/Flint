@@ -13,7 +13,7 @@ use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::system;
 use crate::theme::{self, Palette};
 use crate::ui::search::{List, Search};
-use crate::ui::{Outline, complete::Complete, find::Find};
+use crate::ui::{Outline, complete::Complete, files::Tree, find::Find};
 use crate::vault::{Vault, is_note, name, stem};
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate};
@@ -39,7 +39,7 @@ pub enum Overlay {
     Commands,
     Templates,
     Rename(PathBuf),
-    NewFolder(PathBuf),
+    Move(PathBuf),
     Settings,
 }
 
@@ -49,6 +49,7 @@ pub enum Cmd {
     QuickOpen,
     Palette,
     Search,
+    Files,
     Find,
     Replace,
     FindNext,
@@ -59,6 +60,8 @@ pub enum Cmd {
     Source,
     Save,
     Rename,
+    Move,
+    CopyNote,
     Trash,
     UndoFiles,
     NewTab,
@@ -141,6 +144,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Daily, "Open today's note", Some((CTRL_SHIFT, Key::D))),
     (Cmd::Search, "Search in all notes", Some((CTRL_SHIFT, Key::F))),
     (Cmd::Palette, "Show all commands", Some((CTRL, Key::P))),
+    (Cmd::Files, "Go to the file tree", None),
     (Cmd::Find, "Find in note", Some((CTRL, Key::F))),
     (Cmd::Replace, "Find and replace in note", Some((CTRL, Key::H))),
     (Cmd::FindNext, "Next match", Some((Modifiers::NONE, Key::F3))),
@@ -159,7 +163,9 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Split, "Open to the side", Some((CTRL, Key::Backslash))),
     (Cmd::OtherPane, "Go to the next pane", Some((CTRL_SHIFT, Key::Backslash))),
     (Cmd::Save, "Save now", Some((CTRL, Key::S))),
-    (Cmd::Rename, "Rename or move note", Some((Modifiers::NONE, Key::F2))),
+    (Cmd::Rename, "Rename note", Some((Modifiers::NONE, Key::F2))),
+    (Cmd::Move, "Move note to another folder", None),
+    (Cmd::CopyNote, "Duplicate note", None),
     (Cmd::Trash, "Move note to trash", None),
     (Cmd::UndoFiles, "Undo last move, rename or removal", None),
     (Cmd::Bold, "Bold", Some((CTRL, Key::B))),
@@ -266,6 +272,7 @@ pub struct App {
     pub images: Images,
     pub side: Side,
     pub expanded: HashSet<PathBuf>,
+    pub tree: Tree,
     pub search: Search,
     /// Notes that link to a note, and the revision this was true for.
     pub backlinks: (Option<PathBuf>, u64, List),
@@ -328,6 +335,7 @@ impl App {
             images: Images::default(),
             side: Side::Files,
             expanded: HashSet::new(),
+            tree: Tree::default(),
             search: Search::default(),
             backlinks: (None, 0, List::default()),
             outline: Outline::default(),
@@ -480,9 +488,7 @@ impl App {
         let path = match vault.resolve(target, &from) {
             Some(p) => p,
             None if let Some(file) = vault.resolve_file(target, &from) => {
-                let opened = system::open(&vault.abs(&file));
-                self.check("Could not open the file", opened);
-                return;
+                return self.open_file(&file);
             }
             None if is_attachment(target) => return self.say(format!("There is no {target}")),
             None => {
@@ -804,18 +810,29 @@ impl App {
         }
     }
 
-    pub fn new_folder(&mut self, path: &Path) {
-        let Some(vault) = self.vault.as_mut() else { return };
-        let result = vault.create_folder(path);
-        self.revision += 1;
-        self.check("Could not create the folder", result);
-        self.expanded.insert(path.to_owned());
+    /// Creates a copy of a note next to it.
+    pub fn duplicate_note(&mut self, path: &Path) {
+        if !self.save_all() {
+            return;
+        }
+        let note = self.vault.as_ref().and_then(|v| v.notes.get(path));
+        let Some(text) = note.map(|n| n.text.clone()) else { return };
+        let dir = path.parent().unwrap_or(Path::new(""));
+        if let Some(copy) = self.create(dir, &stem(path), &text) {
+            self.open_note(&copy, To::NewTab);
+        }
+    }
+
+    /// Opens a file that is not a note with the application the desktop has for it.
+    pub fn open_file(&mut self, path: &Path) {
+        let Some(vault) = &self.vault else { return };
+        let opened = system::open(&vault.abs(path));
+        self.check("Could not open the file", opened);
     }
 
     pub fn show(&mut self, overlay: Overlay) {
         self.query = match &overlay {
-            Overlay::Rename(p) if is_note(p) => p.with_extension("").to_string_lossy().into_owned(),
-            Overlay::Rename(p) => p.to_string_lossy().into_owned(),
+            Overlay::Rename(p) => stem(p),
             _ => String::new(),
         };
         self.selected = 0;
@@ -968,10 +985,23 @@ impl App {
                 }
             }
             Cmd::Rename => {
-                if let Some(p) = current {
+                if let Some(p) = self.chosen_in_tree(ctx) {
+                    self.rename_in_tree(&p);
+                } else if let Some(p) = current {
                     self.show(Overlay::Rename(p));
                 }
             }
+            Cmd::Move => {
+                if let Some(p) = self.chosen_in_tree(ctx).or(current) {
+                    self.show(Overlay::Move(p));
+                }
+            }
+            Cmd::CopyNote => {
+                if let Some(p) = current {
+                    self.duplicate_note(&p);
+                }
+            }
+            Cmd::Files => self.enter_tree(ctx),
             Cmd::Trash => {
                 if let Some(p) = current {
                     self.trash(&p);
