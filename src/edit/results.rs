@@ -259,9 +259,10 @@ impl View {
                 let done = l.mark.is_some_and(|m| m != ' ');
                 let (usual, strong) = if done { (p.faint, p.faint) } else { (p.muted, p.text) };
                 let mut text = LayoutJob::default();
+                let snippet = l.snippet.clone().with_days(env.ticking.today);
                 // What was looked for stands out only a little. This is a list to work with.
-                search::pieces(&l.snippet.text, &l.snippet.marks, |piece, mark| {
-                    let bold = mark.is_some() || l.snippet.heading;
+                search::pieces(&snippet.text, &snippet.marks, |piece, mark| {
+                    let bold = mark.is_some() || snippet.heading;
                     let color = if mark.is_some() { strong } else { usual };
                     let weight = if bold { 600.0 } else { 420.0 };
                     let mut f = theme::text(size * 0.92, weight, false, color);
@@ -287,7 +288,7 @@ impl View {
                 let near = square.expand(4.0).intersect(view);
                 let r = ui.interact(near, id.with((n, k, "box")), Sense::click());
                 r.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, done, &l.snippet.text)
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, done, &snippet.text)
                 });
                 if square.intersects(view) {
                     checkbox(ui.painter(), square, mark, 1.0, r.hovered(), p);

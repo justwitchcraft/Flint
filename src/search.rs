@@ -4,12 +4,15 @@
 //! `-word` must be missing, `a OR b` needs one of them, and parentheses group. Names with a colon,
 //! such as `tag:`, `path:` or `line:`, limit where to look. Queries written for Obsidian work too.
 
+use crate::date;
 use crate::edit::shown::{Shown, show};
 use crate::edit::{Look, inline};
 use crate::find::{Options, Pattern, fold};
 use crate::graph::Web;
 use crate::md;
+use crate::tasks;
 use crate::vault::{Note, Vault, is_note};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -666,7 +669,7 @@ pub fn backlinks(vault: &Vault, web: &Web, path: &Path) -> Vec<Found> {
 }
 
 /// A line as it reads, without Markdown symbols and not longer than needed.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snippet {
     pub text: String,
     /// The matches. There is one for each of those in the line, even if it is cut off.
@@ -741,6 +744,24 @@ impl Snippet {
         }
         out.shorten();
         out
+    }
+
+    /// The same with the dates of tasks as words, such as "Tomorrow". A date that someone looked
+    /// for stays as it is.
+    pub fn with_days(mut self, today: NaiveDate) -> Self {
+        for s in tasks::stamps(&self.text).into_iter().rev() {
+            let old = s.date.end;
+            if self.marks.iter().any(|m| m.start < old && s.date.start < m.end) {
+                continue;
+            }
+            let day = date::short(s.day, today);
+            let new = s.date.start + day.len();
+            self.text.replace_range(s.date, &day);
+            for m in self.marks.iter_mut().filter(|m| m.start >= old) {
+                *m = m.start - old + new..m.end - old + new;
+            }
+        }
+        self
     }
 
     /// Keeps what is near the first match of a long line.
@@ -853,6 +874,26 @@ mod tests {
         let names: Vec<_> = found.iter().map(|f| crate::vault::stem(&f.path)).collect();
         assert_eq!(names, ["Garden", "Garden notes", "Plan"]);
         assert_eq!((found[0].name[0].clone(), found[2].count), (0..6, 1));
+    }
+
+    #[test]
+    fn dates_in_snippets_are_words() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        let show = |marks: &[Range<usize>], text: &str| {
+            let s = Snippet { text: text.into(), marks: marks.to_vec(), ..Default::default() };
+            let s = s.with_days(today);
+            let marked: Vec<_> = s.marks.iter().map(|m| s.text[m.clone()].to_owned()).collect();
+            (s.text, marked.join("|"))
+        };
+        let want = |text: &str, marks: &str| (text.to_owned(), marks.to_owned());
+        let text = "Call Ann \u{1f4c5} 2026-12-25 today";
+        assert_eq!(
+            show(&[5..8, 25..30], text),
+            want("Call Ann \u{1f4c5} Yesterday today", "Ann|today")
+        );
+        // Someone who looks for a date wants to see it.
+        assert_eq!(show(std::slice::from_ref(&(14..18)), text), want(text, "2026"));
+        assert_eq!(show(&[], "On 2026-12-25").0, "On 2026-12-25");
     }
 
     #[test]

@@ -15,6 +15,7 @@
 - The right panel also lists notes that mention a note without linking to it, by its name or one of its aliases. A click makes one mention, all in a note, or all of them links.
 - Search in all notes understands quotes, `-word`, `OR`, parentheses, regular expressions and the operators of Obsidian: `tag:`, `path:`, `file:`, `line:`, `block:`, `section:`, `task-todo:`, `[property:value]` and others.
 - Results are sorted by how well they match, show the finished text with the matches marked, and can be gone through with the arrow keys. F3 goes on in the note that was opened.
+- Dates of tasks are words in results, in the links to a note and in `query` blocks as well: `📅 Tomorrow` instead of the date.
 - Replace in all notes, or in one note or line, with a preview of every change. It can be undone.
 - Searching and choosing notes ignores accents unless you type some: `zolty` finds `żółty`.
 - Notes side by side in up to four panes. Drag a tab or a note to the edge of a page, or press Ctrl+\.

@@ -10,6 +10,7 @@ use crate::search::{Found, HINTS, Query, Snippet, Sort};
 use crate::theme::{self, Palette};
 use crate::vault::{self, Vault};
 use crate::workspace::To;
+use chrono::Local;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, EventFilter, Id, Key, Label, Layout,
     Margin, Modifiers, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
@@ -261,7 +262,8 @@ impl List {
             }
             Row::Line(_, k) => {
                 let Some(note) = v.notes.get(&found.path) else { return (height, None) };
-                let snippet = Snippet::new(&note.text, &found.lines[k]);
+                let today = Local::now().date_naive();
+                let snippet = Snippet::new(&note.text, &found.lines[k]).with_days(today);
                 resp.widget_info(|| label(&snippet.text));
                 let mut left = rect.left() + 23.0;
                 let color = if hover || s.on { p.text } else { p.muted };
