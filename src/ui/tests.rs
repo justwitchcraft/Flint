@@ -5,6 +5,7 @@ use crate::cmd::{Cmd, shortcut_text};
 use crate::config::{Config, Paths};
 use crate::edit::{Asked, Look};
 use crate::render::{Action, Dest};
+use crate::start::{Start, home};
 use crate::workspace::{Page, To};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
@@ -41,7 +42,12 @@ fn harness(name: &str, files: &[(&str, &str)], look: Look) -> (Dir, Ui) {
 /// Starts the application as if it was opened by the user.
 fn start(dir: &Path, config: Config) -> Ui {
     let paths = Paths { config: None, state: Some(dir.join("state")) };
-    let app = App::new(&Context::default(), config, paths);
+    begin(config, paths, Start::default())
+}
+
+fn begin(config: Config, paths: Paths, start: Start) -> Ui {
+    let mut app = App::new(&Context::default(), config, paths);
+    app.begin(start);
     let mut first = true;
     let mut h =
         Harness::builder().with_size(vec2(1200.0, 780.0)).with_step_dt(1.0 / 60.0).build_ui_state(
@@ -915,6 +921,54 @@ fn a_card_shows_what_a_link_leads_to() {
     click(&mut h, link, PointerButton::Primary, 1);
     let sel = h.state_mut().front().unwrap().0.view.sels[0];
     assert!(sel.head > note + 6, "{sel:?}");
+}
+
+#[test]
+fn one_note_opens_without_its_folder_becoming_a_vault() {
+    let files = [
+        (
+            "loose/README.md",
+            "[more](docs/More.md) [up](../Top.md) [no](docs/No.md) ![p](docs/p.png)",
+        ),
+        ("loose/Other.md", "other"),
+        ("loose/docs/More.md", "back to [it](../README.md)"),
+        ("loose/docs/p.png", ""),
+        ("Top.md", "top"),
+    ];
+    let (d, _) = harness("alone", &files, Look::Live);
+    let notes = d.0.canonicalize().unwrap().join("Notes");
+    let config = Config { vault: Some("/somewhere/else".into()), ..Default::default() };
+    let paths = Paths { config: None, state: Some(d.0.join("state")) };
+    let mut h = begin(config, paths, home(&notes.join("loose/README.md"), &[]));
+    let known =
+        |h: &Ui| h.state().vault.as_ref().unwrap().notes.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(current(&h), "README.md");
+    assert_eq!(known(&h), [Path::new("Other.md"), Path::new("README.md")]);
+    let follow = |h: &mut Ui, target: &str| {
+        h.state_mut().follow(target, None, To::Here);
+        h.run_steps(2);
+    };
+    // Pictures and notes further down are found when they are needed.
+    let v = h.state().vault.as_ref().unwrap();
+    assert_eq!(v.resolve_file("docs/p.png", Path::new("README.md")), Some("docs/p.png".into()));
+    follow(&mut h, "docs/More.md");
+    assert_eq!((current(&h), known(&h).len()), ("docs/More.md".to_owned(), 3));
+    follow(&mut h, "../README.md");
+    assert_eq!(current(&h), "README.md");
+    // What is outside opens in its own folder, and nothing of this is remembered.
+    follow(&mut h, "../Top.md");
+    assert_eq!((current(&h).as_str(), known(&h).len()), ("Top.md", 1));
+    h.state_mut().write_session();
+    let app = h.state();
+    assert_eq!(app.config.vault.as_deref(), Some(Path::new("/somewhere/else")));
+    assert!(app.config.recent.is_empty());
+    assert!(!app.state_dir().unwrap().join("session.json").exists());
+    // A note that is not there yet is created.
+    let paths = Paths { config: None, state: None };
+    let h =
+        begin(Config::default(), paths, home(&notes.join("New.md"), std::slice::from_ref(&notes)));
+    assert_eq!((current(&h).as_str(), h.state().config.vault.as_ref()), ("New.md", Some(&notes)));
+    assert_eq!(read(&d, "New.md"), "");
 }
 
 #[test]

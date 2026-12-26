@@ -40,7 +40,7 @@ You need Rust and a C linker. This installs to `~/.local/bin` and adds Flint to 
 flint "/path/to/notes"
 ```
 
-Flint remembers the folder, so next time run `flint` alone.
+Flint remembers the folder, so next time run `flint` alone. `flint README.md` opens a single note: in its vault if it belongs to one, and otherwise without making a vault of the folder it is in.
 
 ## Shortcuts
 

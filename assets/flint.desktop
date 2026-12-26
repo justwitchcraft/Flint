@@ -6,5 +6,5 @@ Exec=flint %f
 Icon=flint
 Terminal=false
 Categories=Office;TextEditor;
-MimeType=inode/directory;
+MimeType=inode/directory;text/markdown;
 StartupWMClass=flint

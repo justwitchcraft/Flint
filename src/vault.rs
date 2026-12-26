@@ -2,7 +2,8 @@
 
 use crate::md::{self, Analysis, Dest};
 use crate::names::Names;
-use std::collections::BTreeMap;
+use crate::start::straight;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 use std::{fs, io};
@@ -32,6 +33,11 @@ pub struct Vault {
     pub names: u64,
     /// Finds notes and files by their names.
     pub index: Names,
+    /// The folder is only open because of one note. It can be any folder, with anything in it, so
+    /// what is in folders below it is only read when a link leads there.
+    pub alone: bool,
+    /// Notes in such folders that were read.
+    near: BTreeSet<PathBuf>,
 }
 
 pub fn stem(p: &Path) -> String {
@@ -80,6 +86,30 @@ impl Vault {
         Ok(v)
     }
 
+    /// Opens a folder because of one note in it.
+    pub fn open_alone(root: &Path) -> io::Result<Self> {
+        let mut v = Self { root: fs::canonicalize(root)?, alone: true, ..Default::default() };
+        v.refresh()?;
+        Ok(v)
+    }
+
+    /// Reads a note that is in a folder below one that was opened alone.
+    pub fn bring(&mut self, rel: &Path) -> io::Result<()> {
+        safe(rel)?;
+        self.near.insert(rel.to_owned());
+        self.refresh().map(drop)
+    }
+
+    /// A file that a link leads to and that is not listed, because the folder was opened alone.
+    fn nearby(&self, target: &str, from: &Path) -> Option<PathBuf> {
+        if !self.alone || target.is_empty() {
+            return None;
+        }
+        let path = straight(&from.with_file_name("").join(target));
+        let named = PathBuf::from(format!("{}.md", path.display()));
+        [path, named].into_iter().find(|p| self.abs(p).is_file())
+    }
+
     pub fn abs(&self, rel: &Path) -> PathBuf {
         self.root.join(rel)
     }
@@ -93,22 +123,27 @@ impl Vault {
         self.files.clear();
         let walk = walkdir::WalkDir::new(&self.root)
             .min_depth(1)
+            .max_depth(if self.alone { 1 } else { usize::MAX })
             .sort_by_file_name()
             .into_iter()
             .filter_entry(|e| !hidden(e.file_name()));
-        for entry in walk.filter_map(Result::ok) {
-            let Ok(rel) = entry.path().strip_prefix(&self.root).map(Path::to_owned) else {
+        let near: Vec<PathBuf> = self.near.iter().map(|p| self.abs(p)).collect();
+        let near = near.into_iter().filter(|p| p.is_file());
+        for path in walk.filter_map(Result::ok).map(|e| e.into_path()).chain(near) {
+            let Ok(rel) = path.strip_prefix(&self.root).map(Path::to_owned) else {
                 continue;
             };
-            if entry.path().is_dir() {
-                self.folders.push(rel);
+            if path.is_dir() {
+                if !self.alone {
+                    self.folders.push(rel);
+                }
                 continue;
             }
             if !is_note(&rel) {
                 self.files.push(rel);
                 continue;
             }
-            let modified = fs::metadata(entry.path()).and_then(|m| m.modified()).ok();
+            let modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
             let old = self.notes.remove(&rel);
             let old = match old {
                 Some(n) if modified.is_some() && n.modified == modified => {
@@ -118,7 +153,7 @@ impl Vault {
                 other => other,
             };
             // Notes that are not valid UTF-8 are listed as files so they are never rewritten.
-            let Ok(text) = fs::read_to_string(entry.path()) else {
+            let Ok(text) = fs::read_to_string(&path) else {
                 self.files.push(rel);
                 continue;
             };
@@ -188,7 +223,8 @@ impl Vault {
 
     /// The file that a link leads to, such as a picture.
     pub fn resolve_file(&self, target: &str, from: &Path) -> Option<PathBuf> {
-        self.index.find(target, from).filter(|p| !self.notes.contains_key(*p)).cloned()
+        let listed = self.index.find(target, from).filter(|p| !self.notes.contains_key(*p));
+        listed.cloned().or_else(|| self.nearby(target, from))
     }
 
     /// The same destination, written so that it does not matter which note the link is in.

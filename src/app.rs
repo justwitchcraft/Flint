@@ -17,6 +17,7 @@ use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, is_attachment};
 use crate::scheme::Scheme;
+use crate::start::{Start, home, straight};
 use crate::system;
 use crate::tasks::Ticking;
 use crate::theme::{self, Palette};
@@ -278,10 +279,23 @@ impl App {
             jobs: Vec::new(),
         };
         app.clear_workspace();
-        if let Some(root) = app.config.vault.clone() {
-            app.open_vault(&root);
-        }
         app
+    }
+
+    /// Opens what was asked for when Flint was started.
+    pub fn begin(&mut self, start: Start) {
+        let last = self.config.vault.clone();
+        let Some(folder) = start.folder.clone().or(last.clone()) else { return };
+        if last.as_ref() != Some(&folder) {
+            self.config.open.clear();
+        }
+        self.enter(if start.alone { Vault::open_alone(&folder) } else { Vault::open(&folder) });
+        let Some((path, vault)) = start.note.zip(self.vault.as_ref()) else { return };
+        if !vault.notes.contains_key(&path) {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            self.add(dir, &stem(&path), "", true);
+        }
+        self.open_note(&path, To::NewTab);
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
@@ -299,18 +313,22 @@ impl App {
     }
 
     pub fn open_vault(&mut self, root: &Path) {
-        if !self.save_all() {
-            return;
+        if self.save_all() {
+            self.enter(Vault::open(root));
         }
-        let opened = Vault::open(root);
+    }
+
+    fn enter(&mut self, opened: std::io::Result<Vault>) {
         let Some(v) = self.check("Could not open the folder", opened) else { return };
         if self.vault.is_some() {
             self.write_session();
         }
-        self.config.recent.retain(|r| *r != v.root);
-        self.config.recent.insert(0, v.root.clone());
-        self.config.recent.truncate(8);
-        self.config.vault = Some(v.root.clone());
+        if !v.alone {
+            self.config.recent.retain(|r| *r != v.root);
+            self.config.recent.insert(0, v.root.clone());
+            self.config.recent.truncate(8);
+            self.config.vault = Some(v.root.clone());
+        }
         self.setup = Setup::read(&v.root);
         self.vault = Some(v);
         self.clear_workspace();
@@ -901,7 +919,19 @@ impl App {
 
     /// Opens a file that is not a note with the application the desktop has for it.
     pub fn open_file(&mut self, path: &Path) {
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = self.vault.as_mut() else { return };
+        // Only the notes next to one that was opened alone are known, and others are read now.
+        if vault.alone && is_note(path) {
+            if vault.bring(path).is_ok() {
+                self.revision += 1;
+                self.open_note(path, To::Here);
+            } else if self.save_all()
+                && let Some(vault) = &self.vault
+            {
+                self.begin(home(&straight(&vault.abs(path)), &self.config.recent));
+            }
+            return;
+        }
         let opened = system::open(&vault.abs(path));
         self.check("Could not open the file", opened);
     }
@@ -1124,7 +1154,14 @@ impl App {
             }
             Cmd::Find | Cmd::Replace => self.open_find(cmd == Cmd::Replace),
             Cmd::FindNext | Cmd::FindPrevious => self.find_next(cmd == Cmd::FindPrevious),
-            Cmd::Daily => self.open_daily(Local::now().date_naive(), To::Reuse),
+            Cmd::Daily => {
+                // It belongs to the notes, and not next to one that was opened alone.
+                let alone = self.vault.as_ref().is_some_and(|v| v.alone);
+                if let Some(notes) = self.config.vault.clone().filter(|_| alone) {
+                    self.open_vault(&notes);
+                }
+                self.open_daily(Local::now().date_naive(), To::Reuse);
+            }
             Cmd::DayBefore | Cmd::DayAfter => {
                 self.find_days();
                 let day = current.and_then(|p| self.day_of(&p));

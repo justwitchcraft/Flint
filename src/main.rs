@@ -34,6 +34,7 @@ mod repeat;
 mod scheme;
 mod search;
 mod share;
+mod start;
 mod svg;
 mod system;
 mod tasks;
@@ -44,27 +45,26 @@ mod watch;
 mod workspace;
 
 use eframe::egui::ViewportBuilder;
-use std::path::PathBuf;
+use start::Ask;
 
 /// The smallest size of the window.
 const LEAST: [f32; 2] = [420.0, 380.0];
 
 fn main() -> eframe::Result {
-    let arg = std::env::args_os().nth(1);
-    if arg.as_ref().is_some_and(|a| a == "--help" || a == "-h") {
-        println!("Usage: flint [FOLDER]\n\nOpens FOLDER, or the last one used.");
-        return Ok(());
-    }
     let paths = config::Paths::system();
-    let mut config = paths.config.as_deref().map(config::Config::load).unwrap_or_default();
-    if let Some(folder) = arg {
-        let folder = PathBuf::from(folder);
-        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
-        if config.vault.as_ref() != Some(&folder) {
-            config.open.clear();
+    let config = paths.config.as_deref().map(config::Config::load).unwrap_or_default();
+    let words: Vec<_> = std::env::args_os().skip(1).collect();
+    let start = match start::read(&words, &config.recent) {
+        Ask::Open(start) => start,
+        Ask::Help => {
+            println!("{}", start::HELP);
+            return Ok(());
         }
-        config.vault = Some(folder);
-    }
+        Ask::Refuse(why) => {
+            eprintln!("{why}");
+            std::process::exit(2);
+        }
+    };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/flint.png"))
         .expect("the bundled icon is a valid PNG");
     let viewport = ViewportBuilder::default()
@@ -80,6 +80,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "flint",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(&cc.egui_ctx, config, paths)))),
+        Box::new(move |cc| {
+            let mut app = app::App::new(&cc.egui_ctx, config, paths);
+            app.begin(start);
+            Ok(Box::new(app))
+        }),
     )
 }

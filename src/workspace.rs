@@ -691,7 +691,9 @@ impl App {
     }
 
     fn session_file(&self) -> Option<PathBuf> {
-        Some(self.state_dir()?.join("session.json"))
+        // A note that was opened alone leaves everything else as it was.
+        let known = self.vault.as_ref().is_some_and(|v| !v.alone);
+        Some(self.state_dir().filter(|_| known)?.join("session.json"))
     }
 
     pub fn write_session(&mut self) {
