@@ -7,6 +7,8 @@ mod blur;
 #[allow(dead_code)] // The live editor will use all of it.
 mod buffer;
 mod config;
+#[allow(dead_code)] // The next commits build the editor on top of it.
+mod edit;
 mod editor;
 mod graph;
 mod md;
