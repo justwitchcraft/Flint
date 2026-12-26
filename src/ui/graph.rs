@@ -81,6 +81,7 @@ impl App {
         let area = ui.max_rect();
         let ctx = ui.ctx().clone();
         let current = self.recent.first().cloned();
+        self.graph.templates = self.template_folder();
         if let Some(v) = &self.vault {
             self.web.read(v, self.revision);
             // Opening a note is a choice too, and the later one counts.
@@ -273,6 +274,7 @@ impl App {
     /// What a note is connected with, at the foot of the right panel.
     pub(super) fn map(&mut self, ui: &mut Ui, path: &Path) {
         let p = self.palette;
+        self.map.templates = self.template_folder();
         let Some(v) = &self.vault else { return };
         self.web.read(v, self.revision);
         let colors = self.graph.options.colors;

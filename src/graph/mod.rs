@@ -238,6 +238,7 @@ struct Key {
     revision: Option<u64>,
     options: Options,
     center: Option<PathBuf>,
+    templates: PathBuf,
 }
 
 /// Where in the graph the window looks.
@@ -250,6 +251,8 @@ struct Camera {
 #[derive(Default)]
 pub struct Graph {
     pub options: Options,
+    /// Notes in this folder are only there to be copied, so they are left out.
+    pub templates: PathBuf,
     nodes: Vec<Node>,
     links: Vec<(u32, u32)>,
     /// Nodes in the order of their importance, which decides whose name is shown.
@@ -293,7 +296,8 @@ impl Graph {
     /// Finds out what belongs into the graph. Nothing happens if this is still true.
     pub fn build(&mut self, ctx: &Context, vault: &Vault, web: &Web, center: Option<&Path>) {
         let center = self.options.near.and(center).map(Path::to_owned);
-        let key = Key { revision: web.revision, options: self.options.clone(), center };
+        let (revision, options) = (web.revision, self.options.clone());
+        let key = Key { revision, options, center, templates: self.templates.clone() };
         if self.built.as_ref() == Some(&key) {
             return;
         }
@@ -303,7 +307,13 @@ impl Graph {
         keep[web.notes..web.named].fill(o.missing);
         keep[web.named..].fill(o.tags);
         self.error = None;
-        if !o.filter.trim().is_empty() {
+        // A filter may ask for templates, and so does one that is open.
+        if o.filter.trim().is_empty() && !self.templates.as_os_str().is_empty() {
+            for (k, thing) in keep.iter_mut().zip(&web.things[..web.notes]) {
+                let Kind::Note(path) = thing else { continue };
+                *k = !path.starts_with(&self.templates) || key.center.as_ref() == Some(path);
+            }
+        } else if !o.filter.trim().is_empty() {
             match Query::parse(&o.filter, false) {
                 Ok(query) if !query.is_empty() => {
                     let fits = everywhere(vault, |n| Some(query.fits(n)));
@@ -537,6 +547,13 @@ mod tests {
     fn options_choose_what_is_shown() {
         let (_dir, v) = vault("graph-options", &files());
         let (mut g, usual) = (Graph::default(), Options::default);
+        g.templates = "Work".into();
+        let near = Options { near: Some(1), ..usual() };
+        assert_eq!(shown(&mut g, &v, near, "Work/Desk.md").0, ["Desk", "Plan"]);
+        let filter = Options { filter: "path:Work".into(), ..usual() };
+        assert_eq!(shown(&mut g, &v, filter, "Home.md").0, ["Desk"]);
+        assert!(!shown(&mut g, &v, usual(), "Home.md").0.contains(&"Desk".to_owned()));
+        g.templates = PathBuf::new();
         let mut check = |options: Options, center: &str, want: &str, links: usize| {
             let (labels, n) = shown(&mut g, &v, options, center);
             assert_eq!((labels.join(" ").as_str(), n), (want, links));
