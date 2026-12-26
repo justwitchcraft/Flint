@@ -853,6 +853,21 @@ pub mod tests {
     }
 
     #[test]
+    fn a_file_that_cannot_be_read_says_why() {
+        let file = String::from_utf8(sample(&[&["Secret"]])).unwrap();
+        let trouble = |file: &str| Paper::new(file.as_bytes().to_vec()).err();
+        assert_eq!(trouble(&file), None);
+        assert_eq!(trouble("Not a PDF"), Some(Trouble::Broken));
+        // The keys do not belong to an empty password.
+        let (keys, id) = ("ab".repeat(32), "<00> <00>");
+        let locked = format!(
+            "<< /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /P -4 /O <{keys}> /U <{keys}> \
+             >> /ID [{id}] /Size"
+        );
+        assert_eq!(trouble(&file.replace("<< /Size", &locked)), Some(Trouble::Locked));
+    }
+
+    #[test]
     fn pages_have_names() {
         let file = Path::new("Books/Seeds.PDF");
         assert!(is_pdf(file) && !is_pdf(Path::new("Books/pdf")));
