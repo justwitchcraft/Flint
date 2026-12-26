@@ -42,6 +42,19 @@ flint "/path/to/notes"
 
 Flint remembers the folder, so next time run `flint` alone. `flint README.md` opens a single note: in its vault if it belongs to one, and otherwise without making a vault of the folder it is in.
 
+### From the terminal
+
+These work without opening a window, and one that is open shows the change at once:
+
+```sh
+flint add "Buy soil"               # a line in today's note
+flint task "Call Ann @friday"      # a task with a due date
+git log -1 --format=%B | flint add # whatever is piped in
+flint today                        # opens today's note
+```
+
+A new daily note begins with its template, as in the app.
+
 ## Shortcuts
 
 All of them can be changed in the settings (Ctrl+,).

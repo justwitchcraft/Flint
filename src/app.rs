@@ -290,6 +290,9 @@ impl App {
             self.config.open.clear();
         }
         self.enter(if start.alone { Vault::open_alone(&folder) } else { Vault::open(&folder) });
+        if start.today {
+            self.open_daily(Local::now().date_naive(), To::Reuse);
+        }
         let Some((path, vault)) = start.note.zip(self.vault.as_ref()) else { return };
         if !vault.notes.contains_key(&path) {
             let dir = path.parent().unwrap_or(Path::new(""));

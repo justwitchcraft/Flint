@@ -5,10 +5,14 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 pub const HELP: &str = "\
-Usage: flint [FOLDER | FILE.md]
+Usage:
+  flint [FOLDER | FILE.md]  Open a folder of notes, or one note
+  flint today               Open today's note
+  flint add [TEXT]          Write a line into today's note, or what is piped in
+  flint task TEXT           Add a task, such as \"Call Ann @friday\"
 
-Opens a folder of notes, or one note. Without either, Flint goes on in the folder that was open
-last. A note that belongs to a known folder, or to an Obsidian vault, opens there.";
+Without a folder, Flint uses the one that was open last. A note that belongs to a known folder,
+or to an Obsidian vault, opens there.";
 
 /// What the window opens with.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,12 +23,17 @@ pub struct Start {
     pub note: Option<PathBuf>,
     /// The folder is only there because of the note.
     pub alone: bool,
+    /// The note of this day.
+    pub today: bool,
 }
 
 /// What to do with the words after the name of the program.
 #[derive(Debug, PartialEq)]
 pub enum Ask {
     Open(Start),
+    /// Writes this into today's note without opening a window. Without a text it is piped in.
+    Add(Option<String>),
+    Task(String),
     Help,
     /// This cannot be done, and why.
     Refuse(String),
@@ -46,13 +55,23 @@ pub fn home(note: &Path, known: &[PathBuf]) -> Start {
         folder: Some(dir.to_owned()),
         note: note.strip_prefix(dir).ok().map(Path::to_owned),
         alone,
+        today: false,
     }
 }
 
 pub fn read(words: &[OsString], known: &[PathBuf]) -> Ask {
     let Some(first) = words.first() else { return Ask::Open(Start::default()) };
-    if first == "--help" || first == "-h" {
-        return Ask::Help;
+    let rest: Vec<_> = words[1..].iter().map(|w| w.to_string_lossy()).collect();
+    let rest = rest.join(" ").trim().to_owned();
+    match first.to_str() {
+        Some("--help" | "-h") => return Ask::Help,
+        Some("today") => return Ask::Open(Start { today: true, ..Default::default() }),
+        Some("add") => return Ask::Add(Some(rest).filter(|r| !r.is_empty())),
+        Some("task") if rest.is_empty() => {
+            return Ask::Refuse("What is the task? Try: flint task \"Call Ann @friday\"".into());
+        }
+        Some("task") => return Ask::Task(rest),
+        _ => {}
     }
     let path = Path::new(first);
     let shown = path.display();
@@ -105,7 +124,8 @@ mod tests {
         let (d, _) = vault("start", &files);
         let at = |p: &str| std::fs::canonicalize(&d.0).unwrap().join(p);
         let open = |folder: &str, note: Option<&str>, alone| {
-            Ask::Open(Start { folder: Some(at(folder)), note: note.map(PathBuf::from), alone })
+            let note = note.map(PathBuf::from);
+            Ask::Open(Start { folder: Some(at(folder)), note, alone, today: false })
         };
         let ask = |p: &str, known: &[PathBuf]| read(&[at(p).into_os_string()], known);
         assert_eq!(ask("a", &[]), open("a", None, false));
@@ -120,6 +140,16 @@ mod tests {
         assert!(matches!(ask("nowhere/N.md", &[]), Ask::Refuse(_)));
         assert_eq!(read(&[], &[]), Ask::Open(Start::default()));
         assert_eq!(read(&["--help".into()], &[]), Ask::Help);
+    }
+
+    #[test]
+    fn words_can_be_written_down() {
+        let ask = |words: &[&str]| read(&words.iter().map(OsString::from).collect::<Vec<_>>(), &[]);
+        assert_eq!(ask(&["add", "two", "words "]), Ask::Add(Some("two words".into())));
+        assert_eq!(ask(&["add"]), Ask::Add(None));
+        assert_eq!(ask(&["task", "Call @friday"]), Ask::Task("Call @friday".into()));
+        assert!(matches!(ask(&["task", " "]), Ask::Refuse(_)));
+        assert_eq!(ask(&["today"]), Ask::Open(Start { today: true, ..Default::default() }));
     }
 
     #[test]

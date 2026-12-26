@@ -44,18 +44,23 @@ mod vault;
 mod watch;
 mod workspace;
 
-use eframe::egui::ViewportBuilder;
-use start::Ask;
+use app::App;
+use config::{Config, Paths};
+use eframe::egui::{Context, ViewportBuilder};
+use start::{Ask, Start};
+use std::io::{IsTerminal, Read};
 
 /// The smallest size of the window.
 const LEAST: [f32; 2] = [420.0, 380.0];
 
 fn main() -> eframe::Result {
-    let paths = config::Paths::system();
-    let config = paths.config.as_deref().map(config::Config::load).unwrap_or_default();
+    let paths = Paths::system();
+    let config = paths.config.as_deref().map(Config::load).unwrap_or_default();
     let words: Vec<_> = std::env::args_os().skip(1).collect();
     let start = match start::read(&words, &config.recent) {
         Ask::Open(start) => start,
+        Ask::Add(text) => quietly(config, paths, |app| app.add_text(&text.unwrap_or_else(piped))),
+        Ask::Task(text) => quietly(config, paths, |app| app.add_task(&text)),
         Ask::Help => {
             println!("{}", start::HELP);
             return Ok(());
@@ -81,9 +86,39 @@ fn main() -> eframe::Result {
         "flint",
         options,
         Box::new(move |cc| {
-            let mut app = app::App::new(&cc.egui_ctx, config, paths);
+            let mut app = App::new(&cc.egui_ctx, config, paths);
             app.begin(start);
             Ok(Box::new(app))
         }),
     )
+}
+
+/// What another program says.
+fn piped() -> String {
+    let mut input = std::io::stdin();
+    if input.is_terminal() {
+        eprintln!("What should be written? Try: flint add \"Buy soil\"");
+        std::process::exit(2);
+    }
+    let mut text = String::new();
+    // Something that is not text cannot be part of a note.
+    _ = input.read_to_string(&mut text);
+    text
+}
+
+/// Changes notes without opening a window, and says what came out of it.
+fn quietly(config: Config, paths: Paths, change: impl FnOnce(&mut App) -> bool) -> ! {
+    // Nothing about the window is different after this, so the settings are left alone.
+    let mut app = App::new(&Context::default(), config, Paths { config: None, ..paths });
+    app.begin(Start::default());
+    let done = change(&mut app);
+    match app.toast.map(|t| t.text) {
+        Some(text) if done => println!("{text}"),
+        Some(text) => eprintln!("{text}"),
+        None if app.vault.is_none() => {
+            eprintln!("There are no notes yet. Open a folder first: flint FOLDER");
+        }
+        None => eprintln!("There is nothing to write"),
+    }
+    std::process::exit(i32::from(!done))
 }

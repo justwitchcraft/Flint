@@ -6,8 +6,9 @@ use super::pane::title_size;
 use super::{job, many};
 use crate::app::App;
 use crate::date;
-use crate::edit::{Asked, brief, checkbox, mix, side};
+use crate::edit::{Asked, blocks::list_marker, brief, checkbox, mix, side};
 use crate::find::fold;
+use crate::md;
 use crate::moves::Text;
 use crate::render::Dest;
 use crate::tasks::{self, Changes, Group, Part, Said, Task};
@@ -185,6 +186,27 @@ impl Tasks {
     }
 }
 
+/// Adds something to the end of a note. One line becomes an item of a list, and anything else
+/// stays the way it is.
+fn append(note: &str, text: &str) -> String {
+    let marked = |line: &str| {
+        let line = line.trim_start();
+        let block = list_marker(line).is_some() || md::heading_level(line).is_some();
+        block || md::fence(line).is_some() || line.starts_with(['>', '|']) || line.starts_with("$$")
+    };
+    let item = !text.contains('\n') && !marked(text);
+    let text = if item { format!("- {text}") } else { text.to_owned() };
+    let note = note.trim_end();
+    let list = |line: Option<&str>| line.is_some_and(|l| list_marker(l.trim_start()).is_some());
+    let gap = match () {
+        () if note.is_empty() => "",
+        // Lists go on without a gap.
+        () if list(note.lines().last()) && list(text.lines().next()) => "\n",
+        () => "\n\n",
+    };
+    format!("{note}{gap}{text}\n")
+}
+
 impl App {
     /// Collects the tasks again if the notes changed or another day has begun.
     pub fn find_tasks(&mut self) {
@@ -213,25 +235,38 @@ impl App {
 
     /// Writes a task into the note for new ones, which is created if it does not exist.
     pub fn add_task(&mut self, text: &str) -> bool {
-        let today = Local::now().date_naive();
-        let said = Said::new(text, today);
-        if said.text.is_empty() || !self.save_all() {
+        let said = Said::new(text, Local::now().date_naive());
+        if said.text.is_empty() {
             return false;
         }
         let text = said.markdown();
-        let path = self.inbox();
+        self.write_into(self.inbox(), |note| tasks::add(note, &text))
+    }
+
+    /// Writes something at the end of today's note, which is created if it does not exist.
+    pub fn add_text(&mut self, text: &str) -> bool {
+        let text = text.trim_end();
+        let path = self.daily_path(Local::now().date_naive());
+        !text.trim().is_empty() && self.write_into(path, |note| append(note, text))
+    }
+
+    /// Changes a note that may have to be created. The one of today begins with its template.
+    fn write_into(&mut self, path: PathBuf, change: impl Fn(&str) -> String) -> bool {
+        if !self.save_all() {
+            return false;
+        }
         let Some(vault) = &self.vault else { return false };
         let name = stem(&path);
         if let Some(note) = vault.notes.get(&path) {
-            let after = tasks::add(&note.text, &text);
-            let text = Text { path, before: note.text.clone(), after };
+            let text = Text { after: change(&note.text), before: note.text.clone(), path };
             self.rewrite(vec![text], |_| format!("Added to \"{name}\""));
             return true;
         }
-        let daily = self.config.inbox.trim().is_empty();
+        let today = Local::now().date_naive();
+        let daily = path == self.daily_path(today);
         let first = if daily { self.daily_text(today).0 } else { String::new() };
         let dir = path.parent().unwrap_or(Path::new("")).to_owned();
-        self.add(&dir, &name, &tasks::add(&first, &text), true).is_some()
+        self.add(&dir, &name, &change(&first), true).is_some()
     }
 
     /// Changes the line of a task in its note.
@@ -763,5 +798,22 @@ impl App {
             }
         });
         click
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append;
+
+    #[test]
+    fn lines_are_added_to_the_end() {
+        let check = |note: &str, text: &str, want: &str| assert_eq!(append(note, text), want);
+        check("", "Buy soil", "- Buy soil\n");
+        check("# Day\n\n", "#idea words", "# Day\n\n- #idea words\n");
+        check("- a\n  - b\n", "c", "- a\n  - b\n- c\n");
+        check("text", "- [ ] task", "text\n\n- [ ] task\n");
+        check("- a", "two\nlines", "- a\n\ntwo\nlines\n");
+        check("- a", "## More", "- a\n\n## More\n");
+        check("- a", "- b\n- c", "- a\n- b\n- c\n");
     }
 }
