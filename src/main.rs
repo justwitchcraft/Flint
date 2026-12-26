@@ -9,6 +9,7 @@ mod code;
 mod config;
 mod date;
 mod edit;
+mod find;
 mod graph;
 mod md;
 mod obsidian;

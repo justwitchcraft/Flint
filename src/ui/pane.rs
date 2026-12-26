@@ -498,6 +498,13 @@ impl App {
         let front = pane == self.focus;
         if front {
             self.suggest(ui);
+            let escape = |ui: &Ui| ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            if self.find.open
+                && self.tab().is_some_and(|t| ui.memory(|m| m.has_focus(t.view.id)))
+                && escape(ui)
+            {
+                self.close_find();
+            }
         }
         let p = self.palette;
         let body = Rect::from_min_max(page.min, page.max - vec2(0.0, FOOT));
@@ -592,6 +599,9 @@ impl App {
         }
         if front && let Some(r) = out.selection.filter(|_| self.config.format_bar) {
             self.format_bar(ui.ctx(), body, r.intersect(body));
+        }
+        if front {
+            self.find_bar(ui.ctx(), page);
         }
         if let Some(image) = &out.image {
             self.focus = pane;

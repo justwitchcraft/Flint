@@ -7,6 +7,8 @@
 - Tables are edited in place: Tab and Enter move between cells, and columns line up when you leave.
 - Suggestions for notes, aliases, files, headings and tags, and a menu of blocks after `/`.
 - Select text and press Ctrl+K to link it to another note. The text stays as it is.
+- Find and replace in a note (Ctrl+F, Ctrl+H, F3), with whole words, case and regular expressions.
+- Searching and choosing notes ignores accents unless you type some: `zolty` finds `żółty`.
 - Notes side by side in up to four panes. Drag a tab or a note to the edge of a page, or press Ctrl+\.
 - Tabs can be reordered, pinned and reopened (Ctrl+Shift+T), and each has its own history.
 - Flint reopens where you left it: tabs, panes, folded sections, scroll position and cursor.

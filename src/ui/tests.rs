@@ -135,6 +135,56 @@ fn suggestions_know_aliases_headings_tags_and_blocks() {
 }
 
 #[test]
+fn find_and_replace_in_a_note() {
+    let long = format!("one cat\n{}Cat two\nconcat **CAT**", "line\n".repeat(300));
+    let (_d, mut h) = harness("find", &[("A.md", &long), ("B.md", "a cat")], Look::Live);
+    let at = |h: &mut Ui| {
+        let (tab, file) = h.state_mut().front().unwrap();
+        let sel = tab.view.sels[0].range();
+        (tab.view.current, tab.view.matches.len(), file.doc.text()[sel].to_owned())
+    };
+    key(&mut h, CTRL, Key::F);
+    typed(&mut h, "cat");
+    assert_eq!(at(&mut h), (Some(0), 4, "cat".into()));
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(at(&mut h), (Some(1), 4, "Cat".into()));
+    key(&mut h, Modifiers::SHIFT, Key::Enter);
+    key(&mut h, Modifiers::SHIFT, Key::Enter);
+    assert_eq!(at(&mut h), (Some(3), 4, "CAT".into()), "it goes around");
+    h.get_by_label("ab").click();
+    h.run_steps(3);
+    assert_eq!(at(&mut h).1, 3, "only whole words are left");
+    // Escape goes back to the text, where the match is still selected.
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    typed(&mut h, "dog");
+    assert!(text(&mut h).ends_with("concat **dog**"));
+    assert!(!h.state().find.open);
+    // The same key without a selection keeps the last query.
+    key(&mut h, CTRL, Key::H);
+    assert_eq!(at(&mut h).1, 2);
+    h.state_mut().find.with = "cow".into();
+    h.get_by_label("Replace all").click();
+    h.run_steps(3);
+    assert!(text(&mut h).starts_with("one cow\n") && text(&mut h).contains("\ncow two"));
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    key(&mut h, CTRL, Key::Z);
+    assert!(text(&mut h).starts_with("one cat\n") && text(&mut h).contains("\nCat two"));
+    // One at a time.
+    key(&mut h, CTRL, Key::Home);
+    h.state_mut().find.options.word = false;
+    h.state_mut().open_find(true);
+    h.run_steps(2);
+    for _ in 0..3 {
+        h.state_mut().replace_next();
+    }
+    assert!(text(&mut h).starts_with("one cow\n") && text(&mut h).contains("\ncow two\nconcat"));
+    // Another note has its own matches.
+    h.state_mut().open_note(Path::new("B.md"), To::NewTab);
+    h.run_steps(3);
+    assert_eq!(at(&mut h).1, 1);
+}
+
+#[test]
 fn selected_text_stays_when_it_is_linked() {
     let table = "about beds\n\n| a | b |\n|---|---|\n| x | Beds |";
     let (d, mut h) = harness("link", &[("A.md", table), ("Garden beds.md", "")], Look::Live);
@@ -663,6 +713,11 @@ fn every_view_draws() {
     shot(&mut h, "menu");
     h.key_press(Key::Escape);
     h.run_steps(2);
+    h.state_mut().find.query = "note".into();
+    h.state_mut().tab_mut().unwrap().view.sels = vec![Default::default()];
+    h.state_mut().run(Cmd::Replace, &ctx);
+    shot(&mut h, "find");
+    h.state_mut().close_find();
     h.state_mut().open_note(Path::new("Markdown tour.md"), To::NewTab);
     h.state_mut().run(Cmd::Split, &ctx);
     h.state_mut().run(Cmd::Source, &ctx);

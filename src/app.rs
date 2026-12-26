@@ -5,12 +5,13 @@ use crate::config::{Config, Paths};
 use crate::date;
 use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
+use crate::find::fold;
 use crate::graph::Graph;
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::system;
 use crate::theme::{self, Palette};
-use crate::ui::{Outline, complete::Complete};
+use crate::ui::{Outline, complete::Complete, find::Find};
 use crate::vault::{Hit, Vault, stem};
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate};
@@ -45,6 +46,10 @@ pub enum Cmd {
     QuickOpen,
     Palette,
     Search,
+    Find,
+    Replace,
+    FindNext,
+    FindPrevious,
     Daily,
     Graph,
     Read,
@@ -113,7 +118,7 @@ impl Cmd {
     fn repeats(self) -> bool {
         use Cmd::*;
         matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
-            || matches!(self, NextTab | PreviousTab | Back | Forward)
+            || matches!(self, NextTab | PreviousTab | Back | Forward | FindNext | FindPrevious)
     }
 }
 
@@ -132,6 +137,10 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Daily, "Open today's note", Some((CTRL_SHIFT, Key::D))),
     (Cmd::Search, "Search in all notes", Some((CTRL_SHIFT, Key::F))),
     (Cmd::Palette, "Show all commands", Some((CTRL, Key::P))),
+    (Cmd::Find, "Find in note", Some((CTRL, Key::F))),
+    (Cmd::Replace, "Find and replace in note", Some((CTRL, Key::H))),
+    (Cmd::FindNext, "Next match", Some((Modifiers::NONE, Key::F3))),
+    (Cmd::FindPrevious, "Previous match", Some((Modifiers::SHIFT, Key::F3))),
     (Cmd::Graph, "Open graph", Some((CTRL, Key::G))),
     (Cmd::Read, "Switch between reading and writing", Some((CTRL, Key::E))),
     (Cmd::Source, "Show or hide Markdown source", Some((CTRL_SHIFT, Key::E))),
@@ -266,6 +275,7 @@ pub struct App {
     /// Starts editing the title. All of it is selected if this holds true.
     pub focus_title: Option<bool>,
     pub complete: Complete,
+    pub find: Find,
     /// Text that was just turned into a link. It stays visible when another note is chosen.
     pub link_text: Option<String>,
     pub toast: Option<(String, Instant)>,
@@ -318,6 +328,7 @@ impl App {
             focus_editor: false,
             focus_title: None,
             complete: Complete::default(),
+            find: Find::default(),
             link_text: None,
             toast: None,
             confirm_trash: None,
@@ -853,6 +864,8 @@ impl App {
                 self.side = Side::Search;
                 self.focus_search = true;
             }
+            Cmd::Find | Cmd::Replace => self.open_find(cmd == Cmd::Replace),
+            Cmd::FindNext | Cmd::FindPrevious => self.find_next(cmd == Cmd::FindPrevious),
             Cmd::Daily => self.open_daily(Local::now().date_naive(), To::Reuse),
             Cmd::Graph => {
                 // The same key goes back to the note.
@@ -960,7 +973,12 @@ impl App {
 
 /// Ranks fuzzy matches: prefix, then substring, then scattered letters. Lower is better.
 pub fn fuzzy(query: &str, text: &str) -> Option<usize> {
-    let (q, t) = (query.trim().to_lowercase(), text.to_lowercase());
+    // Accents only matter if some were typed.
+    let (mut q, mut t) = (query.trim().to_lowercase(), text.to_lowercase());
+    if fold(&q) == q {
+        t = fold(&t);
+    }
+    q.retain(|c| c != '\n');
     if let Some(i) = t.find(&q) {
         return Some(if i == 0 { t.len() } else { 1000 + i + t.len() });
     }

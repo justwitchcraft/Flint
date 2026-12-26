@@ -2,6 +2,7 @@
 
 pub mod complete;
 mod files;
+pub mod find;
 mod menu;
 mod overlay;
 mod pane;

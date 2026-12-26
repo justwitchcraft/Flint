@@ -21,7 +21,7 @@ Items are checked off in the commit that finishes them.
 
 ## 2. Finding things
 
-- [ ] Find and replace in a note
+- [x] Find and replace in a note
 - [ ] Search with `tag:`, `path:`, quotes and `-`, ignoring accents, with highlighted matches
 - [ ] Replace across all notes, with a preview
 - [ ] One box to jump to notes, headings and commands, recent notes first

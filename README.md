@@ -46,6 +46,7 @@ Flint remembers the folder, so next time run `flint` alone.
 | Ctrl+\ | Open the note to the side |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close it, bring it back |
 | Ctrl+G | Graph |
+| Ctrl+F, Ctrl+H | Find, find and replace in the note |
 | Ctrl+Shift+F | Search in all notes |
 | Ctrl+Shift+D | Today's note |
 | Ctrl+L | Create or check a task |
@@ -88,6 +89,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/render.rs` | Embedded notes and images |
 | `src/system.rs` | Opening files with other applications |
 | `src/obsidian.rs`, `src/date.rs` | Folders and date formats set in Obsidian |
+| `src/find.rs` | Matching text, loosely or by regular expression |
 | `src/graph.rs` | Graph layout and drawing |
 | `src/workspace.rs` | Open notes, tabs, panes and saving |
 | `src/app.rs`, `src/ui/` | Commands and interface |
