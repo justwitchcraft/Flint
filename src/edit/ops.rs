@@ -135,14 +135,14 @@ impl<'a> Note<'a> {
     pub fn elements(&self, pos: usize) -> Vec<Elem> {
         let (i, l) = self.line_at(pos);
         if l.table() {
-            let line = self.src(l.start..l.end);
+            let line = self.src(l.content..l.end);
             let found = super::blocks::cells(line).into_iter().find(|c| {
-                let c = l.start + c.start..l.start + c.end;
+                let c = l.content + c.start..l.content + c.end;
                 c.start <= pos && pos <= c.end
             });
             let Some(cell) = found else { return Vec::new() };
             let mut elems = inline::parse(&line[cell.clone()], &self.model.refs);
-            let base = l.start + cell.start;
+            let base = l.content + cell.start;
             for e in &mut elems {
                 e.range = e.range.start + base..e.range.end + base;
                 e.inner = e.inner.start + base..e.inner.end + base;
@@ -152,7 +152,7 @@ impl<'a> Note<'a> {
         if !l.inline() {
             return Vec::new();
         }
-        let p = self.model.paragraph(self.text, self.model.lines[i].block);
+        let p = self.model.paragraph(self.text, i);
         let mut elems = inline::parse(&p.text, &self.model.refs);
         for e in &mut elems {
             // An end is measured from the character before it, so it stays on its own line.

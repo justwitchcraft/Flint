@@ -162,11 +162,12 @@ pub enum Look {
     Source,
 }
 
-/// Lays out part of a paragraph.
+/// Adds part of a paragraph to what is already shown on the line.
 ///
 /// `text` is the whole paragraph with its lines joined, `part` the line to show, and `src` where
 /// that part starts in its source line. `open` tells whether the cursor is at an element.
 pub fn show(
+    mut out: Shown,
     text: &str,
     elems: &[Elem],
     part: Range<usize>,
@@ -174,7 +175,6 @@ pub fn show(
     look: Look,
     open: impl Fn(&Elem) -> bool,
 ) -> Shown {
-    let mut out = Shown::default();
     let near: Vec<(usize, &Elem, bool)> = elems
         .iter()
         .enumerate()
@@ -244,7 +244,7 @@ mod tests {
     fn line(text: &str, cursor: Option<usize>, look: Look) -> Shown {
         let elems = parse(text, &HashMap::new());
         let open = |e: &Elem| cursor.is_some_and(|c| e.range.start <= c && c <= e.range.end);
-        show(text, &elems, 0..text.len(), 0, look, open)
+        show(Shown::default(), text, &elems, 0..text.len(), 0, look, open)
     }
 
     #[test]
@@ -290,8 +290,8 @@ mod tests {
         // Two source lines, `**one` and `two** x`, joined by a space.
         let text = "**one two** x";
         let elems = parse(text, &HashMap::new());
-        let a = show(text, &elems, 0..5, 0, Look::Live, |_| false);
-        let b = show(text, &elems, 6..13, 4, Look::Live, |_| false);
+        let part = |r, src| show(Shown::default(), text, &elems, r, src, Look::Live, |_| false);
+        let (a, b) = (part(0..5, 0), part(6..13, 4));
         assert_eq!((a.text.as_str(), a.runs[0].1), ("one", BOLD));
         assert_eq!((b.text.as_str(), b.runs[0].1), ("two x", BOLD));
         assert_eq!((b.map.source(), b.map.to_shown(4), b.map.to_shown(11)), (4..11, 0, 5));

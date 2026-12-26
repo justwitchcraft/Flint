@@ -52,7 +52,7 @@ impl Marker {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
     pub start: usize,
     /// End of the text, without the line break.
@@ -168,9 +168,22 @@ impl Model {
         out
     }
 
-    pub fn paragraph(&self, text: &str, block: usize) -> Paragraph {
+    /// Lines whose text is read together with this one. Very long paragraphs are split up, so
+    /// that typing in them stays fast.
+    pub fn span(&self, line: usize) -> Range<usize> {
+        const LONG: usize = 64;
+        let b = &self.blocks[self.lines[line].block];
+        if b.kind != BlockKind::Text || b.lines.len() <= LONG {
+            return b.lines.clone();
+        }
+        let from = b.lines.start + (line - b.lines.start) / LONG * LONG;
+        from..(from + LONG).min(b.lines.end)
+    }
+
+    /// The paragraph that a line belongs to.
+    pub fn paragraph(&self, text: &str, line: usize) -> Paragraph {
         let mut p = Paragraph::default();
-        for i in self.blocks[block].lines.clone() {
+        for i in self.span(line) {
             let l = &self.lines[i];
             if !p.parts.is_empty() {
                 p.text.push(' ');
@@ -887,7 +900,7 @@ mod tests {
         assert_eq!(m.lines[1].block, m.lines[2].block);
         assert_eq!(m.lines[5].block, m.lines[6].block);
         assert_ne!(m.lines[4].block, m.lines[5].block);
-        let p = m.paragraph(text, m.lines[5].block);
+        let p = m.paragraph(text, 5);
         assert_eq!((p.text.as_str(), p.part(6)), ("b rest", 2..6));
         let rest = text.find("rest").unwrap();
         assert_eq!((p.to_note(2), p.locate(rest + 1), p.locate(0)), (rest, Some(3), None));

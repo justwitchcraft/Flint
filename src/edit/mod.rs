@@ -5,3 +5,4 @@ pub mod doc;
 pub mod inline;
 pub mod ops;
 pub mod shown;
+pub mod table;
