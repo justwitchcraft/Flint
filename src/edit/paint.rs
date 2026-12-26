@@ -97,6 +97,7 @@ impl View {
                 let rect = picture.rect.translate(at.to_vec2());
                 if rect.intersects(view) {
                     cx.env.images.paint(cx.ui, &picture.path, rect, rect.width(), &p);
+                    self.grip(cx, &painter, *i, picture, rect);
                 }
             }
             self.marks(cx, &painter, at, *i, laid, &mut click);

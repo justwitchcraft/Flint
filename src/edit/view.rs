@@ -6,6 +6,7 @@ use super::embed::{Held, Inner};
 use super::input::Go;
 use super::layout::{self, Env, Laid, Layouter, STEP, heading_scale, mix, row_height};
 use super::ops::{self, Note};
+use super::picture::Sizing;
 use super::shown::Look;
 use super::table;
 use crate::buffer::{self, Edit, Sel};
@@ -169,6 +170,10 @@ pub struct View {
     pub clicked: Option<Dest>,
     /// The picture that was under it: where it is written, and all pictures of the note.
     pub sight: Option<(usize, Action)>,
+    /// A picture whose edge is being dragged.
+    pub(super) sizing: Option<Sizing>,
+    /// When an edge was taken last.
+    pub(super) sized: f64,
     /// Something is being dragged over the text and is here now.
     pub drop: Option<Pos2>,
     /// Buttons that float over the text. Pressing them leaves the caret where it is.
@@ -324,6 +329,8 @@ impl View {
             typewriter: false,
             clicked: None,
             sight: None,
+            sizing: None,
+            sized: f64::NEG_INFINITY,
             drop: None,
             guard: None,
             flat: false,
@@ -766,7 +773,11 @@ impl View {
     pub(super) fn laid(&mut self, cx: &mut Cx, i: usize) -> Rc<Laid> {
         let reveal = self.reveal(cx, i);
         let base = self.geo.slots[i].key;
-        let key = if reveal == 0 { base } else { mix((base, reveal)) };
+        let mut key = if reveal == 0 { base } else { mix((base, reveal)) };
+        let sizing = self.sizing.as_ref().and_then(|s| s.on(cx.line(i)));
+        if let Some((_, width)) = sizing {
+            key = mix((key, width.to_bits()));
+        }
         let frame = self.geo.frame;
         let laid = match self.geo.laid.get_mut(&key) {
             Some(l) => {
@@ -793,6 +804,7 @@ impl View {
                     tables: &mut self.geo.tables,
                     good: &mut self.good,
                     carry: self.geo.carry.get(&i).copied().flatten(),
+                    sizing,
                     key: table,
                 }
                 .line(i);

@@ -45,6 +45,7 @@
 - Notes with many or large photos open at once. Pictures are read in the background, take less memory, look sharper, and stand upright no matter how the camera was held.
 - SVG and BMP files are shown as pictures.
 - A click shows a picture in the whole window. The wheel makes it larger, dragging moves it, and the arrow keys lead to the other pictures and diagrams of the note. A right click also copies or removes it.
+- Drag the right edge of a picture to make it larger or smaller. The width is written into the link as `|300`, like in Obsidian. A double click on the edge brings the original size back.
 - Paste pictures from the clipboard, or insert, drop and link files. They go to the attachment folder set in Obsidian or to `Attachments`.
 - Drag notes and files from the tree into the text to link them.
 - Cells copied from a spreadsheet become a table, or fill the cells of one.

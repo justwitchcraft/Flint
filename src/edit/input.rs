@@ -122,6 +122,9 @@ impl View {
         let Some(pos) = pos else { return };
         let at = pos - origin;
         let read = cx.env.look == Look::Read;
+        if self.press.is_none() && self.resize(cx, r, at, pos, view, out) {
+            return;
+        }
 
         if r.hovered() || self.press.is_some() {
             let found = self.link_at(cx, at).filter(|_| r.hovered());

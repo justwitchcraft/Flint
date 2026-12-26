@@ -13,7 +13,7 @@ use crate::md::Dest;
 use crate::render::{Action, Sight};
 use crate::system;
 use crate::theme;
-use crate::workspace::To;
+use crate::workspace::{File, Tab, To};
 use eframe::egui::{
     Area, Button, Context, Frame, Id, Margin, Order, Rect, Response, RichText, Ui, ViewportCommand,
     containers::menu::{MenuButton, SubMenuButton},
@@ -208,6 +208,15 @@ impl App {
             let at = picture::within(&file.doc.note(), pos);
             tab.view.enter(&file.doc, at);
             self.focus_editor = true;
+        }
+        let resized = |(_, file): (&mut Tab, &mut File)| picture::is_resized(&file.doc.note(), pos);
+        if self.front().is_some_and(resized)
+            && entry(ui, icon::ARROW_COUNTER_CLOCKWISE, "Original size", "").clicked()
+            && let Some((tab, file)) = self.front()
+        {
+            let edit = picture::resize(&file.doc.note(), pos, None);
+            tab.view.quiet(&mut file.doc, now, edit);
+            file.touch();
         }
         if matches!(sight, Sight::Picture(_))
             && entry(ui, icon::TRASH, "Remove from the note", "").clicked()

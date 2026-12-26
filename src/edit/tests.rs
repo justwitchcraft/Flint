@@ -720,6 +720,61 @@ fn moving_through_a_diagram() {
 }
 
 #[test]
+fn the_edge_of_a_picture_can_be_dragged() {
+    let text = "Before\n\n![[photo.png]]\n\nAfter";
+    let mut h = pad("pictures-size", text, Look::Live);
+    let place = |h: &Harness<'static, Pad>| h.state().doc.text().to_owned();
+    // The picture is 300 points wide and starts at 90.
+    let y = find(&mut h, 8).y + 60.0;
+    let height = h.state().view.text_height();
+    let edge = Pos2::new(386.0, y);
+    let drag = |h: &mut Harness<'static, Pad>, to: f32, end: bool| {
+        button(h, edge, true, Modifiers::NONE);
+        h.event(Event::PointerMoved(Pos2::new((386.0 + to) / 2.0, y)));
+        h.run_steps(1);
+        h.event(Event::PointerMoved(Pos2::new(to, y + 30.0)));
+        h.run_steps(2);
+        if end {
+            button(h, Pos2::new(to, y + 30.0), false, Modifiers::NONE);
+            h.run_steps(2);
+            wait(h);
+        }
+    };
+    h.event(Event::PointerMoved(edge));
+    h.run_steps(2);
+    shot(&mut h, "pictures-edge");
+    drag(&mut h, 546.0, false);
+    shot(&mut h, "pictures-size");
+    assert_eq!(place(&h), text, "nothing is written before the end");
+    assert!(h.state().view.text_height() > height + 60.0);
+    button(&mut h, Pos2::new(546.0, y), false, Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(place(&h), "Before\n\n![[photo.png|460]]\n\nAfter");
+    assert!(h.state().actions.is_empty() && h.state().view.sizing.is_none());
+    // Close to the size it has by itself, that one is taken.
+    wait(&mut h);
+    let edge = Pos2::new(546.0, y);
+    button(&mut h, edge, true, Modifiers::NONE);
+    h.event(Event::PointerMoved(Pos2::new(391.0, y)));
+    h.run_steps(2);
+    button(&mut h, Pos2::new(391.0, y), false, Modifiers::NONE);
+    h.run_steps(2);
+    assert_eq!(place(&h), text);
+    wait(&mut h);
+    // It is one step to take back, and a double click does the same.
+    let undo = |h: &mut Harness<'static, Pad>| {
+        let pad = h.state_mut();
+        pad.view.undo(&mut pad.doc, 0.0, false);
+        h.run_steps(2);
+    };
+    undo(&mut h);
+    assert_eq!(place(&h), "Before\n\n![[photo.png|460]]\n\nAfter");
+    click(&mut h, edge, Modifiers::NONE);
+    click(&mut h, edge, Modifiers::NONE);
+    assert_eq!(place(&h), text);
+}
+
+#[test]
 fn every_picture_can_be_opened() {
     let text = "Words\nand ![[photo.png|60]] more\n![a](photo.png) ![b|40](photo.png)\n\n> - ![[photo.png|50]]";
     let mut h = pad("pictures-open", text, Look::Read);

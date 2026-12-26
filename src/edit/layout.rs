@@ -2,6 +2,7 @@
 
 use super::blocks::{Align, BlockKind, Line, Model, Paragraph, Role, cells};
 use super::inline::{self, Elem, Kind};
+use super::picture;
 use super::shown::{self, Look, Map, Shown, Style};
 use super::table::cell_text;
 use crate::code::{self, Carry};
@@ -127,6 +128,10 @@ pub struct Picture {
     /// Where it is written, seen from the start of the line.
     pub at: usize,
     pub rect: Rect,
+    /// Its width if the text does not say one.
+    pub usual: f32,
+    /// The largest width there is space for.
+    pub room: f32,
 }
 
 #[derive(Default)]
@@ -351,6 +356,8 @@ pub struct Layouter<'a, 'b> {
     pub good: &'a mut Option<(usize, Formula)>,
     /// What the code above leaves open.
     pub carry: Carry,
+    /// The place in the line of a picture that is being resized, and its width.
+    pub sizing: Option<(usize, f32)>,
     pub key: u64,
 }
 
@@ -773,18 +780,19 @@ impl Layouter<'_, '_> {
                 laid.embeds.push((dest.clone(), alt.clone()));
                 continue;
             };
-            let wanted =
-                alt.rsplit('|').next().and_then(|a| a.split('x').next()?.trim().parse().ok());
-            let fit = (640.0 / full.y.max(1.0)).min(1.0) * full.x;
-            let width = wanted.unwrap_or(fit).clamp(1.0, (right - left).max(1.0));
+            let at = to + e.range.start.saturating_sub(from);
+            let room = (right - left).max(1.0);
+            let usual = ((640.0 / full.y.max(1.0)).min(1.0) * full.x).min(room);
+            let dragged = self.sizing.filter(|s| s.0 == at).map(|s| s.1);
+            let wanted = dragged.or_else(|| picture::width_in(alt));
+            let width = wanted.unwrap_or(usual).clamp(1.0, room);
             let size = vec2(width, (full.y * width / full.x.max(1.0)).round());
             if x > left && x + size.x > right {
                 *y += row;
                 (x, row) = (left, 0.0);
             }
             let rect = Rect::from_min_size(pos2(x, *y + 6.0), size);
-            let at = to + e.range.start.saturating_sub(from);
-            laid.pictures.push(Picture { path, at, rect });
+            laid.pictures.push(Picture { path, at, rect, usual, room });
             x += size.x + 8.0;
             row = row.max(size.y + 12.0);
         }

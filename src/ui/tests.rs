@@ -2024,4 +2024,20 @@ fn pictures_are_shown_large() {
     h.get_by_label("Open large").click();
     h.run_steps(3);
     assert_eq!(state(&h), Some((2, 3, 1.0)));
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    // The menu of a picture takes away its size, and the picture itself.
+    for (entry, left) in [("Original size", Some("![[b.svg]]")), ("Remove from", None)] {
+        let icon = pos_of(&mut h, "Icon");
+        let at = spot(&mut h, icon) + vec2(60.0, 60.0);
+        click(&mut h, at, PointerButton::Secondary, 1);
+        h.get_by_label_contains(entry).click();
+        h.run_steps(3);
+        let text = h.state_mut().front().unwrap().1.doc.text().to_owned();
+        assert_eq!(text.contains("b.svg"), left.is_some());
+        assert!(left.is_none_or(|l| text.contains(l)), "{text}");
+    }
+}
+
+fn pos_of(h: &mut Ui, text: &str) -> usize {
+    h.state_mut().front().unwrap().1.doc.text().find(text).unwrap()
 }
