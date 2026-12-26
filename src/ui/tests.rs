@@ -681,6 +681,36 @@ fn one_box_finds_notes_headings_tags_and_commands() {
 }
 
 #[test]
+fn mentions_become_links_with_a_click() {
+    let files = [
+        ("Garden.md", "g"),
+        ("A.md", "the garden\nmy garden"),
+        ("B.md", "Garden"),
+        ("C.md", "[[Garden]]"),
+    ];
+    let (d, mut h) = harness("mentions", &files, Look::Live);
+    h.get_by_label("Linked from (1)");
+    h.get_by_label("Mentioned in (2)").click();
+    h.run_steps(3);
+    // Only one line at first.
+    let line = h.get_by_role_and_label(Role::ListItem, "my garden").rect().center();
+    h.event(Event::PointerMoved(line));
+    h.run_steps(2);
+    let button = h.get_by_label("Make this a link").rect().center();
+    click(&mut h, button, PointerButton::Primary, 1);
+    assert_eq!(read(&d, "A.md"), "the garden\nmy [[garden]]");
+    h.get_by_label("Linked from (2)");
+    h.get_by_label("Link all of them").click();
+    h.run_steps(3);
+    assert_eq!(read(&d, "A.md"), "the [[garden]]\nmy [[garden]]");
+    assert_eq!(read(&d, "B.md"), "[[Garden]]");
+    h.get_by_label("Mentioned in (0)");
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert_eq!(read(&d, "A.md"), "the garden\nmy [[garden]]");
+}
+
+#[test]
 fn the_tree_works_with_the_keyboard() {
     let files = [("A.md", "[[C]]"), ("d/B.md", "b"), ("d/C.md", "c"), ("e.pdf", "")];
     let (d, mut h) = harness("tree", &files, Look::Live);
@@ -1074,6 +1104,7 @@ fn large_vault_timing() {
         took(name, t);
     };
     assert!(h.state_mut().save_all());
+    step(&mut h, "frame after saving");
     h.state_mut().revision += 1;
     step(&mut h, "frame after a change");
     for query in ["e", "patience", "garden shed", "\"note 77\"", "tag:t7", "line:(seeds shed)"] {
@@ -1164,6 +1195,9 @@ fn every_view_draws() {
     h.state_mut().run(Cmd::Split, &ctx);
     h.state_mut().run(Cmd::Source, &ctx);
     shot(&mut h, "panes");
+    h.state_mut().open_note(Path::new("Projects/Seeds.md"), To::Here);
+    h.state_mut().links.show_mentions = true;
+    shot(&mut h, "mentions");
     h.state_mut().run(Cmd::Palette, &ctx);
     shot(&mut h, "commands");
     h.state_mut().run(Cmd::QuickOpen, &ctx);

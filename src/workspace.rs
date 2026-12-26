@@ -8,7 +8,7 @@ use crate::moves::follow;
 use crate::search::Sort;
 use crate::ui::files::{Order, Tree};
 use crate::ui::search::Search;
-use crate::vault::stem;
+use crate::vault::{Vault, stem};
 use chrono::{DateTime, Utc};
 use eframe::egui::Id;
 use serde::{Deserialize, Serialize};
@@ -526,8 +526,14 @@ impl App {
                 }
             }
         }
+        let aliases = |v: &Vault| v.notes.get(path).map(|n| n.info.aliases.clone());
+        let names = aliases(vault);
         let written = vault.notes.get(path).and_then(|n| n.modified);
         let result = vault.save(path, file.doc.text());
+        // What other notes say about this one stays the same unless it gets other names.
+        if names.is_some() && names == aliases(vault) {
+            self.links.keep(path, self.revision);
+        }
         let mut before = None;
         if result.is_ok() {
             before = Some(std::mem::replace(&mut file.saved, file.doc.text().to_owned()));

@@ -1,6 +1,6 @@
 //! The box that finds things by name: notes, headings, tags, commands, folders and templates.
 
-use super::job;
+use super::{job, many};
 use crate::app::{App, COMMANDS, Cmd, Overlay, also, shortcut_text};
 use crate::edit::{Look, headings, mix};
 use crate::fit::{GUESS, Query};
@@ -166,7 +166,7 @@ impl App {
         let Some(vault) = &self.vault else { return Vec::new() };
         let fits = |(tag, n): (String, usize)| {
             let f = query.fit(&tag).filter(|f| f.score < GUESS)?;
-            let detail = if n == 1 { "1 note".to_owned() } else { format!("{n} notes") };
+            let detail = many(n, "note");
             let score = if query.is_empty() { 1000 } else { f.score + 90 };
             let entry = Entry::new(icon::HASH, &tag, Pick::Tag(tag.clone()));
             Some((score, entry.marks(f.marks).detail(detail)))

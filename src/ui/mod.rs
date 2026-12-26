@@ -13,7 +13,7 @@ mod side;
 #[cfg(test)]
 mod tests;
 
-pub use side::Outline;
+pub use side::{Links, Outline};
 
 use crate::app::App;
 use crate::theme;
@@ -70,6 +70,11 @@ impl eframe::App for App {
         self.write_session();
         self.save_config();
     }
+}
+
+/// A number of things in words.
+fn many(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
 fn job(text: &str, size: f32, weight: f32, color: egui::Color32) -> egui::text::LayoutJob {

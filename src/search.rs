@@ -624,7 +624,7 @@ impl Query {
 }
 
 /// Calls a function for every note, on all cores.
-fn everywhere<T: Send>(vault: &Vault, f: impl Fn(&Note) -> Option<T> + Sync) -> Vec<T> {
+pub fn everywhere<T: Send>(vault: &Vault, f: impl Fn(&Note) -> Option<T> + Sync) -> Vec<T> {
     let notes: Vec<&Note> = vault.notes.values().collect();
     let cores = std::thread::available_parallelism().map_or(1, usize::from).min(8);
     let size = notes.len().div_ceil(cores).max(64);

@@ -11,8 +11,10 @@ use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::system;
 use crate::theme::{self, Palette};
-use crate::ui::search::{List, Search};
-use crate::ui::{Outline, complete::Complete, files::Tree, find::Find, history::Past, pick::Picks};
+use crate::ui::search::Search;
+use crate::ui::{
+    Links, Outline, complete::Complete, files::Tree, find::Find, history::Past, pick::Picks,
+};
 use crate::vault::{Vault, is_note, name, stem};
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate, Utc};
@@ -324,8 +326,7 @@ pub struct App {
     pub expanded: HashSet<PathBuf>,
     pub tree: Tree,
     pub search: Search,
-    /// Notes that link to a note, and the revision this was true for.
-    pub backlinks: (Option<PathBuf>, u64, List),
+    pub links: Links,
     pub outline: Outline,
     pub overlay: Option<Overlay>,
     pub query: String,
@@ -393,7 +394,7 @@ impl App {
             expanded: HashSet::new(),
             tree: Tree::default(),
             search: Search::default(),
-            backlinks: (None, 0, List::default()),
+            links: Links::default(),
             outline: Outline::default(),
             overlay: None,
             query: String::new(),

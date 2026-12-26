@@ -26,7 +26,7 @@ Items are checked off in the commit that finishes them.
 - [x] Replace across all notes, with a preview
 - [x] One box to jump to notes, headings and commands, recent notes first
 - [ ] Previews when hovering over a link
-- [ ] Unlinked mentions with a button that links them
+- [x] Unlinked mentions with a button that links them
 
 ## 3. Workspace
 

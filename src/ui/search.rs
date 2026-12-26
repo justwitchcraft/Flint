@@ -1,6 +1,6 @@
 //! The search panel, and lists of places in notes.
 
-use super::{Drag, menu::entry};
+use super::{Drag, many, menu::entry};
 use crate::app::{App, Cmd, shortcut_text};
 use crate::edit::mix;
 use crate::find::Pattern;
@@ -70,13 +70,15 @@ pub struct Style<'a> {
     pub mark: Mark,
     /// The pattern and the text to show in place of its matches.
     pub replace: Option<(&'a Pattern, &'a str)>,
+    /// Symbol and name of what can be done with a place or a note.
+    pub act: Option<(&'static str, &'static str)>,
 }
 
 /// What was clicked in a list.
 pub enum Clicked {
     Pick(Pick),
-    /// Replace the matches in a note, or only in the line with this start and end.
-    Replace(PathBuf, Option<Range<usize>>),
+    /// Do what the list offers in a note, or only in the line with this start and end.
+    Act(PathBuf, Option<Range<usize>>),
 }
 
 /// A note that was clicked, or a place in it.
@@ -147,7 +149,7 @@ impl List {
 
     /// Shows the rows that are in view.
     pub fn show(&mut self, ui: &mut Ui, p: &Palette, v: &Vault, style: Style) -> Option<Clicked> {
-        let (mut picked, mut fold, mut replace) = (None, None, None);
+        let (mut picked, mut fold, mut act) = (None, None, None);
         ScrollArea::vertical().auto_shrink(false).show_viewport(ui, |ui, view| {
             let origin = ui.max_rect().min;
             let width = ui.available_width();
@@ -167,7 +169,7 @@ impl List {
                     match clicked {
                         Some(Click::Fold(path)) => fold = Some(path),
                         Some(Click::Open(to)) => picked = Some((self.rows[i], to)),
-                        Some(Click::Replace(path, line)) => replace = Some((path, line)),
+                        Some(Click::Act(path, line)) => act = Some((path, line)),
                         None => {}
                     }
                 }
@@ -181,8 +183,8 @@ impl List {
             }
             self.arrange();
         }
-        if let Some((path, line)) = replace {
-            return Some(Clicked::Replace(path, line));
+        if let Some((path, line)) = act {
+            return Some(Clicked::Act(path, line));
         }
         picked.and_then(|(row, to)| self.pick(row, to)).map(Clicked::Pick)
     }
@@ -201,8 +203,8 @@ impl List {
             let fill = if s.on { p.accent_soft } else { p.hover };
             ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
         }
-        let swap = s.style.replace.is_some() && (s.on || ui.rect_contains_pointer(rect));
-        let swap = swap && !found.lines.is_empty() && !matches!(s.row, Row::More(_));
+        let act = s.style.act.filter(|_| s.on || ui.rect_contains_pointer(rect));
+        let act = act.filter(|_| !found.lines.is_empty() && !matches!(s.row, Row::More(_)));
         let label = |text: &str| egui::WidgetInfo::selected(egui::Role::ListItem, true, s.on, text);
         let mut height = rect.height();
         let mut fold = false;
@@ -225,8 +227,8 @@ impl List {
                 }
                 left += 18.0;
                 let count = format!("{}{}", found.count, if found.more { "+" } else { "" });
-                // The button to replace takes the place of the number.
-                let shown = found.count > 0 && !swap;
+                // The button takes the place of the number.
+                let shown = found.count > 0 && act.is_none();
                 let count = if shown { count.as_str() } else { "" };
                 let r = ui.painter().text(
                     pos2(rect.right() - 8.0, y),
@@ -247,7 +249,7 @@ impl List {
                     f.line_height = None;
                     job.append(&dir.to_string_lossy(), 8.0, f);
                 }
-                let room = (r.left() - left - if swap { 22.0 } else { 6.0 }).max(1.0);
+                let room = (r.left() - left - if act.is_some() { 22.0 } else { 6.0 }).max(1.0);
                 job.wrap = egui::text::TextWrapping::truncate_at_width(room);
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
                 ui.painter().galley(pos2(left, y - galley.size().y / 2.0), galley, color);
@@ -290,7 +292,7 @@ impl List {
                     f.background = p.accent_soft;
                     job.append(&new.replace('\n', " "), 0.0, f);
                 });
-                let room = if s.style.replace.is_some() { 30.0 } else { 8.0 };
+                let room = if s.style.act.is_some() { 30.0 } else { 8.0 };
                 job.wrap.max_width = (rect.right() - left - room).max(1.0);
                 job.wrap.max_rows = 2;
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -309,23 +311,23 @@ impl List {
         }
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
         let mut click = None;
-        let mut swapped = false;
-        if swap {
+        let mut acted = false;
+        if let Some((glyph, name)) = act {
             let at = pos2(rect.right() - 15.0, rect.top() + 13.0);
             let at = Rect::from_center_size(at, vec2(24.0, 24.0));
-            let r = ui.interact(at, id.with("replace"), Sense::click());
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Replace here"));
+            let r = ui.interact(at, id.with("act"), Sense::click());
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
             let color = if r.hovered() { p.accent } else { p.muted };
             let font = theme::icons(14.0);
-            ui.painter().text(at.center(), Align2::CENTER_CENTER, icon::SWAP, font, color);
-            swapped = r.on_hover_text("Replace here").clicked();
+            ui.painter().text(at.center(), Align2::CENTER_CENTER, glyph, font, color);
+            acted = r.on_hover_text(name).clicked();
         }
-        if swapped {
+        if acted {
             let line = match s.row {
                 Row::Line(_, k) => Some(found.lines[k].start..found.lines[k].end),
                 _ => None,
             };
-            click = Some(Click::Replace(found.path.clone(), line));
+            click = Some(Click::Act(found.path.clone(), line));
         } else if fold {
             click = Some(Click::Fold(found.path.clone()));
         } else if resp.clicked() {
@@ -379,7 +381,12 @@ struct Shown<'a> {
 enum Click {
     Fold(PathBuf),
     Open(To),
-    Replace(PathBuf, Option<Range<usize>>),
+    Act(PathBuf, Option<Range<usize>>),
+}
+
+/// Whether a place is in a line, or anywhere if there is none.
+pub(super) fn within(line: &Option<Range<usize>>, r: &Range<usize>) -> bool {
+    line.as_ref().is_none_or(|l| l.start <= r.start && r.end <= l.end)
 }
 
 /// Splits a text into the marked parts, which are given with their number, and those between them.
@@ -497,10 +504,11 @@ impl App {
             let s = &mut self.search;
             let replace = s.asked.replaceable().ok().filter(|_| s.replacing);
             let replace = replace.map(|p| (p, s.with.as_str()));
-            let style = Style { mark: Mark::Match, replace };
+            let act = replace.map(|_| (icon::SWAP, "Replace here"));
+            let style = Style { mark: Mark::Match, replace, act };
             match s.list.show(ui, &p, v, style) {
                 Some(Clicked::Pick(pick)) => picked = picked.or(Some(pick)),
-                Some(Clicked::Replace(path, line)) => self.replace_in(&[path], line),
+                Some(Clicked::Act(path, line)) => self.replace_in(&[path], line),
                 None => {}
             }
         }
@@ -518,8 +526,6 @@ impl App {
             let found = &s.list.found;
             let (notes, count) = (found.len(), found.iter().map(|f| f.count).sum());
             let more = if found.iter().any(|f| f.more) { "Over " } else { "" };
-            let many =
-                |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
             let text = match &s.error {
                 Some(_) => "Incomplete expression".to_owned(),
                 None if notes == 0 => "Nothing found".to_owned(),
@@ -589,14 +595,23 @@ impl App {
         ui.add_space(4.0);
     }
 
+    /// Saves everything before notes are changed. A place in a text may not be right after that.
+    pub(super) fn settle(&mut self, place: bool) -> bool {
+        let before = self.revision;
+        let saved = self.save_all();
+        if saved && place && self.revision != before {
+            self.say("The notes have just changed. Try again");
+        }
+        saved && !(place && self.revision != before)
+    }
+
     /// Replaces what was searched in some notes, or only in one line.
     fn replace_in(&mut self, paths: &[PathBuf], line: Option<Range<usize>>) {
-        if !self.save_all() {
+        if !self.settle(line.is_some()) {
             return;
         }
         let (s, Some(v)) = (&self.search, &self.vault) else { return };
-        let only =
-            |r: &Range<usize>| line.as_ref().is_none_or(|l| l.start <= r.start && r.end <= l.end);
+        let only = |r: &Range<usize>| within(&line, r);
         let mut count = 0;
         let texts = paths.iter().filter_map(|path| {
             let note = v.notes.get(path)?;
@@ -606,8 +621,6 @@ impl App {
         });
         let texts: Vec<Text> = texts.collect();
         self.rewrite(texts, |notes| {
-            let many =
-                |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
             format!("Replaced {} in {}", many(count, "place"), many(notes, "note"))
         });
     }

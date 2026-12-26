@@ -14,6 +14,7 @@ mod fit;
 mod graph;
 mod history;
 mod md;
+mod mentions;
 mod moves;
 mod names;
 mod obsidian;

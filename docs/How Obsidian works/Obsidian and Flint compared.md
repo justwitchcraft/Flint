@@ -7,6 +7,7 @@ tags: [obsidian, flint, reference]
 |:--|:-:|:-:|
 | Plain Markdown folder | Yes | Yes |
 | Wikilinks, embeds, backlinks | Yes | Yes |
+| Mentions without a link | Yes | Yes, and all of them can be linked at once |
 | Checklists you can click | Yes | Yes |
 | Callouts, tables, footnotes, properties | Yes | Yes |
 | Graph, full and local | Yes | Yes |

@@ -1,16 +1,18 @@
 //! The panels at both sides of the window.
 
-use super::search::{Clicked, Mark, Style};
-use super::{BAR, job};
+use super::search::{Clicked, List, Mark, Style, within};
+use super::{BAR, job, many};
 use crate::app::{App, Cmd, Side, shortcut_text};
 use crate::edit::{self, Heading};
-use crate::search;
+use crate::moves::Text;
 use crate::theme;
+use crate::{mentions, search};
 use eframe::egui::{
-    Align, Button, Frame, Layout, Margin, Panel, Rect, RichText, ScrollArea, TextFormat, Ui,
-    containers::menu::MenuButton, vec2,
+    Align, Button, CursorIcon, Frame, Label, Layout, Margin, Panel, Rect, RichText, ScrollArea,
+    Sense, TextFormat, Ui, containers::menu::MenuButton, vec2,
 };
 use egui_phosphor::regular as icon;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// The top of a panel, which lines up with the tabs.
@@ -129,24 +131,82 @@ impl App {
         let path = self.current().or(self.recent.first().map(PathBuf::as_path));
         let Some(path) = path.map(Path::to_owned) else { return };
         self.outline(ui, &path);
+        self.links(ui, &path);
+    }
+
+    /// Notes that link to a note, or that only have its name in their text.
+    fn links(&mut self, ui: &mut Ui, path: &Path) {
+        let p = self.palette;
         let Some(v) = &self.vault else { return };
-        if self.backlinks.0.as_ref() != Some(&path) || self.backlinks.1 != self.revision {
-            (self.backlinks.0, self.backlinks.1) = (Some(path.clone()), self.revision);
-            self.backlinks.2.set(search::backlinks(v, &path));
+        let l = &mut self.links;
+        if l.key.as_ref().is_none_or(|k| k.0 != path || k.1 != self.revision) {
+            l.key = Some((path.to_owned(), self.revision));
+            l.from.set(search::backlinks(v, path));
+            l.mentions.set(mentions::mentions(v, path));
         }
-        let n = self.backlinks.2.found.len();
-        self.heading(ui, &format!("Linked from ({n})"));
-        if n == 0 {
-            ui.label(RichText::new("No notes link here").size(12.5).color(self.palette.faint));
+        let mut all = false;
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            for (on, name, list) in
+                [(false, "Linked from", &l.from), (true, "Mentioned in", &l.mentions)]
+            {
+                let active = l.show_mentions == on;
+                let (weight, color) = if active { (600.0, p.muted) } else { (450.0, p.faint) };
+                let text = job(&format!("{name} ({})", list.found.len()), 12.0, weight, color);
+                let label = Label::new(text).selectable(false).sense(Sense::click());
+                let r = ui.add(label).on_hover_cursor(CursorIcon::PointingHand);
+                let r = if on { r.on_hover_text("Has this name, but no link") } else { r };
+                if r.clicked() {
+                    l.show_mentions = on;
+                }
+            }
+        });
+        ui.add_space(2.0);
+        let (list, act) = match l.show_mentions {
+            true => (&mut l.mentions, Some((icon::LINK, "Make this a link"))),
+            false => (&mut l.from, None),
+        };
+        if list.found.is_empty() {
+            let text = match l.show_mentions {
+                true => "No other note has this name in its text",
+                false => "No notes link here",
+            };
+            ui.add(Label::new(RichText::new(text).size(12.5).color(p.faint)).wrap());
+            return;
+        }
+        if l.show_mentions && list.found.len() > 1 {
+            all = ui.button("Link all of them").clicked();
+        }
+        let style = Style { mark: Mark::Link, replace: None, act };
+        let clicked = ui.push_id("links", |ui| list.show(ui, &p, v, style)).inner;
+        match clicked {
+            Some(Clicked::Pick(pick)) => self.open_pick(pick),
+            Some(Clicked::Act(note, line)) => self.link_mentions(path, &[note], line),
+            None if all => {
+                let notes: Vec<_> = list.found.iter().map(|f| f.path.clone()).collect();
+                self.link_mentions(path, &notes, None);
+            }
+            None => {}
+        }
+    }
+
+    /// Turns the name of a note into links in some notes, or only in one line.
+    fn link_mentions(&mut self, to: &Path, notes: &[PathBuf], line: Option<Range<usize>>) {
+        if !self.settle(line.is_some()) {
             return;
         }
         let Some(v) = &self.vault else { return };
-        let list = &mut self.backlinks.2;
-        let style = Style { mark: Mark::Link, replace: None };
-        let clicked = ui.push_id("backlinks", |ui| list.show(ui, &self.palette, v, style)).inner;
-        if let Some(Clicked::Pick(pick)) = clicked {
-            self.open_pick(pick);
-        }
+        let mut count = 0;
+        let texts = notes.iter().filter_map(|path| {
+            let note = v.notes.get(path)?;
+            let (after, n) = mentions::link(v, to, note, |r| within(&line, r))?;
+            count += n;
+            Some(Text { path: path.clone(), before: note.text.clone(), after })
+        });
+        let texts: Vec<Text> = texts.collect();
+        let text = |notes| format!("Linked {} in {}", many(count, "place"), many(notes, "note"));
+        self.rewrite(texts, text);
     }
 
     /// Headings of a note. The one being read or written is marked.
@@ -185,6 +245,25 @@ impl App {
             self.focus_editor = true;
         }
         ui.add_space(10.0);
+    }
+}
+
+/// What the right panel knows about links to a note.
+#[derive(Default)]
+pub struct Links {
+    /// The note, and the revision of all notes this was true for.
+    key: Option<(PathBuf, u64)>,
+    pub from: List,
+    pub mentions: List,
+    pub show_mentions: bool,
+}
+
+impl Links {
+    /// Says that the next revision only changes the text of this note.
+    pub fn keep(&mut self, path: &Path, revision: u64) {
+        if let Some(k) = self.key.as_mut().filter(|k| k.0 == path && k.1 == revision) {
+            k.1 += 1;
+        }
     }
 }
 
