@@ -332,6 +332,11 @@ fn empty_pair(before: &str, after: &str) -> Option<&'static str> {
 
 /// Starts a new line, continuing lists and quotes. `soft` stays in the same list item.
 pub fn newline(n: &Note, sels: &[Sel], soft: bool) -> Edit {
+    if let [sel] = sels
+        && let Some(edit) = leave_properties(n, *sel)
+    {
+        return edit;
+    }
     let mut plan = Plan::default();
     for sel in sels {
         let r = sel.range();
@@ -350,6 +355,10 @@ pub fn newline(n: &Note, sels: &[Sel], soft: bool) -> Edit {
             Role::Text | Role::Math if n.src(l.marker..l.end) == "$$$$" && at == l.marker + 2 => {
                 let first = format!("\n{lead}{gap}");
                 plan.put(r, format!("{first}{first}"), first.len());
+            }
+            // An empty item ends the list, and the next property can follow.
+            Role::Property if n.src(l.range()).trim() == "-" && sel.is_empty() => {
+                plan.insert(l.range(), "");
             }
             Role::Code | Role::Fence | Role::Html | Role::Math | Role::Property => {
                 let line = n.src(l.lead..at.max(l.lead));
@@ -450,6 +459,14 @@ pub fn delete(n: &Note, sels: &[Sel], unit: Unit, forward: bool) -> Edit {
         if at == l.content && marked {
             unmark(n, i, *sel, &mut plan);
             continue;
+        }
+        // Nothing is left of properties if the last one goes.
+        let nothing = front(n).is_some_and(|f| f.len() == 3) && l.role == Role::Property;
+        if nothing
+            && sels.len() == 1
+            && let Some(edit) = leave_properties(n, *sel)
+        {
+            return edit;
         }
         let (before, after) = (n.src(l.start..at), n.src(at..l.end));
         if let Some(close) = empty_pair(before, after).filter(|_| unit == Unit::Char) {
@@ -850,6 +867,46 @@ pub fn turn(n: &Note, sels: &[Sel], into: Turn) -> Edit {
         plan.replace(from..l.content, new);
     }
     plan.edit(Kind::Other)
+}
+
+/// The lines of the properties, with the ones around them.
+fn front(n: &Note) -> Option<Range<usize>> {
+    let first = n.model.lines.first().filter(|l| l.role == Role::Front)?;
+    Some(n.model.blocks[first.block].lines.clone())
+}
+
+/// Makes room for another property, with the cursor where its name goes.
+pub fn add_property(n: &Note) -> Edit {
+    let Some(lines) = front(n) else {
+        return Edit::new(vec![Change::replace(0..0, "---\n\n---\n")]).then(vec![Sel::at(4)]);
+    };
+    let (last, end) = (&n.model.lines[lines.end - 2], n.model.lines[lines.end - 1].start);
+    // An empty line is as good as a new one.
+    if last.role == Role::Property && n.src(last.range()).trim().is_empty() {
+        return Edit::new(vec![Change::replace(last.range(), "")]).then(vec![Sel::at(last.start)]);
+    }
+    Edit::new(vec![Change::replace(end..end, "\n")]).then(vec![Sel::at(end)])
+}
+
+/// Leaves an empty line between the properties, which goes, and all of them if there are no
+/// others. `None` if there is something in the line.
+fn leave_properties(n: &Note, sel: Sel) -> Option<Edit> {
+    let (i, l) = n.line_at(sel.head);
+    let blank = |i: usize| n.src(n.model.lines[i].range()).trim().is_empty();
+    if l.role != Role::Property || !sel.is_empty() || !blank(i) {
+        return None;
+    }
+    let lines = front(n)?;
+    let only = (lines.start + 1..lines.end - 1).all(blank);
+    let close = n.model.lines[lines.end - 1].end;
+    let below = n.model.lines.get(lines.end).map(|l| l.start);
+    let gone = if only { 0..below.unwrap_or(close) } else { l.start..l.end + 1 };
+    let mut changes = vec![Change::delete(gone.clone())];
+    if below.is_none() && !only {
+        changes.push(Change::replace(close..close, "\n"));
+    }
+    let to = below.unwrap_or(close + usize::from(!only)) - gone.len();
+    Some(Edit::new(changes).then(vec![Sel::at(to)]))
 }
 
 /// Checks and unchecks tasks, and properties that are true or false. Other lines become tasks.
@@ -1259,6 +1316,25 @@ mod tests {
 
     fn backspace(s: &str) -> String {
         run(s, |n, s| Some(delete(n, s, Unit::Char, false)))
+    }
+
+    #[test]
+    fn properties_are_added_and_left() {
+        let add = |s: &str| run(s, |n, _| Some(add_property(n)));
+        assert_eq!(add("Te¦xt"), "---\n¦\n---\nText");
+        assert_eq!(add("---\na: b\n---\nTe¦xt"), "---\na: b\n¦\n---\nText");
+        assert_eq!(add("---\na: b\n\n---\nTe¦xt"), "---\na: b\n¦\n---\nText");
+        assert_eq!(add("---\n---\nTe¦xt"), "---\n¦\n---\nText");
+        let enter = |s: &str| run(s, |n, s| Some(newline(n, s, false)));
+        assert_eq!(enter("---\na: b¦\n---\nText"), "---\na: b\n¦\n---\nText");
+        assert_eq!(enter("---\na: b\n¦\n---\nText"), "---\na: b\n---\n¦Text");
+        assert_eq!(enter("---\n¦\n---\nText"), "¦Text");
+        assert_eq!(enter("---\na: b\n¦\n---"), "---\na: b\n---\n¦");
+        assert_eq!(enter("---\n¦\n---"), "¦");
+        assert_eq!(enter("---\na:\n  - b¦\n---"), "---\na:\n  - b\n  - ¦\n---");
+        assert_eq!(enter("---\na:\n  - b\n  - ¦\n---"), "---\na:\n  - b\n¦\n---");
+        assert_eq!(backspace("---\n¦\n---\nText"), "¦Text");
+        assert_eq!(backspace("---\na: b\n¦\n---\nText"), "---\na: b¦\n---\nText");
     }
 
     #[test]

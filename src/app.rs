@@ -1322,6 +1322,11 @@ impl App {
             }),
             Cmd::Duplicate => self.edit(ops::duplicate),
             Cmd::Extract => self.split_off(),
+            Cmd::Property => {
+                self.edit(|n, _| ops::add_property(n));
+                let at = self.tab().and_then(|t| t.view.sels.last()).map(|s| s.head);
+                self.complete.ask(at);
+            }
             Cmd::DeleteLine => self.edit(ops::delete_lines),
             Cmd::SelectNext => {
                 if let Some((tab, file)) = self.front() {

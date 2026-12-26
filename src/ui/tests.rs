@@ -1149,6 +1149,85 @@ fn properties_are_shown_as_what_they_are() {
 }
 
 #[test]
+fn properties_are_written_with_suggestions() {
+    use chrono::{Days, Local};
+    let other =
+        |status, due| format!("---\nstatus: {status}\ndue: {due}\ntags: [work, home]\n---\nx");
+    let files = [
+        ("A.md", "Text".to_owned()),
+        ("B.md", other("draft", "2026-01-02")),
+        ("C.md", other("draft", "2026-01-03")),
+        ("D.md", other("done", "")),
+        ("E.md", "---\nstatus: draft\nseen: false\n---\n".to_owned()),
+        ("F.md", "---\ntitle: Garden\n---\n".to_owned()),
+    ];
+    let refs: Vec<_> = files.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let (_d, mut h) = harness("properties-new", &refs, Look::Live);
+    let labels = |h: &Ui| h.state().complete.labels().join(" ");
+    let press = |h: &mut Ui, k: Key| key(h, Modifiers::NONE, k);
+    key(&mut h, CTRL, Key::Semicolon);
+    assert_eq!(text(&mut h), "---\n\n---\nText");
+    let all = "status due tags seen title aliases";
+    assert_eq!(labels(&h), all, "the most common ones come first");
+    typed(&mut h, "st");
+    press(&mut h, Key::Enter);
+    // Values follow at once, and one of them has to be chosen.
+    assert_eq!((text(&mut h).as_str(), &*labels(&h)), ("---\nstatus: \n---\nText", "draft done"));
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::Enter);
+    assert_eq!(labels(&h), "due tags seen title aliases");
+    typed(&mut h, "due");
+    press(&mut h, Key::Enter);
+    typed(&mut h, "tom");
+    press(&mut h, Key::Enter);
+    let day = (Local::now().date_naive() + Days::new(1)).to_string();
+    assert_eq!(text(&mut h), format!("---\nstatus: done\ndue: {day}\n---\nText"));
+    // Lists go on with every Enter until there is nothing more to add.
+    press(&mut h, Key::Enter);
+    typed(&mut h, "tag");
+    press(&mut h, Key::Tab);
+    typed(&mut h, "wo");
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::Enter);
+    assert_eq!(labels(&h), "home", "what is there already is not offered again");
+    typed(&mut h, "new");
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::Enter);
+    typed(&mut h, "seen: ");
+    assert_eq!(labels(&h), "false true");
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::Enter);
+    typed(&mut h, "More ");
+    let tags = "tags:\n  - work\n  - new\n";
+    let want = format!("---\nstatus: done\ndue: {day}\n{tags}seen: false\n---\nMore Text");
+    assert_eq!(text(&mut h), want);
+    // Nor does a text that is only like another one, while one of a few usual words is meant.
+    let at = pos_of(&mut h, "seen: false") + 11;
+    h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(at)];
+    press(&mut h, Key::Enter);
+    typed(&mut h, "title: Gard");
+    assert_eq!(labels(&h), "Garden");
+    press(&mut h, Key::Enter);
+    assert!(text(&mut h).contains("seen: false\ntitle: Gard\n\n---"));
+    press(&mut h, Key::Enter);
+    // A tag that is complete does not turn into a longer one with the next Enter.
+    typed(&mut h, "#work/later #work");
+    press(&mut h, Key::Enter);
+    assert!(text(&mut h).ends_with("#work/later #work\nMore Text"));
+    // The menu of blocks leads there as well.
+    typed(&mut h, "/prop");
+    press(&mut h, Key::Enter);
+    assert_eq!(labels(&h), "aliases");
+    typed(&mut h, "x");
+    let now = text(&mut h);
+    assert!(now.contains("title: Gard\nx\n---\n") && now.ends_with("#work\nMore Text"), "{now}");
+}
+
+#[test]
 fn text_moves_to_a_note_of_its_own() {
     let old = "First.\n\n## Soil\n\nWet and heavy.\n\n## End\n";
     let files = [("A.md", old), ("B.md", "[[A#Soil]]"), ("Empty.md", "")];

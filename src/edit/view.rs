@@ -202,6 +202,8 @@ pub struct View {
     visible: Range<usize>,
     /// Where the text began on the screen in the last frame.
     pub(super) origin: Pos2,
+    /// A position whose place on the screen is wanted, such as the start of a word.
+    pub anchor: Option<usize>,
     /// Lets tests find a position on the screen.
     #[cfg(test)]
     pub probe: (usize, Rect),
@@ -225,6 +227,8 @@ pub struct Output {
     pub edited: bool,
     /// Place of the caret on the screen, if it is visible.
     pub caret: Option<Rect>,
+    /// Place of the anchor.
+    pub anchor: Option<Rect>,
     /// Bounds of the visible part of the selection.
     pub selection: Option<Rect>,
     /// A link under the pointer.
@@ -357,6 +361,7 @@ impl View {
             header: 0.0,
             visible: 0..0,
             origin: Pos2::ZERO,
+            anchor: None,
             #[cfg(test)]
             probe: (0, Rect::NOTHING),
         }
@@ -1019,6 +1024,10 @@ impl View {
         {
             let at = self.probe.0.min(cx.doc.len());
             self.probe.1 = self.caret(&mut cx, at).translate(origin.to_vec2());
+        }
+        if let Some(at) = self.anchor.take() {
+            let at = at.min(cx.doc.len());
+            out.anchor = Some(self.caret(&mut cx, at).translate(origin.to_vec2()));
         }
         if let Some(at) = self.drop.take() {
             let pos = self.hit(&mut cx, at - origin).pos;

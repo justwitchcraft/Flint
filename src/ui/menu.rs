@@ -155,6 +155,7 @@ impl App {
                 (Cmd::Callout, icon::INFO, "Callout"),
                 (Cmd::Divider, icon::MINUS, "Divider"),
                 (Cmd::Template, icon::FILE_DASHED, "Template"),
+                (Cmd::Property, icon::LIST_DASHES, "Property"),
             ] {
                 self.command(ui, cmd, glyph, label);
             }

@@ -22,6 +22,38 @@ pub struct Item {
     pub value: Value,
 }
 
+/// A property of a note, with its values as they are written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Property<'a> {
+    pub name: &'a str,
+    pub list: bool,
+    pub values: Vec<(&'a str, Value)>,
+}
+
+/// All properties of a note.
+pub fn all(text: &str) -> Vec<Property<'_>> {
+    let mut out: Vec<Property> = Vec::new();
+    for line in crate::md::front_matter(text).0.unwrap_or("").lines() {
+        let named = name(line);
+        if let Some(k) = named {
+            let list = is_list(&line[start(line)..]);
+            out.push(Property { name: &line[..k], list, values: Vec::new() });
+        }
+        let item = named.is_none() && line.trim_start().starts_with("- ");
+        let Some(last) = out.last_mut().filter(|_| item || named.is_some()) else { continue };
+        last.list |= item;
+        let items = items(line, has_tags(last.name));
+        last.values.extend(items.into_iter().map(|i| (&line[i.whole], i.value)));
+    }
+    out
+}
+
+/// Whether a value begins with the bracket of a list.
+fn is_list(text: &str) -> bool {
+    // The brackets of a list of links are easy to mistake for those of a link.
+    text.starts_with('[') && !text.starts_with("[[") || text.starts_with("[[[")
+}
+
 /// Where the name of a property ends, if a line begins one.
 pub fn name(line: &str) -> Option<usize> {
     let plain = !line.starts_with([' ', '\t', '-', '#']);
@@ -62,9 +94,7 @@ fn day(text: &str) -> Option<NaiveDate> {
 pub fn items(line: &str, tags: bool) -> Vec<Item> {
     let from = start(line);
     let text = line[from..].trim_end();
-    let list = text.starts_with('[') && text.ends_with(']') && !text.starts_with("[[");
-    // The brackets of a list of links are easy to mistake for those of a link.
-    let list = list || text.starts_with("[[[");
+    let list = is_list(text) && text.ends_with(']');
     let area = if list && text.len() > 1 {
         from + 1..from + text.len() - 1
     } else {
@@ -149,9 +179,40 @@ pub fn end(line: &str, at: usize) -> usize {
     item.map_or(at, |i| i.inner.end)
 }
 
+/// Where the value begins that is being written at the end of `before`, the first part of a line.
+pub fn begin(before: &str, tags: bool) -> usize {
+    let from = start(before);
+    let list = tags || is_list(&before[from..]);
+    let cut = before[from..].rfind([',', '[']).filter(|_| list).map_or(from, |i| from + i + 1);
+    before.len() - before[cut..].trim_start().len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_properties_are_found() {
+        let text = "---\na: 1\ntags:\n  - x\n  - y\nb: [\"c d\", e]\n# no: 1\nf:\n---\ng: h";
+        let all = all(text);
+        let found = |p: &Property| {
+            let values: Vec<_> = p.values.iter().map(|v| v.0).collect();
+            format!("{}{} {}", p.name, if p.list { "*" } else { "" }, values.join("|"))
+        };
+        let found: Vec<_> = all.iter().map(found).collect();
+        assert_eq!(found, ["a 1", "tags* x|y", "b* \"c d\"|e", "f "]);
+        for (line, tags, want) in [
+            ("a: bc", false, "bc"),
+            ("a: b, c", false, "b, c"),
+            ("tags: b, c", true, "c"),
+            ("a: [b, cd", false, "cd"),
+            ("a: [", false, ""),
+            ("a: ", false, ""),
+            ("  - x y", false, "x y"),
+        ] {
+            assert_eq!(&line[begin(line, tags)..], want, "{line}");
+        }
+    }
 
     fn values(line: &str) -> Vec<(&str, Value)> {
         let tags = name(line).is_some_and(|k| has_tags(&line[..k]));

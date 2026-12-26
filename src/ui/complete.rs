@@ -9,6 +9,7 @@ use crate::edit::ops::{self, Turn};
 use crate::edit::{Doc, Look, headings, mix, table};
 use crate::emoji;
 use crate::fit::{GUESS, Query};
+use crate::props::{self, Value};
 use crate::repeat::{COMMON, Rule};
 use crate::tasks::{self, Said, When};
 use crate::vault::{Note, Vault};
@@ -17,6 +18,7 @@ use eframe::egui::{
     self, Align2, Event, FontId, Frame, Key, Modifiers, Rect, ScrollArea, Ui, vec2,
 };
 use egui_phosphor::regular as icon;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
 
@@ -34,14 +36,25 @@ enum Kind {
     /// A heading of the note with this name, or of the same note if it is empty.
     Heading(String),
     Tag,
-    /// A day after `@`. In a task it becomes its due date, elsewhere a link to a daily note.
-    Day {
-        task: bool,
-    },
+    /// A day after `@`, and where that is.
+    Day(Within),
+    /// The name of a property.
+    Property,
+    /// What is in the property with this name.
+    Value(String),
     /// The name of an emoji after `:`.
     Emoji,
     /// `/` on an empty line or after a space.
     Slash,
+}
+
+/// In a task, a day becomes its due date, and in a property it is just that. Elsewhere it is a
+/// link to a daily note.
+#[derive(Clone, Copy, Debug, PartialEq, Hash)]
+enum Within {
+    Task,
+    Property,
+    Text,
 }
 
 /// What choosing a suggestion does.
@@ -59,6 +72,11 @@ enum Put {
     Run(Cmd),
     /// Makes the task come back by this rule.
     Repeat(String),
+    /// Begins a property, whose values can be a list.
+    Property {
+        name: String,
+        list: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -77,7 +95,8 @@ pub struct Complete {
     /// Hash of everything the suggestions depend on.
     key: u64,
     items: Vec<Item>,
-    selected: usize,
+    /// What Enter puts into the text. Without it, Enter does what it always does.
+    selected: Option<usize>,
     /// Suggestions for this place were turned down with Escape.
     closed: Option<usize>,
     /// Emoji were asked for here, so they are shown before a letter is typed.
@@ -127,9 +146,16 @@ fn typing(doc: &Doc, at: usize) -> Option<(Kind, usize, &str)> {
         // Rules such as `every 2 weeks on friday` are longer than the words for a day.
         let room = if typed.starts_with("ev") { 48 } else { 24 };
         if typed.len() < room && !typed.starts_with(' ') && typed.chars().all(fits) {
-            let task = matches!(l.role, Role::Item(m) if m.task.is_some());
-            return Some((Kind::Day { task }, l.start + i + 1, typed));
+            let within = match l.role {
+                Role::Item(m) if m.task.is_some() => Within::Task,
+                Role::Property => Within::Property,
+                _ => Within::Text,
+            };
+            return Some((Kind::Day(within), l.start + i + 1, typed));
         }
+    }
+    if l.role == Role::Property {
+        return in_property(doc, m.line_of(at), before);
     }
     if let Some(i) = before.rfind(':').filter(|i| free(*i) || l.start + i == l.content) {
         let typed = &before[i + 1..];
@@ -140,8 +166,32 @@ fn typing(doc: &Doc, at: usize) -> Option<(Kind, usize, &str)> {
     let i = before.rfind('/').filter(|i| free(*i) || l.start + i == l.content)?;
     let typed = &before[i + 1..];
     let word = typed.chars().count() < 18 && typed.chars().all(|c| c.is_alphanumeric() || c == ' ');
-    let fits = word && !typed.starts_with(' ') && !l.table() && l.role != Role::Property;
+    let fits = word && !typed.starts_with(' ') && !l.table();
     fits.then_some((Kind::Slash, l.start + i + 1, typed))
+}
+
+/// The name or the value of a property that ends at the cursor, after this part of its line.
+fn in_property<'a>(doc: &'a Doc, line: usize, before: &'a str) -> Option<(Kind, usize, &'a str)> {
+    let (m, text) = (doc.model(), doc.text());
+    let l = &m.lines[line];
+    let whole = &text[l.range()];
+    let after = whole[before.len()..].trim_start();
+    let named = props::name(whole).map(|k| &whole[..k]);
+    let item = whole.trim_start().starts_with("- ");
+    if !item && named.is_none_or(|name| before.len() <= name.len()) {
+        let fits = !before.starts_with([' ', '\t', '#', '-']) && !before.contains(':');
+        return (fits && after.is_empty()).then_some((Kind::Property, l.start, before));
+    }
+    let above = (0..line).rev().map(|i| &text[m.lines[i].range()]);
+    let above = above.filter_map(|line| Some(&line[..props::name(line)?]));
+    let name = named.or_else(|| above.into_iter().next().filter(|_| item))?;
+    if before.trim_end() == before && before.ends_with([':', '-']) {
+        // The space after the name is still missing.
+        return None;
+    }
+    let from = props::begin(before, props::has_tags(name));
+    let ends = after.is_empty() || after.starts_with([',', ']']);
+    ends.then(|| (Kind::Value(name.to_owned()), l.start + from, &before[from..]))
 }
 
 /// Blocks that can be inserted, with other words they can be found by.
@@ -186,6 +236,7 @@ fn blocks() -> Vec<(Item, &'static str)> {
         (item(icon::CALENDAR_CHECK, "Due date", Put::Run(Cmd::Due)), "deadline task"),
         (item(icon::ARROWS_CLOCKWISE, "Repeat", Put::Run(Cmd::Repeat)), "recurring task every"),
         (item(icon::SMILEY, "Emoji", Put::Emojis), "smiley face icon"),
+        (item(icon::LIST_DASHES, "Property", Put::Run(Cmd::Property)), "metadata yaml frontmatter"),
         (item(icon::CALENDAR_BLANK, "Today's date", Put::Text(date)), "now"),
         (item(icon::CLOCK, "Current time", Put::Text(time)), "now"),
         (item(icon::FILE_DASHED, "Template", Put::Run(Cmd::Template)), "insert"),
@@ -219,6 +270,141 @@ fn days(typed: &str, today: NaiveDate) -> Vec<(String, NaiveDate)> {
     out
 }
 
+/// Properties of other notes that this one does not have yet, the most common ones first.
+fn names(typed: &str, vault: &Vault, doc: &Doc) -> Vec<(usize, Item)> {
+    #[derive(Default)]
+    struct Use {
+        notes: usize,
+        lists: usize,
+        switches: usize,
+        days: usize,
+        links: usize,
+    }
+    let query = Query::new(typed);
+    let mut known: BTreeMap<&str, Use> = BTreeMap::new();
+    // Obsidian knows these as well.
+    for name in ["tags", "aliases"] {
+        known.insert(name, Use { lists: 1, ..Default::default() });
+    }
+    let all: Vec<_> = vault.notes.values().map(|n| props::all(&n.text)).collect();
+    for p in all.iter().flatten() {
+        let u = known.entry(p.name).or_default();
+        u.notes += 1;
+        u.lists += usize::from(p.list);
+        match p.values.first() {
+            Some((_, Value::Switch(_))) => u.switches += 1,
+            Some((_, Value::Day(_))) => u.days += 1,
+            Some((text, Value::Web(_) | Value::Text)) => {
+                u.links += usize::from(text.contains("[[") || text.contains("://"));
+            }
+            None => {}
+        }
+    }
+    let here = props::all(doc.text());
+    let fits = known.into_iter().filter(|(name, _)| here.iter().all(|p| p.name != *name));
+    let items = fits.filter_map(|(name, u)| {
+        let score = query.fit(name)?.score;
+        let most = |n: usize| n * 2 > u.notes;
+        let list = most(u.lists) || props::has_tags(name);
+        let icon = match () {
+            () if props::has_tags(name) => icon::HASH,
+            () if list => icon::LIST_BULLETS,
+            () if most(u.switches) => icon::CHECK_SQUARE,
+            () if most(u.days) => icon::CALENDAR_BLANK,
+            () if most(u.links) => icon::LINK,
+            () => icon::TEXT_ALIGN_LEFT,
+        };
+        let put = Put::Property { name: name.to_owned(), list };
+        let detail = if u.notes > 0 { u.notes.to_string() } else { String::new() };
+        // Of names that fit as well, the one that is used more often comes first.
+        let rank = score * 10_000 + (9_999 - u.notes.min(9_999));
+        Some((rank, Item { icon, label: name.to_owned(), detail, put }))
+    });
+    items.collect()
+}
+
+/// What other notes have in a property, and whether one of these is likely to be meant.
+fn values(
+    name: &str,
+    typed: &str,
+    vault: &Vault,
+    note: &Path,
+    doc: &Doc,
+) -> (Vec<(usize, Item)>, bool) {
+    let query = Query::new(typed);
+    let here = props::all(doc.text()).into_iter().filter(|p| p.name == name);
+    let here: Vec<&str> = here.flat_map(|p| p.values).map(|v| v.0).collect();
+    let rank = |label: &str, n: usize| {
+        let score = query.fit(label)?.score;
+        Some(score * 10_000 + (9_999 - n.min(9_999)))
+    };
+    if props::has_tags(name) {
+        let tags = vault.tags();
+        let sure = !typed.is_empty() && !tags.contains_key(&typed.to_lowercase());
+        let tags = tags.into_iter().filter(|(tag, _)| !here.contains(&tag.as_str()));
+        let item = |(tag, n): (String, usize)| {
+            let put = Put::Text(tag.clone());
+            Some((
+                rank(&tag, n)?,
+                Item { icon: icon::HASH, label: tag, detail: n.to_string(), put },
+            ))
+        };
+        return (tags.filter_map(item).collect(), sure);
+    }
+    let mut known: BTreeMap<String, (usize, Value)> = BTreeMap::new();
+    for n in vault.notes.values().filter(|n| n.path != note) {
+        for p in props::all(&n.text).into_iter().filter(|p| p.name == name) {
+            for (text, value) in p.values {
+                known.entry(text.to_owned()).or_insert((0, value)).0 += 1;
+            }
+        }
+    }
+    let count = |f: fn(&Value) -> bool| known.values().filter(|v| f(&v.1)).count();
+    let (days, switches) =
+        (count(|v| matches!(v, Value::Day(_))), count(|v| matches!(v, Value::Switch(_))));
+    let today = Local::now().date_naive();
+    let mut out = Vec::new();
+    if switches > 0 {
+        for text in ["true", "false"] {
+            known.entry(text.to_owned()).or_insert((0, Value::Switch(text == "true")));
+        }
+    }
+    // Days that were typed as words, and the usual ones where others have a day.
+    let word = date::understand(typed, today).is_some() && !typed.contains('-');
+    if word || days > 0 && days * 2 > known.len() {
+        let days = self::days(typed, today).into_iter().filter(|d| d.1.to_string() != typed);
+        for (k, (label, day)) in days.enumerate() {
+            let detail = date::format(&date::noon(day), "ddd D MMM YYYY");
+            let put = Put::Text(day.to_string());
+            out.push((k, Item { icon: icon::CALENDAR_BLANK, label, detail, put }));
+        }
+        return (out, !typed.is_empty());
+    }
+    // Where every note says something else, nothing is worth to be offered before it is typed.
+    let total: usize = known.values().map(|v| v.0).sum();
+    let common = total >= 2 * known.len();
+    // Longer ones must not take the place of a value that is complete.
+    let sure = (common || switches > 0) && !typed.is_empty() && !known.contains_key(typed);
+    for (text, (n, value)) in known {
+        let label = text.trim_matches(['"', '\'']).trim_start_matches("[[").trim_end_matches("]]");
+        let switch = matches!(value, Value::Switch(_));
+        let offered = !typed.is_empty() || common || switch || n > 1;
+        if here.contains(&text.as_str()) || label.len() > 80 || !offered {
+            continue;
+        }
+        let icon = match value {
+            Value::Switch(_) => icon::CHECK_SQUARE,
+            _ if text.contains("[[") => icon::LINK,
+            _ => icon::TEXT_ALIGN_LEFT,
+        };
+        let (label, detail) = (label.to_owned(), if n > 0 { n.to_string() } else { "".into() });
+        out.extend(
+            rank(&label, n).map(|r| (r, Item { icon, label, detail, put: Put::Text(text) })),
+        );
+    }
+    (out, sure)
+}
+
 fn suggest(
     kind: &Kind,
     typed: &str,
@@ -227,7 +413,9 @@ fn suggest(
     doc: &Doc,
     link: impl Fn(NaiveDate) -> String,
     used: &[String],
-) -> Vec<Item> {
+) -> (Vec<Item>, bool) {
+    // Whether the first one is likely to be meant, so that Enter can put it into the text.
+    let mut sure = true;
     let mut found: Vec<(usize, Item)> = Vec::new();
     let query = Query::new(typed);
     let fit = |text: &str| query.fit(text).map(|f| f.score);
@@ -292,16 +480,25 @@ fn suggest(
             }
         }
         Kind::Tag => {
-            for (tag, n) in vault.tags() {
+            let tags = vault.tags();
+            // A tag can end here, even if there are longer ones.
+            sure = !tags.contains_key(&typed.to_lowercase());
+            for (tag, n) in tags {
                 let Some(score) = fit(&tag).filter(|_| tag != typed) else { continue };
                 let put = Put::Text(tag.clone());
                 let detail = n.to_string();
                 found.push((score, Item { icon: icon::HASH, label: tag, detail, put }));
             }
         }
-        Kind::Day { task } => {
+        Kind::Property => {
+            found = names(typed, vault, doc);
+            sure = !typed.is_empty();
+        }
+        Kind::Value(name) => (found, sure) = values(name, typed, vault, note, doc),
+        Kind::Day(within) => {
             let today = Local::now().date_naive();
-            if *task && typed.to_lowercase().starts_with("ev") {
+            let task = *within == Within::Task;
+            if task && typed.to_lowercase().starts_with("ev") {
                 let own = typed.trim().to_lowercase();
                 let more = COMMON.iter().filter(|c| c.starts_with(&own) && **c != own);
                 let own = Rule::read(&own).map(|_| own.as_str());
@@ -321,14 +518,17 @@ fn suggest(
                 let detail = date::format(&date::noon(day), "ddd D MMM YYYY");
                 let due = Put::Text(tasks::stamp(When::Due, day));
                 let link = Put::Text(format!("[[{}]]", link(day)));
-                let (icon, put) =
-                    if *task { (icon::CALENDAR_BLANK, due) } else { (icon::LINK, link.clone()) };
+                let (icon, put) = match within {
+                    Within::Task => (icon::CALENDAR_BLANK, due),
+                    Within::Property => (icon::CALENDAR_BLANK, Put::Text(day.to_string())),
+                    Within::Text => (icon::LINK, link.clone()),
+                };
                 found.push((
                     2 * k,
                     Item { icon, label: label.clone(), detail: detail.clone(), put },
                 ));
                 // The best one can be a link in a task, too.
-                if *task && k == 0 && !typed.is_empty() {
+                if task && k == 0 && !typed.is_empty() {
                     let label = format!("Link to the note of {}", date::short(day, today));
                     found.push((90, Item { icon: icon::LINK, label, detail, put: link }));
                 }
@@ -355,7 +555,7 @@ fn suggest(
     }
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.label.cmp(&b.1.label)));
     found.truncate(60);
-    found.into_iter().map(|f| f.1).collect()
+    (found.into_iter().map(|f| f.1).collect(), sure)
 }
 
 impl App {
@@ -401,9 +601,9 @@ impl App {
         let key = mix((&kind, from, typed, self.revision));
         if c.key != key {
             let used = &self.config.emoji;
-            let items = suggest(&kind, typed, vault, path, &file.doc, link, used);
-            let kind = Some(kind);
-            *c = Complete { kind, from, key, items, selected: 0, closed: None, asked, seen };
+            let (items, sure) = suggest(&kind, typed, vault, path, &file.doc, link, used);
+            let (kind, selected) = (Some(kind), sure.then_some(0));
+            *c = Complete { kind, from, key, items, selected, closed: None, asked, seen };
         }
         if c.items.is_empty() {
             return;
@@ -411,10 +611,10 @@ impl App {
         let n = c.items.len();
         let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         if key(Key::ArrowDown) {
-            c.selected = (c.selected + 1) % n;
+            c.selected = Some(c.selected.map_or(0, |i| (i + 1) % n));
         }
         if key(Key::ArrowUp) {
-            c.selected = (c.selected + n - 1) % n;
+            c.selected = Some(c.selected.map_or(n - 1, |i| (i + n - 1) % n));
         }
         if key(Key::Escape) {
             c.closed = Some(from);
@@ -425,7 +625,7 @@ impl App {
         let link = matches!(c.kind, Some(Kind::Link { .. })) && !typed.is_empty();
         let hash = |e: &Event| matches!(e, Event::Text(t) if t == "#");
         if link && ui.input(|i| i.events.iter().any(hash)) {
-            if let Put::Link(name) = &c.items[c.selected].put {
+            if let Some(Put::Link(name)) = c.selected.map(|i| &c.items[i].put) {
                 let (name, from) = (name.split('|').next().unwrap_or("").to_owned(), c.from);
                 self.edit(|_, s| Edit::new(vec![Change::replace(from..s[0].head, name)]));
             }
@@ -442,8 +642,11 @@ impl App {
             c.clear();
             return self.put_emoji(from, sign);
         }
-        if key(Key::Enter) || key(Key::Tab) {
-            self.accept(self.complete.selected, ui.ctx());
+        let chosen = c.selected;
+        if let Some(i) = chosen.filter(|_| key(Key::Enter)) {
+            self.accept(i, ui.ctx());
+        } else if key(Key::Tab) {
+            self.accept(chosen.unwrap_or(0), ui.ctx());
         }
     }
 
@@ -483,6 +686,13 @@ impl App {
                     let start = if sign { from - 1 } else { from };
                     Edit::new(vec![Change::replace(start..s[0].head, text)])
                 });
+            }
+            Put::Property { name, list } => {
+                let new = if list { format!("{name}:\n  - ") } else { format!("{name}: ") };
+                let asked = from + new.len();
+                self.edit(|_, s| Edit::new(vec![Change::replace(from..s[0].head, new)]));
+                // What others have there comes next.
+                self.complete.asked = Some(asked);
             }
             Put::Emoji(sign) => self.put_emoji(from, sign),
             Put::Emojis => {
@@ -531,7 +741,7 @@ impl App {
         self.front().is_some_and(|(_, f)| f.doc.text()[..from].ends_with(['/', '@']))
     }
 
-    /// Shows the suggestions below the caret, or above it at the end of the window.
+    /// Shows the suggestions below a place, or above it at the end of the window.
     pub(super) fn suggestions(&mut self, ui: &Ui, caret: Rect) {
         let n = self.complete.items.len();
         if n == 0 {
@@ -558,15 +768,19 @@ impl App {
                 Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(330.0);
                     ui.spacing_mut().item_spacing.y = 1.0;
-                    let area = ScrollArea::vertical().max_height(ROWS as f32 * 28.0);
+                    // It has to grow again after there was less to show.
+                    let area = ScrollArea::vertical()
+                        .max_height(ROWS as f32 * 28.0)
+                        .min_scrolled_height(n.min(ROWS) as f32 * 28.0);
                     area.auto_shrink([false, true]).show(ui, |ui| {
                         for (i, item) in items.iter().enumerate() {
-                            let r = self.row(ui, item.icon, &item.label, 0.0, i == selected);
+                            let on = selected == Some(i);
+                            let r = self.row(ui, item.icon, &item.label, 0.0, on);
                             let end = r.rect.right_center() - vec2(10.0, 0.0);
                             let font = FontId::proportional(11.5);
                             let painter = ui.painter();
                             painter.text(end, Align2::RIGHT_CENTER, &item.detail, font, p.faint);
-                            if i == selected && !ui.is_rect_visible(r.rect.shrink(4.0)) {
+                            if on && !ui.is_rect_visible(r.rect.shrink(4.0)) {
                                 r.scroll_to_me(None);
                             }
                             // React on press, before the text loses its focus.
@@ -587,6 +801,16 @@ impl App {
 impl Complete {
     fn clear(&mut self) {
         *self = Self { seen: self.seen, ..Self::default() };
+    }
+
+    /// Where the text begins that is being completed.
+    pub fn start(&self) -> Option<usize> {
+        (!self.items.is_empty()).then_some(self.from)
+    }
+
+    /// Shows what fits at a place, even before something is typed there.
+    pub fn ask(&mut self, at: Option<usize>) {
+        (self.asked, self.closed) = (at, None);
     }
 }
 
@@ -621,9 +845,9 @@ mod tests {
         assert_eq!(at("[[A|b¦"), None);
         assert_eq!(at("[[A]] b¦"), None);
         assert_eq!(at("text #ta/g¦"), Some((Kind::Tag, "ta/g".into())));
-        let day = |task, typed: &str| Some((Kind::Day { task }, typed.to_owned()));
-        assert_eq!(at("- [ ] call @in 2 w¦"), day(true, "in 2 w"));
-        assert_eq!(at("met @¦"), day(false, ""));
+        let day = |within, typed: &str| Some((Kind::Day(within), typed.to_owned()));
+        assert_eq!(at("- [ ] call @in 2 w¦"), day(Within::Task, "in 2 w"));
+        assert_eq!(at("met @¦"), day(Within::Text, ""));
         assert_eq!((at("me@home¦"), at("a @ b¦")), (None, None));
         assert_eq!(at("#¦"), None, "this may become a heading");
         assert_eq!(at("a#b¦"), None);
@@ -634,6 +858,23 @@ mod tests {
         assert_eq!((at("at 10:30¦"), at("so: hea¦")), (None, None));
         assert_eq!((at("`ls /h¦`"), at("`a` /h¦")), (None, Some((Kind::Slash, "h".into()))));
         assert_eq!(at("```\n[[x¦\n```"), None);
+    }
+
+    #[test]
+    fn knows_the_parts_of_properties() {
+        let at = |s: &str| at(&format!("---\n{s}\n---\nText"));
+        let name = |s: &str| Some((Kind::Property, s.to_owned()));
+        let value = |k: &str, s: &str| Some((Kind::Value(k.into()), s.to_owned()));
+        assert_eq!((at("¦"), at("sta¦")), (name(""), name("sta")));
+        assert_eq!((at("st¦atus: x"), at("- ¦")), (None, None));
+        assert_eq!((at("a:¦"), at("a: ¦")), (None, value("a", "")));
+        assert_eq!((at("a: one t¦"), at("a: o¦ne")), (value("a", "one t"), None));
+        assert_eq!(at("tags: one, t¦"), value("tags", "t"));
+        assert_eq!(at("a: [one, t¦]"), value("a", "t"));
+        assert_eq!(at("a:\n  - x\n  - ¦\nb: c"), value("a", ""));
+        assert_eq!(at("a: [[N¦"), Some((Kind::Link { embed: false }, "N".into())));
+        assert_eq!(at("a: @tom¦"), Some((Kind::Day(Within::Property), "tom".into())));
+        assert_eq!(at("a: 10:30¦"), value("a", "10:30"));
     }
 
     #[test]
@@ -649,7 +890,7 @@ mod tests {
                 |_| String::new(),
                 &[],
             );
-            found.into_iter().map(|i| i.label).collect()
+            found.0.into_iter().map(|i| i.label).collect()
         };
         assert_eq!(labels("todo"), ["Task list"]);
         assert_eq!(labels("tab")[0], "Table");

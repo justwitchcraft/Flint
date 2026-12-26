@@ -550,6 +550,7 @@ impl App {
             Some(p) if !p.extension().is_none_or(|e| e.is_empty()) => over,
             _ => None,
         };
+        tab.view.anchor = self.complete.start().filter(|_| front);
         let mut child = ui.new_child(UiBuilder::new().max_rect(body).id_salt(tab.view.id));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         let out = tab.view.show(&mut child, &mut file.doc, &mut env, |ui| {
@@ -604,7 +605,9 @@ impl App {
             r.context_menu(|ui| self.note_menu(ui));
         }
         if front && let Some(caret) = out.caret {
-            self.suggestions(ui, caret);
+            // The list stays where it is while a word gets longer.
+            let start = out.anchor.filter(|a| a.y_range() == caret.y_range()).unwrap_or(caret);
+            self.suggestions(ui, start);
             if std::mem::take(&mut self.ask_due)
                 && let Some(at) = self.tab().and_then(|t| Some(t.view.sels.last()?.head))
             {

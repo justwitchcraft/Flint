@@ -1140,6 +1140,14 @@ impl Layouter<'_, '_> {
         let writing =
             |x: usize| self.env.look == Look::Live && self.at(self.model.lines[x].range());
         let mut from = props::start(body);
+        // A name without a colon is still being written.
+        if props::name(body).is_none() && !body.starts_with([' ', '\t', '-', '#']) {
+            let muted = Base { color: self.env.palette.muted, ..base };
+            let frag = self.frag(Shown::plain(body, 0, 0), &muted, Vec2::ZERO, right);
+            laid.height = frag.size.y.max(base.row);
+            laid.frags.push(frag);
+            return laid;
+        }
         if let Some(k) = props::name(body) {
             // A list shows its name beside the first item instead of above it.
             let list = i + 1 < block.end && line(i + 1).trim_start().starts_with("- ");

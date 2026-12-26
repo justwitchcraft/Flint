@@ -75,6 +75,7 @@ pub enum Cmd {
     FoldAll,
     UnfoldAll,
     Template,
+    Property,
     Attach,
     CopyFormatted,
     PastePlain,
@@ -112,6 +113,7 @@ impl Cmd {
                 | Repeat
         ) || matches!(self, Underline | Math | Comment | Callout | Attach)
             || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
+            || self == Property
             || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext | Extract)
     }
 
@@ -200,6 +202,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Table, "Insert table", None),
     (Cmd::Divider, "Insert divider", None),
     (Cmd::Template, "Insert template", Some((ALT, Key::T))),
+    (Cmd::Property, "Add a property", Some((CTRL, Key::Semicolon))),
     (Cmd::Attach, "Insert picture or file", None),
     (Cmd::CopyFormatted, "Copy with formatting", Some((ALT, Key::C))),
     (Cmd::PastePlain, "Paste without formatting", Some((CTRL_SHIFT, Key::V))),
@@ -262,6 +265,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::Numbers => "ordered",
         Cmd::Callout => "box note tip warning",
         Cmd::Divider => "line rule separator",
+        Cmd::Property => "metadata yaml frontmatter field",
         Cmd::Attach => "image embed attachment photo",
         Cmd::CopyFormatted => "rich text html mail word document",
         Cmd::PastePlain => "plain text clipboard insert unformatted",
