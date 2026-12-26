@@ -101,7 +101,9 @@ fn same_file(_: &fs::Metadata, _: &fs::Metadata) -> bool {
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     // Follow symlinks so that saving updates the target instead of replacing the link.
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    // A long name would be too long for the system with something added to it.
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name: String = name.chars().take(60).collect();
     let tmp = path.with_file_name(format!(".{name}.flint-tmp"));
     fs::write(&tmp, text)?;
     if let Ok(meta) = fs::metadata(&path) {
@@ -402,6 +404,14 @@ pub mod tests {
         assert_eq!(v.create(Path::new(""), "N", "").unwrap(), Path::new("N 1.md"));
         assert!(v.create(Path::new(""), "../evil", "").is_err());
         assert_eq!(fs::read_to_string(d.0.join("N.md")).unwrap(), "keep");
+    }
+
+    #[test]
+    fn notes_with_the_longest_names_can_be_saved() {
+        let name = "\u{17c}".repeat(126) + ".md";
+        let (d, mut v) = vault("long", &[(&name, "a")]);
+        v.save(Path::new(&name), "b").unwrap();
+        assert_eq!(fs::read_to_string(d.0.join(&name)).unwrap(), "b");
     }
 
     #[test]
