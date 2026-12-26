@@ -3476,6 +3476,54 @@ fn two_devices_keep_a_folder_the_same() {
 }
 
 #[test]
+fn a_server_can_have_another_address_or_key() {
+    let files = [("A.md", "a\n"), ("More.md", "more\n")];
+    let (_a, mut one) = harness("moved-a", &files, Look::Live);
+    let (b, mut two) = harness("moved-b", &files[..1], Look::Live);
+    one.state_mut().show_sync();
+    one.run_steps(3);
+    one.get_by_role_and_label(Role::CheckBox, "Let this computer be the server").click();
+    one.run_steps(3);
+    let (state, key) =
+        (two.state().state_dir().unwrap(), one.state().sharing.server().key().to_string());
+    // Nobody is there any more.
+    let link = |place: &str, key: &str| crate::sync::Link::new(place, key).unwrap();
+    link("127.0.0.1:1", &key).save(&state).unwrap();
+    two.state_mut().sharing = Default::default();
+    two.state_mut().show_sync();
+    until(&mut two, "it is lost", |h| h.query_by_label("Change address or key").is_some());
+    two.get_by_label("Change address or key").click();
+    two.run_steps(3);
+    let place = |one: &Ui| format!("127.0.0.1:{}", one.state().sharing.server().port);
+    type_into(&mut two, "127.0.0.1:1", &place(&one));
+    shot(&mut two, "sync-moved");
+    two.get_by_label("Connect").click();
+    until(&mut two, "notes arrive", |_| b.0.join("Notes/More.md").exists());
+    until(&mut two, "all is well", |h| h.query_all_by_label("In sync").count() == 2);
+    assert_eq!(crate::sync::Link::load(&state), Some(link(&place(&one), &key)));
+    // With a new key, this device is locked out until it has it as well.
+    one.run_steps(3);
+    one.get_by_label("New key").click();
+    one.run_steps(3);
+    let (new, port) = (one.state().sharing.server().key().to_string(), place(&one));
+    assert_ne!(new, key);
+    two.get_by_label("Sync now").click();
+    until(&mut two, "it is lost again", |h| h.query_by_label("Change address or key").is_some());
+    two.get_by_label("Change address or key").click();
+    two.run_steps(3);
+    let old = crate::sync::Link::load(&state).unwrap().address;
+    type_into(&mut two, &old, &port);
+    two.get_by_label("Connect").click();
+    let wrong = "The server does not accept this key";
+    until(&mut two, "the old key is wrong", |h| h.query_by_label(wrong).is_some());
+    shot(&mut two, "sync-new-key");
+    type_into(&mut two, "ABCD-EFGH-\u{2026}", &new);
+    two.get_by_label("Connect").click();
+    until(&mut two, "all is well again", |h| h.query_all_by_label("In sync").count() == 2);
+    assert_eq!(crate::sync::Link::load(&state), Some(link(&port, &new)));
+}
+
+#[test]
 fn two_versions_of_a_note_can_be_opened() {
     let (a, mut one) = harness("both-a", &[("A.md", "Water the beans\n")], Look::Live);
     let (b, mut two) = harness("both-b", &[("B.md", "b\n")], Look::Live);

@@ -36,6 +36,7 @@
 - Changes from other devices appear in the note you are looking at, also while you write. Tabs follow notes that got another name there, and a cloud below the file tree shows how it goes.
 - What two devices write into the same note is joined as well. Only if both changed the same words are there two notes. Changing a note counts more than deleting it, versions that were replaced are kept, and deleted files are in the trash.
 - If many files are gone at once, Flint asks before it removes them on other devices too.
+- If the server gets another address or a new key, one of them can be changed without connecting anew.
 - `flint connect`, `flint sync` and `flint disconnect` do the same in the terminal, and what `flint add` writes goes to the server on its own.
 - Older versions of every note, with the changes marked line by line and word by word. Any of them can be restored. They are kept on this computer outside of the vault, get fewer as they get older, and can be turned off.
 - A trash that shows what was deleted and when, puts things back where they were, and is the only place that deletes for good.

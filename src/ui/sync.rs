@@ -34,6 +34,8 @@ pub struct Sharing {
     /// Whether what was typed is right turns out in the background.
     trying: Option<mpsc::Receiver<Result<Link, String>>>,
     wrong: Option<String>,
+    /// Somebody wants to say where the server is now, or that it has another key.
+    moving: bool,
     /// The question that somebody was told about.
     told: Option<Question>,
     /// Notes from a server should go into the folder that is chosen next.
@@ -160,6 +162,8 @@ impl App {
 
     fn start_sync(&mut self, link: Link, ctx: &Context) {
         let (Some(vault), Some(state)) = (&self.vault, self.state_dir()) else { return };
+        // Only one at a time can take care of a folder.
+        self.sharing.syncing = None;
         let ctx = ctx.clone();
         let tell = move || ctx.request_repaint();
         let sync = Syncing::start(&vault.root, &state, link, self.config.history, tell);
@@ -190,7 +194,10 @@ impl App {
     fn try_server(&mut self, ctx: &Context) {
         let s = &mut self.sharing;
         s.wrong = None;
-        match Link::new(&s.address, &s.key) {
+        // A server that only has another address still has the same key.
+        let old = s.syncing.as_ref().filter(|_| s.key.trim().is_empty());
+        let key = old.map_or_else(|| s.key.clone(), |sync| sync.link.key.to_string());
+        match Link::new(&s.address, &key) {
             Err(why) => s.wrong = Some(why),
             Ok(link) => {
                 let (tx, rx) = mpsc::channel();
@@ -210,6 +217,7 @@ impl App {
         let saved = self.state_dir().map_or(Ok(()), |state| link.save(&state));
         if self.check("Could not remember the server", saved).is_some() {
             self.sharing.key.clear();
+            self.sharing.moving = false;
             self.start_sync(link, ctx);
         }
     }
@@ -278,9 +286,7 @@ impl App {
         });
     }
 
-    /// Asks for the address and the key of a server.
     fn join_form(&mut self, ui: &mut Ui) {
-        let p = self.palette;
         self.about(
             ui,
             "Keeps this folder the same on several devices, through a server of your own: any \
@@ -288,12 +294,20 @@ impl App {
              encrypted.",
         );
         ui.add_space(16.0);
-        let busy = self.sharing.trying.is_some();
-        let mut enter = false;
+        self.call_form(ui);
+        ui.add_space(12.0);
+    }
+
+    /// Asks for the address and the key of a server, and calls it.
+    fn call_form(&mut self, ui: &mut Ui) {
+        let p = self.palette;
         let s = &mut self.sharing;
+        let (busy, known) = (s.trying.is_some(), s.syncing.is_some());
+        let about = if known { "Only if it is a new one" } else { "The server shows it" };
+        let mut enter = false;
         for (name, about, value, hint) in [
             ("Server", "Its address", &mut s.address, "192.168.1.20"),
-            ("Key", "The server shows it", &mut s.key, "ABCD-EFGH-\u{2026}"),
+            ("Key", about, &mut s.key, "ABCD-EFGH-\u{2026}"),
         ] {
             setting(ui, &p, name, about, |ui| {
                 // A whole key fits in.
@@ -304,7 +318,7 @@ impl App {
                 enter |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             });
         }
-        let ready = !busy && !s.address.trim().is_empty() && !s.key.trim().is_empty();
+        let ready = !busy && !s.address.trim().is_empty() && (known || !s.key.trim().is_empty());
         let (text, color) = match &s.wrong {
             _ if busy => ("Calling the server\u{2026}".to_owned(), p.muted),
             Some(why) => (why.clone(), p.red),
@@ -322,7 +336,6 @@ impl App {
         if go || enter && ready {
             self.try_server(ui.ctx());
         }
-        ui.add_space(12.0);
     }
 
     /// Makes this computer the server, and shows what others need to reach it.
@@ -436,12 +449,23 @@ impl App {
             });
             ui.add_space(14.0);
         }
+        let lost = matches!(status.state, State::Trouble(_));
+        self.sharing.moving &= lost;
         if !matches!(status.ask, Some(Question::First { .. })) {
             ui.horizontal(|ui| {
                 now = ui.button("Sync now").clicked();
                 let tip = "All notes stay in both places";
                 off |= ui.button("Disconnect").on_hover_text(tip).clicked();
+                if lost && !self.sharing.moving && ui.button("Change address or key").clicked() {
+                    self.sharing.moving = true;
+                    self.sharing.wrong = None;
+                    self.sharing.address = address;
+                }
             });
+        }
+        if self.sharing.moving {
+            ui.add_space(16.0);
+            self.call_form(ui);
         }
         if !status.problems.is_empty() {
             ui.add_space(16.0);

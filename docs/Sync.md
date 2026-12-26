@@ -86,6 +86,12 @@ If many files are gone at once, Flint asks before it removes them anywhere else.
 
 Sync is not a backup, because mistakes travel as well. Keep a copy of your notes somewhere else.
 
+## When the server has another address
+
+Many routers give a computer a new address after a while. If Flint cannot find the server any more, the Sync page of the settings offers *Change address or key*. In the terminal, run `flint connect` again with the new address, and press Enter when it asks for the key.
+
+The server shows its address on its Sync page, or when `flint serve` starts. Most routers can also be told to always give a computer the same one.
+
 ## Firewalls, and devices away from home
 
 If the server cannot be reached, its firewall may be in the way. Open port 6683 (TCP) on that computer:

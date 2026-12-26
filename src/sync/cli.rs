@@ -200,9 +200,14 @@ pub fn connect(
     yes: bool,
 ) -> Result<(), String> {
     let state = state.ok_or("There is no place to keep the key. Is HOME set?")?;
-    let key = match key {
-        Some(key) => key.to_owned(),
-        None => asked("Key of the server:"),
+    let key = match (key, Link::load(state)) {
+        (Some(key), _) => key.to_owned(),
+        (None, None) => asked("Key of the server:"),
+        // It may only have another address now.
+        (None, Some(old)) => match asked("Key of the server, or Enter for the same as before:") {
+            key if key.is_empty() => old.key.to_string(),
+            key => key,
+        },
     };
     let link = Link::new(address, &key)?;
     let (_, _, folder) = call(&link, &device()).map_err(|e| e.to_string())?;
