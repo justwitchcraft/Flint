@@ -3071,7 +3071,9 @@ fn pos_of(h: &mut Ui, text: &str) -> usize {
 
 /// Puts a PDF next to the notes.
 fn add_pdf(d: &Dir, h: &mut Ui, name: &str, pages: &[&[&str]]) {
-    fs::write(d.0.join("Notes").join(name), crate::pdf::tests::sample(pages)).unwrap();
+    let file = d.0.join("Notes").join(name);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, crate::pdf::tests::sample(pages)).unwrap();
     h.state_mut().take_changes(&[PathBuf::from(name)]);
     h.run_steps(3);
 }
@@ -3244,6 +3246,20 @@ fn text_in_pdf_files_becomes_a_quote() {
     assert_eq!(h.state().tab().unwrap().page, Page::Note("A.md".into()));
     let head = h.state().tab().unwrap().view.head();
     assert_eq!(head, both.find("> the").unwrap());
+}
+
+#[test]
+fn pdf_files_are_offered_by_name() {
+    let (d, mut h) = harness("pdf-name", &[("Sowing.md", "")], Look::Live);
+    add_pdf(&d, &mut h, "books/Seeds.pdf", &[&["Seeds"]]);
+    key(&mut h, CTRL, Key::O);
+    h.run_steps(3);
+    typed(&mut h, "seeds");
+    h.run_steps(3);
+    shot(&mut h, "pdf-quick");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().tab().unwrap().page, Page::Pdf("books/Seeds.pdf".into()));
 }
 
 #[test]

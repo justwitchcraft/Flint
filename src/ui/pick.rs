@@ -5,6 +5,7 @@ use crate::app::{App, Overlay};
 use crate::cmd::{COMMANDS, Cmd, also, shortcut_text};
 use crate::edit::{Look, headings, mix};
 use crate::fit::{GUESS, Query};
+use crate::pdf::is_pdf;
 use crate::render::same_heading;
 use crate::theme;
 use crate::vault::{self, stem};
@@ -83,23 +84,26 @@ fn best(mut found: Vec<Found>, n: usize) -> Vec<Found> {
 }
 
 impl App {
-    /// Notes whose name, other name or path fits, all of them or those in a folder.
+    /// Notes and PDF files whose name, other name or path fits, all of them or those in a folder.
     fn notes_like(&self, query: &Query, only: &Path) -> Vec<Found> {
         let Some(vault) = &self.vault else { return Vec::new() };
         let recent: HashMap<&Path, usize> =
             self.recent.iter().enumerate().map(|(i, p)| (p.as_path(), i)).collect();
         let with_path = self.query.contains('/');
         let mut out = Vec::new();
-        for (k, note) in vault.notes.values().filter(|n| n.path.starts_with(only)).enumerate() {
-            let at = recent.get(note.path.as_path()).copied();
-            let (name, dir) = (note.name(), note.path.parent().unwrap_or(Path::new("")));
-            let dir = dir.to_string_lossy();
-            let entry = |label: &str| {
-                Entry::new(icon::FILE_TEXT, label, Pick::Note(note.path.clone())).detail(&*dir)
-            };
+        let notes = vault.notes.values().map(|n| (&n.path, n.name(), &n.info.aliases[..]));
+        // They have names with their ending, as in links.
+        let papers = vault.files.iter().filter(|f| is_pdf(f)).map(|f| (f, vault::name(f), &[][..]));
+        let all = notes.chain(papers).filter(|n| n.0.starts_with(only));
+        for (k, (path, name, aliases)) in all.enumerate() {
+            let at = recent.get(path.as_path()).copied();
+            let dir = path.parent().unwrap_or(Path::new("")).to_string_lossy();
+            let glyph = if vault::is_note(path) { icon::FILE_TEXT } else { icon::FILE_PDF };
+            let entry =
+                |label: &str| Entry::new(glyph, label, Pick::Note(path.clone())).detail(&*dir);
             if query.is_empty() {
                 // Offer the notes that were open before the current one.
-                let last = usize::from(self.current() == Some(&note.path)) * 100;
+                let last = usize::from(self.current() == Some(path)) * 100;
                 out.push((at.map_or(1000 + k, |i| i + last), entry(&name)));
                 continue;
             }
@@ -108,7 +112,7 @@ impl App {
             let mut fits: Vec<Found> = Vec::new();
             if !with_path {
                 fits.extend(query.fit(&name).map(|f| (f.score, entry(&name).marks(f.marks))));
-                fits.extend(note.info.aliases.iter().filter_map(|alias| {
+                fits.extend(aliases.iter().filter_map(|alias: &String| {
                     let f = query.fit(alias)?;
                     Some((f.score + 5, entry(alias).marks(f.marks).detail(&name)))
                 }));
@@ -405,6 +409,7 @@ impl App {
     fn choose_pick(&mut self, overlay: &Overlay, pick: Pick, keys: Modifiers, ctx: &egui::Context) {
         let to = if keys.alt { To::Side } else { To::click(keys.command) };
         match pick {
+            Pick::Note(path) if is_pdf(&path) => _ = self.open_page(&path, 0, to),
             Pick::Note(path) if *overlay == Overlay::Templates => self.insert_template(&path),
             Pick::Note(path) => _ = self.open_note(&path, to),
             Pick::Heading(path, text, at) => self.open_heading(&path, &text, at, to),
