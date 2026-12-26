@@ -9,6 +9,7 @@ use crate::edit::{
     Look,
     blocks::{Align, Role},
 };
+use crate::export::For;
 use crate::md::Dest;
 use crate::render::{Action, Sight};
 use crate::system;
@@ -36,6 +37,23 @@ pub(super) fn entry(ui: &mut Ui, glyph: &str, label: &str, keys: &str) -> Respon
         ui.close();
     }
     r
+}
+
+/// The menu of what other programs can do with a note.
+pub(super) fn export_menu(ui: &mut Ui) -> Option<For> {
+    let mut chosen = None;
+    more(ui, icon::EXPORT, "Export", |ui| {
+        for (what, glyph, label) in [
+            (For::Page, icon::BROWSER, "Web page\u{2026}"),
+            (For::Print, icon::PRINTER, "Print or save as PDF"),
+            (For::Paste, icon::COPY, "Copy with formatting"),
+        ] {
+            if entry(ui, glyph, label, "").clicked() {
+                chosen = Some(what);
+            }
+        }
+    });
+    chosen
 }
 
 /// A menu entry that leads to another menu.
@@ -105,6 +123,7 @@ impl App {
             ui.copy_text(ops::copy(&file.doc.note(), &sels).0);
             self.focus_editor = true;
         }
+        self.command(ui, Cmd::CopyFormatted, icon::COPY_SIMPLE, "Copy with formatting");
         if read {
             if entry(ui, icon::PENCIL_SIMPLE, "Write here", &shortcut_text(Cmd::Read)).clicked() {
                 self.write();

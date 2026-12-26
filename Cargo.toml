@@ -6,6 +6,7 @@ repository = "https://github.com/justwitchcraft/Flint"
 
 [dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+base64 = "0.23"
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }
 eframe = "0.38"
 egui-phosphor = "0.15"

@@ -8,6 +8,7 @@ use crate::date;
 use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
+use crate::export::{self, For};
 use crate::graph::Graph;
 use crate::html;
 use crate::images::Images;
@@ -139,7 +140,10 @@ pub struct App {
     watch: Option<(PathBuf, Option<Watch>)>,
     /// Off in tests, which want to know when files are looked at.
     pub watching: bool,
-    picker: Option<mpsc::Receiver<Picked>>,
+    /// The file dialog that is open.
+    picker: Option<mpsc::Receiver<Outcome>>,
+    /// What goes on in the background.
+    jobs: Vec<mpsc::Receiver<Outcome>>,
 }
 
 /// Notes that belong to a day.
@@ -156,14 +160,32 @@ pub struct Days {
 pub struct Toast {
     pub text: String,
     pub since: Instant,
-    /// Offers to take back the last change to files.
-    pub undo: bool,
+    /// What a click on it does.
+    pub offer: Option<Offer>,
 }
 
-/// What was chosen in a file dialog, if it was not cancelled.
-enum Picked {
+#[derive(Clone, PartialEq)]
+pub enum Offer {
+    /// Takes back the last change to files.
+    Undo,
+    /// Opens a page in the browser.
+    Open(PathBuf),
+}
+
+/// What came out of something that took a while. There is nothing if a dialog was cancelled.
+pub enum Outcome {
     Folder(Option<PathBuf>),
     Files(Option<Vec<PathBuf>>),
+    /// A page that was saved.
+    Page(Option<std::io::Result<PathBuf>>),
+    /// A page for the printer.
+    Print(std::io::Result<PathBuf>),
+    /// Something for the clipboard, and what to say about it.
+    Copy {
+        html: String,
+        text: String,
+        said: String,
+    },
 }
 
 impl App {
@@ -232,6 +254,7 @@ impl App {
             watch: None,
             watching: !cfg!(test),
             picker: None,
+            jobs: Vec::new(),
         };
         app.clear_workspace();
         if let Some(root) = app.config.vault.clone() {
@@ -241,7 +264,12 @@ impl App {
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
-        self.toast = Some(Toast { text: text.into(), since: Instant::now(), undo: false });
+        self.toast = Some(Toast { text: text.into(), since: Instant::now(), offer: None });
+    }
+
+    /// Adds a button to what was just said.
+    pub fn offer(&mut self, offer: Offer) {
+        self.toast.iter_mut().for_each(|t| t.offer = Some(offer.clone()));
     }
 
     /// Reports a failed file operation and returns the value of a successful one.
@@ -307,18 +335,21 @@ impl App {
         if let Some(wait) = self.save_due() {
             ctx.request_repaint_after(wait);
         }
-        if let Some(rx) = &self.picker {
-            match rx.try_recv() {
-                Ok(picked) => {
-                    self.picker = None;
-                    match picked {
-                        Picked::Folder(Some(path)) => self.open_vault(&path),
-                        Picked::Files(Some(paths)) => self.attach_files(&paths),
-                        Picked::Folder(None) | Picked::Files(None) => {}
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => self.picker = None,
-                Err(mpsc::TryRecvError::Empty) => {}
+        let mut done = Vec::new();
+        let mut waits = |rx: &mpsc::Receiver<Outcome>| match rx.try_recv() {
+            Ok(outcome) => {
+                done.push(outcome);
+                false
+            }
+            Err(e) => e == mpsc::TryRecvError::Empty,
+        };
+        self.picker.take_if(|rx| !waits(rx));
+        self.jobs.retain(waits);
+        for outcome in done {
+            match outcome {
+                Outcome::Folder(Some(path)) => self.open_vault(&path),
+                Outcome::Files(Some(paths)) => self.attach_files(&paths),
+                other => self.shared(other),
             }
         }
         let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
@@ -721,7 +752,7 @@ impl App {
         }
         if !text.is_empty() {
             self.say(text);
-            self.toast.iter_mut().for_each(|t| t.undo = true);
+            self.offer(Offer::Undo);
         }
     }
 
@@ -862,26 +893,37 @@ impl App {
 
     pub fn pick_folder(&mut self, ctx: &egui::Context) {
         self.pick(ctx, |dialog| {
-            Picked::Folder(dialog.set_title("Open a folder of notes").pick_folder())
+            Outcome::Folder(dialog.set_title("Open a folder of notes").pick_folder())
         });
     }
 
     /// Shows a file dialog without blocking the window.
-    fn pick(
+    pub fn pick(
         &mut self,
         ctx: &egui::Context,
-        f: impl FnOnce(rfd::FileDialog) -> Picked + Send + 'static,
+        f: impl FnOnce(rfd::FileDialog) -> Outcome + Send + 'static,
     ) {
-        if self.picker.is_some() {
-            return;
+        if self.picker.is_none() {
+            self.later(ctx, || f(rfd::FileDialog::new()));
+            self.picker = self.jobs.pop();
         }
+    }
+
+    /// Does something in the background and goes on with what comes out of it.
+    pub fn later(&mut self, ctx: &egui::Context, f: impl FnOnce() -> Outcome + Send + 'static) {
         let (tx, rx) = mpsc::channel();
-        self.picker = Some(rx);
+        self.jobs.push(rx);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(f(rfd::FileDialog::new()));
+            let _ = tx.send(f());
             ctx.request_repaint();
         });
+    }
+
+    /// True while something goes on in the background.
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        !self.jobs.is_empty()
     }
 
     /// Runs an editing command on the note in front.
@@ -923,7 +965,8 @@ impl App {
         {
             let model = file.doc.model();
             let code = model.lines[model.line_of(s.start())].verbatim();
-            let html = if code { None } else { clip::html() };
+            // The text next to what Flint formatted itself is the original.
+            let html = if code { None } else { clip::html().filter(|h| !export::is_own(h)) };
             // Cells of a spreadsheet have their own way into a table, unless there are links.
             let cells = table::from_cells(&text).is_some();
             let html = html.filter(|h| !cells || h.contains("href="));
@@ -1098,6 +1141,13 @@ impl App {
                 }
             }
             Cmd::OpenTrash => self.show(Overlay::Trash),
+            Cmd::Export | Cmd::Print => {
+                let what = if cmd == Cmd::Export { For::Page } else { For::Print };
+                if let Some(p) = current {
+                    self.share(&p, what, ctx);
+                }
+            }
+            Cmd::CopyFormatted => self.copy_formatted(ctx),
             Cmd::NewTab => _ = self.open(Page::Start, To::NewTab),
             Cmd::CloseTab => self.close_tab(self.focus, self.panes[self.focus].active),
             Cmd::ReopenTab => self.reopen_tab(),
@@ -1187,7 +1237,7 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
             }
             Cmd::Attach => self.pick(ctx, |dialog| {
-                Picked::Files(dialog.set_title("Insert a picture or file").pick_files())
+                Outcome::Files(dialog.set_title("Insert a picture or file").pick_files())
             }),
             Cmd::LeftPanel => self.config.left = !self.config.left,
             Cmd::RightPanel => self.config.right = !self.config.right,

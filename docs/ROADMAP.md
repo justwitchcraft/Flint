@@ -55,7 +55,7 @@ Items are checked off in the commit that finishes them.
 - [x] Shortcuts that can be changed
 - [x] Typeset math
 - [x] Mermaid diagrams
-- [ ] Export to HTML
+- [x] Export to HTML and PDF, and formatted text for other programs
 
 ## Rules that do not change
 

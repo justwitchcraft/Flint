@@ -104,6 +104,12 @@ fn body(doc: &Doc, title: &str) -> Range<usize> {
     m.lines.get(i).map_or(0, |l| l.start)..doc.len()
 }
 
+/// What is shown of a note, or of the part with a name, inside of another one. A name that is not
+/// there any more does not hide the rest.
+pub fn shown_part(whole: &Doc, path: &Path, name: Option<&str>) -> Range<usize> {
+    name.and_then(|n| part(whole, n)).unwrap_or_else(|| body(whole, &stem(path)))
+}
+
 /// A note, or a part of one, with a view of its own.
 pub struct Inner {
     pub path: PathBuf,
@@ -121,7 +127,7 @@ impl Inner {
     pub fn new(vault: &Vault, id: Id, path: &Path, name: Option<&str>) -> Option<Self> {
         let whole = vault.notes.get(path)?.text.clone();
         let doc = Doc::new(whole.clone());
-        let part = Self::range(&doc, path, name);
+        let part = shown_part(&doc, path, name);
         let doc = if part == (0..whole.len()) { doc } else { Doc::new(whole[part.clone()].into()) };
         let mut view = View::new(id, &doc);
         view.fold_marked(&doc);
@@ -143,17 +149,12 @@ impl Inner {
         matches!(part, Some(None))
     }
 
-    /// A name that is not there any more does not hide the rest.
-    fn range(whole: &Doc, path: &Path, name: Option<&str>) -> Range<usize> {
-        name.and_then(|n| part(whole, n)).unwrap_or_else(|| body(whole, &stem(path)))
-    }
-
     /// Takes over a new text of the note. Returns false if the note is gone.
     pub fn refresh(&mut self, vault: &Vault, now: f64) -> bool {
         let Some(note) = vault.notes.get(&self.path) else { return false };
         if note.text != self.whole {
             let whole = Doc::new(note.text.clone());
-            self.part = Self::range(&whole, &self.path, self.name.as_deref());
+            self.part = shown_part(&whole, &self.path, self.name.as_deref());
             self.whole = note.text.clone();
             self.doc.replace(&self.whole[self.part.clone()], now);
         }

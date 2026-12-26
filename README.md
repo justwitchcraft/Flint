@@ -24,6 +24,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Appearance:** light and dark themes with warm, cool or black pages, any accent color, the fonts you like, adjustable window opacity and blur
 - **Writing:** type `/` for a menu of blocks and `:tada` for an emoji, paste web pages as Markdown, plus several cursors, folding, autosave and templates
 - **Tasks:** one page with the tasks of all notes, by date or by note, with due dates (`@friday`) and tasks that come back (`@every 2 weeks`), in the notation of the Tasks plugin for Obsidian
+- **Export:** a note as one web page with everything inside, as PDF, or copied with its formatting for mails and documents
 - **Days:** daily notes with a calendar that shows previews, and arrows from one day to the next
 
 ## Install
@@ -62,6 +63,7 @@ All of them can be changed in the settings (Ctrl+,).
 | Ctrl+B, Ctrl+I, Ctrl+K | Bold, italic, link |
 | Ctrl+D | Select the next occurrence |
 | Alt+Up, Alt+Down | Move lines |
+| Alt+C | Copy with formatting, for other programs |
 | Ctrl+Shift+V | Paste without formatting |
 | Ctrl+=, Ctrl+- | Make everything larger or smaller |
 | Ctrl+Shift+B | Bookmark the note |
@@ -106,6 +108,8 @@ cargo clippy --all-targets -- -D warnings
 | `src/diagram.rs`, `src/svg.rs` | Mermaid diagrams, and drawings in SVG |
 | `src/tasks.rs`, `src/repeat.rs` | Tasks of all notes, their dates, and how often they come back |
 | `src/search.rs` | Search in all notes, its query language and snippets |
+| `src/export.rs`, `src/share.rs` | Notes for other programs: web pages, PDF and formatted text |
+| `src/html.rs`, `src/clip.rs` | Formatted text from other programs, and the clipboard |
 | `src/system.rs` | Opening files with other applications |
 | `src/names.rs`, `src/moves.rs` | Where links lead, and changes to files that can be undone |
 | `src/obsidian.rs`, `src/date.rs` | Folders and date formats set in Obsidian |

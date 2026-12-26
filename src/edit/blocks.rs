@@ -283,6 +283,11 @@ impl Paragraph {
         found.map_or(0..0, |(_, at, _, len)| *at..at + len)
     }
 
+    /// The spaces in `text` that stand for the end of a line.
+    pub fn breaks(&self) -> Vec<usize> {
+        self.parts.iter().skip(1).map(|p| p.1 - 1).collect()
+    }
+
     pub fn to_note(&self, at: usize) -> usize {
         let i = self.parts.partition_point(|p| p.1 <= at).saturating_sub(1);
         self.parts.get(i).map_or(0, |(_, start, src, len)| src + (at - start).min(*len))

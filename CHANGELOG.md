@@ -51,6 +51,9 @@
 - Drag the right edge of a picture to make it larger or smaller. The width is written into the link as `|300`, like in Obsidian. A double click on the edge brings the original size back.
 - Paste pictures from the clipboard, or insert, drop and link files. They go to the attachment folder set in Obsidian or to `Attachments`.
 - Drag notes and files from the tree into the text to link them.
+- Export a note as a web page: one file that has its pictures, formulas and diagrams inside and needs no scripts. Links within the note work, folded parts are open, and pictures from the internet stay there.
+- Print a note or save it as PDF. The page opens in the browser, which asks for the printer.
+- Copy with formatting (Alt+C) for mails and documents: what is selected, or the whole note. Formulas and diagrams become pictures. In Flint and in text files, the same copy is pasted as Markdown.
 - Cells copied from a spreadsheet become a table, or fill the cells of one.
 - Links to PDF and other files open them in the application the desktop has for them.
 - Daily notes and templates use the folders, date formats and template set in Obsidian. The settings of Flint can override the folders.

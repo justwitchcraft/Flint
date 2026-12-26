@@ -412,7 +412,7 @@ fn across(turned: Orientation) -> bool {
 }
 
 /// The size of a picture, for which only its beginning has to be read.
-fn measure(path: &Path) -> Option<Vec2> {
+pub fn measure(path: &Path) -> Option<Vec2> {
     if is_drawing(path) {
         let mut start = String::new();
         // Comments and the like come before the size.
@@ -424,6 +424,11 @@ fn measure(path: &Path) -> Option<Vec2> {
     let (w, h) = decoder.dimensions();
     let size = vec2(w as f32, h as f32);
     Some(if across(turned) { size.yx() } else { size }).filter(|s| s.min_elem() >= 1.0)
+}
+
+/// A picture that is not wider than asked for, and stands upright.
+pub fn reduced(path: &Path, width: u32) -> Option<ColorImage> {
+    read(path, width).map(|p| p.image)
 }
 
 fn paint(svg: &str, trim: bool, width: u32) -> Option<Picture> {

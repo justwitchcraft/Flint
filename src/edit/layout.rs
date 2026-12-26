@@ -240,7 +240,7 @@ pub fn pads(m: &Model, line: usize) -> (f32, f32) {
     (top, bottom)
 }
 
-fn sign_icon(sign: Sign) -> &'static str {
+pub fn sign_icon(sign: Sign) -> &'static str {
     match sign {
         Sign::Rank(2..) => icon::CARET_DOUBLE_UP,
         Sign::Rank(1) => icon::CARET_UP,

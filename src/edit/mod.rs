@@ -15,9 +15,9 @@ mod view;
 
 pub use {
     doc::Doc,
-    embed::{Inner, file_kind, part},
-    layout::{Env, brief, mix},
-    paint::checkbox,
+    embed::{Inner, file_kind, part, shown_part},
+    layout::{Env, brief, mix, sign_icon},
+    paint::{callout_icon, capitalize, checkbox},
     shown::Look,
     view::{Asked, Output, Place, View},
 };

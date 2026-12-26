@@ -1,0 +1,66 @@
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: $text; font: 16px/1.6 $font; }
+main { max-width: 46rem; margin: 0 auto; padding: 3.5rem 1.5rem 6rem; overflow-wrap: break-word; }
+h1, h2, h3, h4, h5, h6 { margin: 1.7em 0 .5em; line-height: 1.25; font-weight: 680; }
+h1 { font-size: 1.75em; } h2 { font-size: 1.45em; } h3 { font-size: 1.25em; }
+h4 { font-size: 1.12em; } h5 { font-size: 1.05em; } h6 { font-size: 1em; }
+h1.title { font-size: 2.1em; }
+main > :first-child { margin-top: 0; }
+p, ul, ol, pre, blockquote, .table, .callout, .math, .diagram, .embed { margin: 0 0 .9em; }
+a { color: $accent; text-decoration: underline; text-decoration-color: $soft; text-underline-offset: .2em; }
+.link { color: $accent; }
+strong { font-weight: 680; }
+mark { background: $mark; color: inherit; border-radius: .2em; padding: .05em .15em; }
+hr { border: 0; border-top: 1px solid $line; margin: 2em 0; }
+ul, ol { padding-left: 1.6em; }
+li { margin: .2em 0; }
+li > ul, li > ol { margin: .2em 0; }
+li.task { list-style: none; }
+li.task > input { appearance: none; width: 1.05em; height: 1.05em; margin: 0 .5em 0 -1.55em; vertical-align: -.16em; border: 1.5px solid $faint; border-radius: .3em; }
+li.task > input:checked { border-color: $accent; background: $accent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") center / 90% no-repeat; }
+li.done > span { color: $faint; text-decoration: line-through; }
+code, pre, kbd { font-family: $code; }
+code, kbd { font-size: .88em; background: $inset; border-radius: .35em; padding: .12em .35em; }
+kbd { border: 1px solid $line; }
+pre { background: $inset; border-radius: .6em; padding: .9em 1.1em; overflow-x: auto; font-size: .88em; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 1em; }
+blockquote { border-left: 3px solid $soft; padding: .1em 0 .1em 1em; margin-left: 0; color: $muted; }
+blockquote > :last-child, .callout > :last-child, .embed > :last-child, details > :last-child { margin-bottom: 0; }
+.callout { border-radius: .6em; padding: .75em 1em; background: color-mix(in srgb, var(--color) 10%, #fff); }
+.callout > .head, .callout > summary { color: var(--color); font-weight: 650; margin: 0 0 .5em; }
+.callout .icon { width: 1.25em; height: 1.25em; margin-right: .4em; vertical-align: -.25em; }
+.table { overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid $line; padding: .45em .8em; text-align: left; vertical-align: top; }
+th { background: $inset; font-weight: 650; }
+img { max-width: 100%; height: auto; border-radius: .4em; vertical-align: middle; }
+.tag { color: $accent; background: $soft; border-radius: 1em; padding: .1em .6em; font-size: .92em; }
+.file { background: $inset; border-radius: .4em; padding: .15em .5em; }
+.date { color: $muted; white-space: nowrap; font-size: .92em; }
+.icon { width: 1.05em; height: 1.05em; fill: currentColor; vertical-align: -.17em; margin-right: .25em; }
+.footnote { font-size: .92em; color: $muted; }
+.footnote > a:first-child { margin-right: .5em; }
+sup, sub { line-height: 0; }
+sup a { text-decoration: none; }
+.embed { border-left: 3px solid $soft; padding-left: 1.1em; }
+.embed > .from { color: $faint; font-size: .85em; margin-bottom: .5em; }
+.embed > .from + * { margin-top: 0; }
+.diagram { text-align: center; }
+.diagram svg { max-width: 100%; height: auto; }
+.tex { position: relative; white-space: nowrap; }
+.tex > svg { overflow: visible; }
+.tex > math { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.math { overflow-x: auto; overflow-y: hidden; padding: .4em 0; }
+.math > .tex { display: flex; justify-content: center; align-items: center; }
+.math > .tex > svg { flex: none; }
+.math .number { position: absolute; right: 0; }
+@page { margin: 18mm 17mm; }
+@media print {
+  main { max-width: none; padding: 0; }
+  body { font-size: 11pt; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+  pre { white-space: pre-wrap; }
+  .table, .math { overflow: visible; }
+  pre, tr, img, svg, .callout, .math, .diagram { break-inside: avoid; }
+}

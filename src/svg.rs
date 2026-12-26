@@ -142,6 +142,26 @@ impl Drawing {
         wanted.min(LARGEST / longest).min((PIXELS / (self.size.x * self.size.y)).sqrt())
     }
 
+    /// The drawing for a web page, where it looks the same with any fonts. What it refers to gets
+    /// names that begin with `name`, because all drawings on a page share theirs.
+    pub fn written(&self, name: &str) -> String {
+        let options = usvg::WriteOptions {
+            id_prefix: Some(name.to_owned()),
+            coordinates_precision: 3,
+            transforms_precision: 5,
+            indent: usvg::Indent::None,
+            ..Default::default()
+        };
+        let svg = self.tree.to_string(&options);
+        let inner = svg.find("<svg").and_then(|at| Some(at + svg[at..].find('>')? + 1));
+        let (x, y, w, h) = (self.corner.x, self.corner.y, self.size.x, self.size.y);
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" \
+             viewBox=\"{x} {y} {w} {h}\">{}",
+            &svg[inner.unwrap_or(svg.len())..]
+        )
+    }
+
     pub fn paint(&self, scale: f32) -> Option<ColorImage> {
         let (w, h) = ((self.size.x * scale).ceil(), (self.size.y * scale).ceil());
         let mut map = Pixmap::new((w as u32).max(1), (h as u32).max(1))?;

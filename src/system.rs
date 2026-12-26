@@ -1,7 +1,6 @@
 //! Hands files over to the desktop.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// Kinds of files that are safe to open, because opening them never runs them.
 const DOCUMENTS: &[&str] = &[
@@ -12,7 +11,21 @@ const DOCUMENTS: &[&str] = &[
     "xz", "yaml", "yml", "zip",
 ];
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only note what they would have opened.
+    pub static OPENED: std::cell::RefCell<Vec<std::path::PathBuf>> = Default::default();
+}
+
+#[cfg(test)]
+fn start(_: &str, target: &Path) -> std::io::Result<()> {
+    OPENED.with(|o| o.borrow_mut().push(target.to_owned()));
+    Ok(())
+}
+
+#[cfg(not(test))]
 fn start(program: &str, target: &Path) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
     let mut child = Command::new(program)
         .arg(target)
         .stdin(Stdio::null())
@@ -43,6 +56,11 @@ pub fn is_document(path: &Path) -> bool {
 /// program, is only shown in its folder.
 pub fn open(path: &Path) -> std::io::Result<()> {
     if is_document(path) { start(opener(), path) } else { reveal(path) }
+}
+
+/// Opens a page in the browser. This is only for pages that Flint has written.
+pub fn browse(page: &Path) -> std::io::Result<()> {
+    start(opener(), page)
 }
 
 /// Opens the folder of a file.

@@ -4,14 +4,14 @@ use eframe::egui::{
     Color32, ColorImage, Context, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2,
     emath::GuiRounding, pos2, vec2,
 };
-use katex_native::katex::KatexContext;
+use katex_native::katex::{KatexContext, Settings};
 use katex_native::{FONTS, Font, Item, Layout, PathCommand};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, mpsc};
 use std::thread;
-use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, PathSegment, Pixmap, Stroke, Transform};
 use ttf_parser::{Face, OutlineBuilder};
 
 /// How much larger than the text around it a formula is set. The letters of its fonts are small.
@@ -89,36 +89,43 @@ fn set(context: &KatexContext, tex: &str, display: bool) -> Result<Set, String> 
 
 type Faces = HashMap<Font, Option<Face<'static>>>;
 type Typeset = Result<Arc<Set>, String>;
-type Worker = (mpsc::Sender<(String, bool)>, mpsc::Receiver<Typeset>);
+type Job = Box<dyn FnOnce(&KatexContext) + Send>;
 
-/// Typesets one formula after another in a thread of its own.
-static WORKER: LazyLock<Mutex<Option<Worker>>> = LazyLock::new(|| {
-    let (ask, asked) = mpsc::channel::<(String, bool)>();
-    let (answer, answers) = mpsc::channel();
+/// Does one thing after another in a thread that has enough stack.
+static WORKER: LazyLock<Mutex<Option<mpsc::Sender<Job>>>> = LazyLock::new(|| {
+    let (ask, asked) = mpsc::channel::<Job>();
     let work = move || {
         let context = KatexContext::default();
-        for (tex, display) in asked {
-            let set = catch_unwind(AssertUnwindSafe(|| set(&context, &tex, display)));
-            let set = set.unwrap_or_else(|_| Err("This cannot be typeset".to_owned()));
-            if answer.send(set.map(Arc::new)).is_err() {
-                return;
-            }
-        }
+        asked.into_iter().for_each(|job| job(&context));
     };
     let thread = thread::Builder::new().name("math".into()).stack_size(STACK).spawn(work);
-    Mutex::new(thread.ok().map(|_| (ask, answers)))
+    Mutex::new(thread.ok().map(|_| ask))
 });
 
-fn typeset(tex: &str, display: bool) -> Typeset {
+/// Does something with a formula that may need a lot of stack or go wrong altogether.
+fn safely<T: Send + 'static>(
+    tex: &str,
+    f: impl FnOnce(&KatexContext, &str) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     if tex.len() > LONGEST {
         return Err("This formula is too long".to_owned());
     }
-    let worker = WORKER.lock().unwrap_or_else(PoisonError::into_inner);
-    let ask = |w: &Worker| {
-        w.0.send((tex.to_owned(), display)).ok()?;
-        w.1.recv().ok()
+    let (tell, told) = mpsc::channel();
+    let tex = tex.to_owned();
+    let job = move |context: &KatexContext| {
+        let done = catch_unwind(AssertUnwindSafe(|| f(context, &tex)));
+        let _ = tell.send(done.unwrap_or_else(|_| Err("This cannot be typeset".to_owned())));
     };
-    worker.as_ref().and_then(ask).unwrap_or_else(|| Err("Formulas do not work here".to_owned()))
+    let worker = WORKER.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let ask = |w: mpsc::Sender<Job>| {
+        w.send(Box::new(job)).ok()?;
+        told.recv().ok()
+    };
+    worker.and_then(ask).unwrap_or_else(|| Err("Formulas do not work here".to_owned()))
+}
+
+fn typeset(tex: &str, display: bool) -> Typeset {
+    safely(tex, move |context, tex| set(context, tex, display).map(Arc::new))
 }
 
 /// Whether a formula can be shown.
@@ -305,36 +312,28 @@ fn complete(
     pen.path
 }
 
-/// Draws a formula at `em` pixels for the size of its letters.
-fn draw(
-    ctx: &Context,
+/// A piece of a formula.
+enum Shape {
+    Fill(Path),
+    /// A line, given by its corner and its size.
+    Bar([f32; 4]),
+    /// Only what is within the box can be seen.
+    Within(Path, [f32; 4]),
+    Stroke(Path, f32),
+}
+
+/// What a formula consists of, at `em` units for the size of its letters. The first letter stands
+/// at `start`. Pieces without a color have that of the text.
+fn shapes(
     faces: &mut Faces,
     layout: &Layout,
     odd: &HashMap<char, f32>,
     em: f32,
-    color: Color32,
-) -> Option<Formula> {
-    // Slanted letters and accents reach out of the space they are given.
-    let margin = (em * 0.15).ceil() + 1.0;
-    let (up, down) = ((layout.height as f32 * em).ceil(), (layout.depth as f32 * em).ceil());
-    let width = layout.width as f32 * em;
-    let (w, h) = (width.ceil() + 2.0 * margin, (up + down).max(1.0) + 2.0 * margin);
-    if !(w <= LARGEST && h <= LARGEST) {
-        return None;
-    }
-    let mut map = Pixmap::new(w as u32, h as u32)?;
-    let place = |x: f64, y: f64| (margin + x as f32 * em, margin + up + y as f32 * em);
-    let whole = Transform::identity();
+    start: (f32, f32),
+) -> Vec<(Shape, Option<katex_native::Color>)> {
+    let mut out = Vec::new();
+    let place = |x: f64, y: f64| (start.0 + x as f32 * em, start.1 + y as f32 * em);
     for item in &layout.items {
-        let paint = |own: &Option<katex_native::Color>| {
-            let mut paint = Paint::default();
-            let [r, g, b, a] = color.to_srgba_unmultiplied();
-            match own {
-                Some(c) => paint.set_color_rgba8(c.r, c.g, c.b, c.a),
-                None => paint.set_color_rgba8(r, g, b, a),
-            }
-            paint
-        };
         match item {
             Item::Text { x, y, text, font, size, color } => {
                 let (mut x, y) = place(*x, *y);
@@ -365,17 +364,13 @@ fn draw(
                     }
                     x += advance;
                 }
-                if let Some(path) = path.finish() {
-                    let color = if letter.is_some() { &None } else { color };
-                    map.fill_path(&path, &paint(color), FillRule::Winding, whole, None);
-                }
+                let color = if letter.is_some() { &None } else { color };
+                out.extend(path.finish().map(|p| (Shape::Fill(p), *color)));
             }
             Item::Rect { x, y, width, height, color } => {
-                let ((x, y), w, h) = (place(*x, *y), *width as f32 * em, *height as f32 * em);
-                let ((x, w), (y, h)) = (sharp(x, w), sharp(y, h));
-                if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w, h) {
-                    map.fill_rect(rect, &paint(color), whole, None);
-                }
+                let (x, y) = place(*x, *y);
+                let bar = [x, y, *width as f32 * em, *height as f32 * em];
+                out.push((Shape::Bar(bar), *color));
             }
             Item::Path { commands, clip, color } => {
                 let mut path = PathBuilder::new();
@@ -397,26 +392,73 @@ fn draw(
                     }
                 }
                 let (x, y) = place(clip.x, clip.y);
-                let (w, h) = (clip.width as f32 * em, clip.height as f32 * em);
-                let area = tiny_skia::Rect::from_xywh(x, y, w, h).map(PathBuilder::from_rect);
-                if let (Some(path), Some(area)) = (path.finish(), area) {
-                    let mut mask = Mask::new(map.width(), map.height())?;
-                    mask.fill_path(&area, FillRule::Winding, true, whole);
-                    map.fill_path(&path, &paint(color), FillRule::Winding, whole, Some(&mask));
-                }
+                let area = [x, y, clip.width as f32 * em, clip.height as f32 * em];
+                out.extend(path.finish().map(|p| (Shape::Within(p, area), *color)));
             }
             Item::Line { from, to, thickness, color } => {
                 let ((a, b), (c, d)) = (place(from.0, from.1), place(to.0, to.1));
                 let mut path = PathBuilder::new();
                 path.move_to(a, b);
                 path.line_to(c, d);
-                let width = (*thickness as f32 * em).max(1.0);
-                let stroke = Stroke { width, ..Default::default() };
-                if let Some(path) = path.finish() {
-                    map.stroke_path(&path, &paint(color), &stroke, whole, None);
-                }
+                let width = *thickness as f32 * em;
+                out.extend(path.finish().map(|p| (Shape::Stroke(p, width), *color)));
             }
             _ => {}
+        }
+    }
+    out
+}
+
+/// Draws a formula at `em` pixels for the size of its letters.
+fn draw(
+    ctx: &Context,
+    faces: &mut Faces,
+    layout: &Layout,
+    odd: &HashMap<char, f32>,
+    em: f32,
+    color: Color32,
+) -> Option<Formula> {
+    // Slanted letters and accents reach out of the space they are given.
+    let margin = (em * 0.15).ceil() + 1.0;
+    let (up, down) = ((layout.height as f32 * em).ceil(), (layout.depth as f32 * em).ceil());
+    let width = layout.width as f32 * em;
+    let (w, h) = (width.ceil() + 2.0 * margin, (up + down).max(1.0) + 2.0 * margin);
+    if !(w <= LARGEST && h <= LARGEST) {
+        return None;
+    }
+    let mut map = Pixmap::new(w as u32, h as u32)?;
+    let whole = Transform::identity();
+    let paint = |own: &Option<katex_native::Color>| {
+        let mut paint = Paint::default();
+        let [r, g, b, a] = color.to_srgba_unmultiplied();
+        match own {
+            Some(c) => paint.set_color_rgba8(c.r, c.g, c.b, c.a),
+            None => paint.set_color_rgba8(r, g, b, a),
+        }
+        paint
+    };
+    for (shape, color) in shapes(faces, layout, odd, em, (margin, margin + up)) {
+        match shape {
+            Shape::Fill(path) => {
+                map.fill_path(&path, &paint(&color), FillRule::Winding, whole, None);
+            }
+            Shape::Bar([x, y, w, h]) => {
+                let ((x, w), (y, h)) = (sharp(x, w), sharp(y, h));
+                if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w, h) {
+                    map.fill_rect(rect, &paint(&color), whole, None);
+                }
+            }
+            Shape::Within(path, [x, y, w, h]) => {
+                if let Some(area) = tiny_skia::Rect::from_xywh(x, y, w, h) {
+                    let mut mask = Mask::new(map.width(), map.height())?;
+                    mask.fill_path(&PathBuilder::from_rect(area), FillRule::Winding, true, whole);
+                    map.fill_path(&path, &paint(&color), FillRule::Winding, whole, Some(&mask));
+                }
+            }
+            Shape::Stroke(path, width) => {
+                let stroke = Stroke { width: width.max(1.0), ..Default::default() };
+                map.stroke_path(&path, &paint(&color), &stroke, whole, None);
+            }
         }
     }
     let light = u32::from(color.r()) + u32::from(color.g()) + u32::from(color.b()) > 384;
@@ -441,6 +483,120 @@ fn draw(
         width: width / scale,
         tag: None,
     })
+}
+
+/// A formula for a web page.
+pub struct Written {
+    /// Drawings in SVG that are as large as the text around them asks for.
+    pub svg: String,
+    pub number: Option<String>,
+    /// For programs that read a page aloud, and for copying.
+    pub mathml: String,
+}
+
+/// Turns a formula into something that looks the same in every browser.
+pub fn write(tex: &str, display: bool) -> Result<Written, String> {
+    let set = typeset(tex, display)?;
+    let mut faces = Faces::new();
+    let mut svg = |layout: &Layout| to_svg(&mut faces, layout, &set.odd);
+    let number = set.layout.tag.as_ref().map(|t| svg(t));
+    let svg = svg(&set.layout);
+    let mathml = safely(tex, move |context, tex| {
+        let output = katex_native::katex::OutputFormat::Mathml;
+        let settings = Settings::builder().display_mode(display).output(output).build();
+        let html = katex_native::katex::render_to_string(context, tex, &settings);
+        let html = html.map_err(|e| message(&e.to_string()))?;
+        // Only the formula itself is wanted, not what is around it.
+        let part = html.find("<math").zip(html.rfind("</math>"));
+        part.map(|(a, b)| html[a..b + 7].to_owned()).ok_or_else(|| "It has no words".to_owned())
+    });
+    Ok(Written { svg, number, mathml: mathml.unwrap_or_default() })
+}
+
+fn to_svg(faces: &mut Faces, layout: &Layout, odd: &HashMap<char, f32>) -> String {
+    // Enough units to write everything down with one digit after the point.
+    const EM: f32 = 100.0;
+    let (up, down, wide) = (layout.height as f32, layout.depth as f32, layout.width as f32);
+    let size = |x: f32| short(x * SCALE, 3);
+    let mut out = format!(
+        "<svg width=\"{}em\" height=\"{}em\" viewBox=\"0 {} {} {}\" style=\"vertical-align:{}em\" \
+         fill=\"currentColor\" aria-hidden=\"true\">",
+        size(wide),
+        size(up + down),
+        short(-up * EM, 1),
+        short(wide * EM, 1),
+        short((up + down) * EM, 1),
+        size(-down),
+    );
+    for (shape, color) in shapes(faces, layout, odd, EM, (0.0, 0.0)) {
+        let color = color.map(|c| {
+            let clear = short(f32::from(c.a) / 255.0, 2);
+            let clear = if c.a < 255 { format!("\" opacity=\"{clear}") } else { String::new() };
+            format!("#{:02x}{:02x}{:02x}{clear}", c.r, c.g, c.b)
+        });
+        let fill = color.as_ref().map_or(String::new(), |c| format!(" fill=\"{c}\""));
+        out.push_str(&match shape {
+            Shape::Fill(path) => format!("<path{fill} d=\"{}\"/>", outline(&path)),
+            Shape::Bar(at) => {
+                let [x, y, w, h] = at.map(|v| short(v, 1));
+                format!("<rect{fill} x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/>")
+            }
+            Shape::Within(path, at) => {
+                // A drawing in a drawing hides what is outside of it.
+                let [x, y, w, h] = at.map(|v| short(v, 1));
+                format!(
+                    "<svg{fill} x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" \
+                     viewBox=\"{x} {y} {w} {h}\"><path d=\"{}\"/></svg>",
+                    outline(&path)
+                )
+            }
+            Shape::Stroke(path, width) => format!(
+                "<path fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" d=\"{}\"/>",
+                color.as_deref().unwrap_or("currentColor"),
+                short(width, 1),
+                outline(&path)
+            ),
+        });
+    }
+    out.push_str("</svg>");
+    out
+}
+
+/// A number without digits that nobody needs.
+pub fn short(x: f32, digits: i32) -> f32 {
+    let unit = 10f32.powi(digits);
+    // Adding zero turns -0 into 0.
+    (x * unit).round() / unit + 0.0
+}
+
+/// A path as it is written in SVG.
+fn outline(path: &Path) -> String {
+    let mut out = String::new();
+    for s in path.segments() {
+        let (letter, points) = match s {
+            PathSegment::MoveTo(p) => ('M', vec![p]),
+            PathSegment::LineTo(p) => ('L', vec![p]),
+            PathSegment::QuadTo(a, p) => ('Q', vec![a, p]),
+            PathSegment::CubicTo(a, b, p) => ('C', vec![a, b, p]),
+            PathSegment::Close => ('Z', Vec::new()),
+        };
+        out.push(letter);
+        for (i, p) in points.iter().enumerate() {
+            let gap = if i > 0 { " " } else { "" };
+            out.push_str(&format!("{gap}{} {}", short(p.x, 1), short(p.y, 1)));
+        }
+    }
+    out
+}
+
+/// The outline of a letter or an icon as a path in SVG, for letters of the given size that stand
+/// at the bottom of a line.
+pub fn glyph(face: &Face, letter: char, size: f32) -> Option<String> {
+    let unit = size / f32::from(face.units_per_em());
+    let y = size + f32::from(face.descender()) * unit;
+    let mut pen = Pen { path: PathBuilder::new(), x: 0.0, y, scale: vec2(unit, unit) };
+    face.outline_glyph(face.glyph_index(letter)?, &mut pen)?;
+    Some(outline(&pen.path.finish()?))
 }
 
 /// Moves the edges of thin lines onto pixels, so that they do not blur.
@@ -482,6 +638,23 @@ mod tests {
             let e = typeset(tex, false).unwrap_err();
             assert!(e.contains(want), "{tex}: {e}");
         }
+    }
+
+    #[test]
+    fn formulas_become_drawings() {
+        let w = write(r"\frac{\textcolor{red}{a}}{\sqrt{b}} \tag{7}", true).unwrap();
+        for part in ["<path fill=\"#ff0000\" d=\"M", "<rect", "viewBox", "style=\"vertical-align:-"]
+        {
+            assert!(w.svg.contains(part), "{part}: {}", w.svg);
+        }
+        assert!(w.number.is_some_and(|n| n.contains("<path d=")));
+        assert!(w.mathml.starts_with("<math") && w.mathml.contains("<mfrac>"), "{}", w.mathml);
+        assert!(w.mathml.contains("application/x-tex") && w.mathml.ends_with("</math>"));
+        // It is a drawing that can be read.
+        let svg = w.svg.replacen("<svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"", 1);
+        assert!(crate::svg::size(&svg).is_some());
+        assert!(write(r"\nonsense", false).is_err());
+        assert_eq!([1.0, 0.25, -0.04].map(|x| short(x, 1).to_string()), ["1", "0.3", "0"]);
     }
 
     #[test]

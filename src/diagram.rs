@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 /// Longer ones are shown as they are written.
 const LONGEST: usize = 50_000;
 /// Diagrams can be nested as deep as they are long, which takes a lot of stack.
-const STACK: usize = 256 << 20;
+pub const STACK: usize = 256 << 20;
 /// Drawing one of them must not go on for ever.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How many pictures are kept.
@@ -240,7 +240,8 @@ fn draw(job: &Job) -> Drawn {
     Ok((drawing.size, scale, picture, svg.into()))
 }
 
-fn to_svg(source: &str, p: &Palette, size: f32) -> Result<String, String> {
+/// Draws a diagram, or tells what is wrong with it. This may take long and needs a lot of stack.
+pub fn to_svg(source: &str, p: &Palette, size: f32) -> Result<String, String> {
     let wrong = |e: String| message(&e);
     let (_, about) = mermaid_svg::parse_with_meta(source).map_err(|e| wrong(e.to_string()))?;
     let svg =

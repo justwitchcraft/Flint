@@ -3,12 +3,14 @@
 use super::bookmarks::Bookmark;
 use super::card::Over;
 use super::files::{REFUSED, clean_name};
-use super::{BAR, Drag, job, menu::entry};
+use super::menu::{entry, export_menu};
+use super::{BAR, Drag, job};
 use crate::app::App;
 use crate::buffer::Sel;
 use crate::cmd::{COMMANDS, Cmd, shortcut_text};
 use crate::date;
 use crate::edit::{Asked, Env, Look};
+use crate::export::For;
 use crate::graph::Kind;
 use crate::render::{Dest, same_heading};
 use crate::theme::{self, Palette};
@@ -37,6 +39,7 @@ enum Act {
     Pin(usize),
     Split(usize),
     Bookmark(usize),
+    Export(usize, For),
     Run(Cmd),
 }
 
@@ -173,6 +176,11 @@ impl App {
             Some(Act::Bookmark(k)) => {
                 if let Some(path) = self.panes[i].tabs[k].page.note().map(Path::to_owned) {
                     self.bookmark(Bookmark::File(path));
+                }
+            }
+            Some(Act::Export(k, what)) => {
+                if let Some(path) = self.panes[i].tabs[k].page.note().map(Path::to_owned) {
+                    self.share(&path, what, ui.ctx());
                 }
             }
             Some(Act::Run(cmd)) => {
@@ -335,6 +343,9 @@ impl App {
             if entry(ui, icon::LINK, "Copy link", "").clicked() {
                 let link = self.vault.as_ref().map(|v| v.link_to(path)).unwrap_or_default();
                 ui.copy_text(format!("[[{link}]]"));
+            }
+            if let Some(what) = export_menu(ui) {
+                *act = Some(Act::Export(k, what));
             }
         }
     }

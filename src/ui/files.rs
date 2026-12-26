@@ -1,6 +1,7 @@
 //! The file tree.
 
-use super::{Drag, bookmarks::Bookmark, menu::entry};
+use super::menu::{entry, export_menu};
+use super::{Drag, bookmarks::Bookmark};
 use crate::app::{App, Overlay};
 use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::mix;
@@ -449,6 +450,11 @@ impl App {
                 && entry(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Older versions", "").clicked()
             {
                 self.show(Overlay::History(path.clone()));
+            }
+            if row.kind == Kind::Note
+                && let Some(what) = export_menu(ui)
+            {
+                self.share(path, what, ui.ctx());
             }
             if entry(ui, icon::TEXTBOX, "Rename", &shortcut_text(Cmd::Rename)).clicked() {
                 self.rename_in_tree(path);

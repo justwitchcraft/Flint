@@ -1,6 +1,6 @@
 //! Drives the real interface without a window.
 
-use crate::app::{App, Overlay, Side};
+use crate::app::{App, Outcome, Overlay, Side};
 use crate::cmd::{Cmd, shortcut_text};
 use crate::config::{Config, Paths};
 use crate::edit::{Asked, Look};
@@ -1433,6 +1433,70 @@ fn web_pages_are_pasted_with_their_formatting() {
     h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(at)];
     paste(&mut h, "Title\nx");
     assert_eq!(text(&mut h), "one two\n\n```\nTitle\nxcode\n```\n", "code stays as it is");
+}
+
+/// Waits until nothing goes on in the background any more.
+fn settle(h: &mut Ui) {
+    let start = std::time::Instant::now();
+    while h.state().busy() {
+        assert!(start.elapsed().as_secs() < 20, "still busy");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+#[test]
+fn notes_go_to_other_programs() {
+    use crate::clip::{HTML, TEXT};
+    use crate::system::OPENED;
+    let note = "a [[B]] **b** [c][1]\n\n[1]: https://a.b\n";
+    let (d, mut h) = harness("share", &[("A.md", note), ("B.md", "# B\n\nb")], Look::Live);
+    let copied = || (HTML.with(|h| h.borrow().clone().unwrap()), TEXT.with(|t| t.borrow().clone()));
+    let said = |h: &Ui| h.state().toast.as_ref().unwrap().text.clone();
+    // What is selected is copied in both forms, and Flint pastes its own as it was.
+    h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::new(0, 20)];
+    key(&mut h, Modifiers::ALT, Key::C);
+    settle(&mut h);
+    let (html, plain) = copied();
+    assert!(html.ends_with(">a B <strong>b</strong> <a href=\"https://a.b\">c</a>"), "{html}");
+    assert_eq!((plain.as_str(), said(&h).as_str()), (&note[..20], "Copied with formatting"));
+    key(&mut h, CTRL, Key::End);
+    h.event(Event::Paste(plain));
+    h.run_steps(3);
+    assert_eq!(text(&mut h), format!("{note}{}", &note[..20]));
+    // With nothing selected it is the whole note.
+    key(&mut h, Modifiers::ALT, Key::C);
+    settle(&mut h);
+    assert_eq!(copied().1, text(&mut h));
+    assert_eq!(said(&h), "Copied \u{201c}A\u{201d} with its formatting");
+    // The page for the printer is not in the vault.
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Print, &ctx);
+    settle(&mut h);
+    let page = OPENED.with(|o| o.borrow_mut().pop()).unwrap();
+    assert!(page.ends_with("state/print.html"), "{page:?}");
+    assert!(fs::read_to_string(&page).unwrap().contains("<strong>b</strong>"));
+    // A page that was saved can be opened from the notice.
+    let page = d.0.join("B.html");
+    h.state_mut().shared(Outcome::Page(Some(Ok(page.clone()))));
+    h.run_steps(2);
+    assert_eq!(said(&h), "Exported as B.html");
+    h.get_by_label("Open").click();
+    h.run_steps(2);
+    assert_eq!(OPENED.with(|o| o.borrow_mut().pop()), Some(page));
+    assert!(h.state().toast.is_none());
+    // Any note can be exported from its menu.
+    h.get_by_role_and_label(Role::ListItem, "B").click_secondary();
+    h.run_steps(3);
+    h.get_by_label_contains("Export").click();
+    h.run_steps(3);
+    shot(&mut h, "export-menu");
+    h.get_by_label_contains("Copy with formatting").click();
+    h.run_steps(2);
+    settle(&mut h);
+    assert_eq!(copied().1, "# B\n\nb");
+    assert!(copied().0.contains("<h1>B</h1>"));
 }
 
 #[test]

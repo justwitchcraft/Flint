@@ -22,7 +22,8 @@ pub mod viewer;
 
 pub use side::{Links, Outline};
 
-use crate::app::App;
+use crate::app::{App, Offer};
+use crate::system;
 use crate::theme;
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, CornerRadius, CursorIcon, Frame, Layout, Margin,
@@ -270,34 +271,42 @@ impl App {
 
     fn toast(&mut self, ctx: &egui::Context) {
         let Some(toast) = &self.toast else { return };
-        let long = if toast.undo { 9 } else { 5 };
+        let long = if toast.offer.is_some() { 9 } else { 5 };
         if toast.since.elapsed() > Duration::from_secs(long) {
             self.toast = None;
             return;
         }
         let p = &self.palette;
-        let mut undo = false;
+        let mut taken = None;
         egui::Area::new(egui::Id::unique("toast"))
             .order(egui::Order::Tooltip)
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -36.0))
-            .interactable(toast.undo)
+            .interactable(toast.offer.is_some())
             .show(ctx, |ui| {
                 let frame =
                     Frame::popup(ui.style()).fill(p.inset).inner_margin(Margin::symmetric(16, 10));
                 frame.show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&toast.text).color(p.text));
-                        if toast.undo {
+                        if let Some(offer) = &toast.offer {
                             ui.add_space(6.0);
-                            let text = RichText::new("Undo").color(p.accent).strong();
-                            undo = ui.add(Button::new(text).frame_when_inactive(false)).clicked();
+                            let label = if *offer == Offer::Undo { "Undo" } else { "Open" };
+                            let text = RichText::new(label).color(p.accent).strong();
+                            if ui.add(Button::new(text).frame_when_inactive(false)).clicked() {
+                                taken = Some(offer.clone());
+                            }
                         }
                     });
                 });
             });
         ctx.request_repaint_after(Duration::from_millis(500));
-        if undo {
-            self.undo_files();
+        match taken {
+            Some(Offer::Undo) => self.undo_files(),
+            Some(Offer::Open(page)) => {
+                self.toast = None;
+                self.check("Could not open the page", system::browse(&page));
+            }
+            None => {}
         }
     }
 }
