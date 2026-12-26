@@ -1,6 +1,7 @@
 //! Open notes, the tabs that show them and the panes that hold the tabs.
 
-use crate::app::{App, Cmd};
+use crate::app::App;
+use crate::cmd::Cmd;
 use crate::edit::blocks::Role;
 use crate::edit::{Doc, Look, Place, View};
 use crate::history;

@@ -38,6 +38,8 @@ Flint remembers the folder, so next time run `flint` alone.
 
 ## Shortcuts
 
+All of them can be changed in the settings (Ctrl+,).
+
 | Keys | Action |
 |:--|:--|
 | Ctrl+P | All commands |

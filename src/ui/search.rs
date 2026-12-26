@@ -1,7 +1,8 @@
 //! The search panel, and lists of places in notes.
 
 use super::{Drag, bookmarks::Bookmark, many, menu::entry};
-use crate::app::{App, Cmd, shortcut_text};
+use crate::app::App;
+use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::mix;
 use crate::find::Pattern;
 use crate::moves::Text;

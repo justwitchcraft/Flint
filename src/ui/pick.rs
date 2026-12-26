@@ -1,7 +1,8 @@
 //! The box that finds things by name: notes, headings, tags, commands, folders and templates.
 
 use super::{job, many};
-use crate::app::{App, COMMANDS, Cmd, Overlay, also, shortcut_text};
+use crate::app::{App, Overlay};
+use crate::cmd::{COMMANDS, Cmd, also, shortcut_text};
 use crate::edit::{Look, headings, mix};
 use crate::fit::{GUESS, Query};
 use crate::render::same_heading;

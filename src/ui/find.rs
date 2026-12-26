@@ -1,7 +1,8 @@
 //! The bar that finds and replaces text in a note.
 
-use crate::app::{App, Cmd, shortcut_text};
+use crate::app::App;
 use crate::buffer::{Change, Edit, Sel};
+use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::{Look, mix};
 use crate::find::{Options, Pattern};
 use eframe::egui::{

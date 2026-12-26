@@ -1,7 +1,8 @@
 //! The file tree.
 
 use super::{Drag, bookmarks::Bookmark, menu::entry};
-use crate::app::{App, Cmd, Overlay, shortcut_text};
+use crate::app::{App, Overlay};
+use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::mix;
 use crate::find::fold;
 use crate::theme;

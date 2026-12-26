@@ -52,7 +52,7 @@ Items are checked off in the commit that finishes them.
 
 - [x] Follow the daily note, template and attachment folders already set in Obsidian (read only)
 - [x] Paste images into the vault
-- [ ] Shortcuts that can be changed
+- [x] Shortcuts that can be changed
 - [x] Typeset math
 - [ ] Mermaid diagrams
 - [ ] Export to HTML

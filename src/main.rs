@@ -6,6 +6,7 @@ mod app;
 mod blur;
 mod buffer;
 mod clip;
+mod cmd;
 mod code;
 mod config;
 mod date;

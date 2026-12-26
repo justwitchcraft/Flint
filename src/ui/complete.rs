@@ -1,7 +1,8 @@
 //! Suggestions while writing: notes and headings to link to, tags, emoji and blocks to insert.
 
-use crate::app::{App, Cmd};
+use crate::app::App;
 use crate::buffer::{Change, Edit, Kind as How, Sel};
+use crate::cmd::Cmd;
 use crate::date;
 use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Turn};

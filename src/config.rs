@@ -3,6 +3,7 @@
 use crate::edit::Look;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -39,6 +40,8 @@ pub struct Config {
     pub dated_tasks: Option<bool>,
     /// The note that new tasks go to. If this is empty, it is the one for today.
     pub inbox: String,
+    /// Shortcuts that were changed, by the name of the command. An empty text means none.
+    pub keys: BTreeMap<String, String>,
     /// Emoji that were inserted lately, the last one first.
     pub emoji: Vec<String>,
     /// Folders in the vault. Empty ones follow Obsidian or a default.
@@ -76,6 +79,7 @@ impl Default for Config {
             tasks_by_note: false,
             dated_tasks: None,
             inbox: String::new(),
+            keys: BTreeMap::new(),
             emoji: Vec::new(),
             daily_notes: String::new(),
             templates: String::new(),

@@ -1,6 +1,7 @@
 //! Drives the real interface without a window.
 
-use crate::app::{App, Cmd, Overlay, Side};
+use crate::app::{App, Overlay, Side};
+use crate::cmd::{Cmd, shortcut_text};
 use crate::config::{Config, Paths};
 use crate::edit::{Asked, Look};
 use crate::render::{Action, Dest};
@@ -1138,6 +1139,60 @@ fn appearance_settings_apply_and_survive_a_restart() {
 }
 
 #[test]
+fn shortcuts_can_be_changed() {
+    let (_d, mut h) = harness("keys", &[("A.md", "word")], Look::Live);
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Settings, &ctx);
+    h.state_mut().settings.part = super::settings::Part::Keys;
+    h.run_steps(3);
+    let row = |h: &mut Ui, name: &str| {
+        h.get_by_role_and_label(Role::ListItem, name).click();
+        h.run_steps(3);
+    };
+    // Keys that something else has are taken from it, which can be undone.
+    row(&mut h, "New note");
+    shot(&mut h, "keys-waiting");
+    key(&mut h, CTRL, Key::O);
+    assert_eq!(shortcut_text(Cmd::NewNote), "Ctrl+O");
+    assert_eq!(shortcut_text(Cmd::QuickOpen), "");
+    shot(&mut h, "keys");
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert_eq!(shortcut_text(Cmd::NewNote), "Ctrl+N");
+    assert_eq!(shortcut_text(Cmd::QuickOpen), "Ctrl+O");
+    // Escape only stops waiting for keys, and keys for writing are refused.
+    row(&mut h, "New note");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(h.state().overlay.is_some() && h.state().config.keys.is_empty());
+    row(&mut h, "New note");
+    key(&mut h, Modifiers::NONE, Key::J);
+    assert!(h.query_by_label_contains("need Ctrl or Alt").is_some());
+    row(&mut h, "New note");
+    key(&mut h, Modifiers::ALT, Key::N);
+    row(&mut h, "Go to a note, heading or command");
+    key(&mut h, Modifiers::NONE, Key::Backspace);
+    let keys = h.state().config.keys.clone();
+    let part = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(keys, [part("NewNote", "Alt+N"), part("QuickOpen", "")].into());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(h.state().overlay.is_none());
+    key(&mut h, CTRL, Key::N);
+    assert_eq!(current(&h), "A.md");
+    key(&mut h, Modifiers::ALT, Key::N);
+    assert_ne!(current(&h), "A.md");
+    // One of them can be changed back alone.
+    h.state_mut().run(Cmd::Settings, &ctx);
+    h.run_steps(3);
+    h.get_by_label("Reset New note").click();
+    h.run_steps(3);
+    assert_eq!(shortcut_text(Cmd::NewNote), "Ctrl+N");
+    h.get_by_label("Reset all").click();
+    h.run_steps(3);
+    assert!(h.state().config.keys.is_empty());
+    assert_eq!(shortcut_text(Cmd::QuickOpen), "Ctrl+O");
+}
+
+#[test]
 fn close_button_asks_the_window_to_close() {
     let (_d, mut h) = harness("close", &[("A.md", "x")], Look::Read);
     h.get_by_label("Close").click();
@@ -1819,6 +1874,10 @@ fn every_view_draws() {
     shot(&mut h, "start");
     h.state_mut().run(Cmd::Settings, &ctx);
     shot(&mut h, "settings");
+    for part in ["Writing", "Notes and folders", "Tasks and days", "Shortcuts", "About Flint"] {
+        h.get_by_role_and_label(Role::ListItem, part).click();
+        shot(&mut h, &format!("settings-{}", part.to_lowercase().replace(' ', "-")));
+    }
     h.state_mut().overlay = None;
     let path = Path::new("Welcome.md");
     let now = chrono::Utc::now();

@@ -2,6 +2,7 @@
 
 use crate::buffer::{Edit, Sel};
 use crate::clip;
+use crate::cmd::{self, COMMANDS, Cmd, take};
 use crate::config::{Config, Paths};
 use crate::date;
 use crate::edit::blocks::Role;
@@ -17,6 +18,7 @@ use crate::tasks::Ticking;
 use crate::theme::{self, Palette};
 use crate::ui::bookmarks::{Bookmark, Shown};
 use crate::ui::search::Search;
+use crate::ui::settings::Settings;
 use crate::ui::{
     Links, Outline, card::Cards, complete::Complete, due::Due, files::Tree, find::Find,
     history::Past, month, pick::Picks, tasks::Tasks,
@@ -55,296 +57,6 @@ pub enum Overlay {
     History(PathBuf),
     Trash,
     Settings,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum Cmd {
-    NewNote,
-    QuickOpen,
-    Tasks,
-    Calendar,
-    DayBefore,
-    DayAfter,
-    Headings,
-    Palette,
-    Search,
-    Files,
-    Find,
-    Replace,
-    FindNext,
-    FindPrevious,
-    Daily,
-    Graph,
-    Read,
-    Source,
-    Save,
-    Rename,
-    Move,
-    CopyNote,
-    Bookmark,
-    Trash,
-    UndoFiles,
-    History,
-    OpenTrash,
-    NewTab,
-    CloseTab,
-    ReopenTab,
-    NextTab,
-    PreviousTab,
-    PinTab,
-    Split,
-    OtherPane,
-    Back,
-    Forward,
-    Bold,
-    Italic,
-    Strike,
-    Highlight,
-    Code,
-    Underline,
-    Math,
-    Comment,
-    Link,
-    Text,
-    Heading(u8),
-    Bullets,
-    Numbers,
-    Task,
-    Due,
-    Repeat,
-    Quote,
-    CodeBlock,
-    Callout,
-    Table,
-    Divider,
-    MoveUp,
-    MoveDown,
-    Duplicate,
-    DeleteLine,
-    SelectNext,
-    FoldAll,
-    UnfoldAll,
-    Template,
-    Attach,
-    PastePlain,
-    LeftPanel,
-    RightPanel,
-    Theme,
-    Settings,
-    OpenVault,
-}
-
-impl Cmd {
-    /// Commands that change the text, so they need a note that is being edited.
-    pub fn edits(self) -> bool {
-        use Cmd::*;
-        matches!(
-            self,
-            Bold | Italic
-                | Strike
-                | Highlight
-                | Code
-                | Link
-                | Text
-                | Heading(_)
-                | Bullets
-                | Due
-                | Repeat
-        ) || matches!(self, Underline | Math | Comment | Callout | Attach)
-            || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
-            || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
-    }
-
-    /// Commands that go on while their key is held down.
-    fn repeats(self) -> bool {
-        use Cmd::*;
-        matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
-            || matches!(self, NextTab | PreviousTab | Back | Forward | FindNext | FindPrevious)
-    }
-}
-
-const CTRL: Modifiers = Modifiers::COMMAND;
-const CTRL_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
-const CTRL_ALT: Modifiers = Modifiers { alt: true, ..Modifiers::COMMAND };
-const ALT: Modifiers = Modifiers::ALT;
-const ALT_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::ALT };
-
-type Shortcut = Option<(Modifiers, Key)>;
-
-/// Every command with its label and shortcut. The palette and key handling both use this table.
-pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
-    (Cmd::QuickOpen, "Go to a note, heading or command", Some((CTRL, Key::O))),
-    (Cmd::Headings, "Go to a heading", Some((CTRL_SHIFT, Key::O))),
-    (Cmd::NewNote, "New note", Some((CTRL, Key::N))),
-    (Cmd::Daily, "Open today's note", Some((CTRL_SHIFT, Key::D))),
-    (Cmd::DayBefore, "Go to the daily note before this one", None),
-    (Cmd::DayAfter, "Go to the daily note after this one", None),
-    (Cmd::Calendar, "Show or hide the calendar", None),
-    (Cmd::Tasks, "Show the tasks of all notes", Some((CTRL_SHIFT, Key::A))),
-    (Cmd::Search, "Search in all notes", Some((CTRL_SHIFT, Key::F))),
-    (Cmd::Palette, "Show all commands", Some((CTRL, Key::P))),
-    (Cmd::Files, "Go to the file tree", None),
-    (Cmd::Find, "Find in note", Some((CTRL, Key::F))),
-    (Cmd::Replace, "Find and replace in note", Some((CTRL, Key::H))),
-    (Cmd::FindNext, "Next match", Some((Modifiers::NONE, Key::F3))),
-    (Cmd::FindPrevious, "Previous match", Some((Modifiers::SHIFT, Key::F3))),
-    (Cmd::Graph, "Open graph", Some((CTRL, Key::G))),
-    (Cmd::Read, "Switch between reading and writing", Some((CTRL, Key::E))),
-    (Cmd::Source, "Show or hide Markdown source", Some((CTRL_SHIFT, Key::E))),
-    (Cmd::Back, "Go back", Some((ALT, Key::ArrowLeft))),
-    (Cmd::Forward, "Go forward", Some((ALT, Key::ArrowRight))),
-    (Cmd::NewTab, "New tab", Some((CTRL, Key::T))),
-    (Cmd::CloseTab, "Close tab", Some((CTRL, Key::W))),
-    (Cmd::ReopenTab, "Reopen closed tab", Some((CTRL_SHIFT, Key::T))),
-    (Cmd::NextTab, "Next tab", Some((CTRL, Key::Tab))),
-    (Cmd::PreviousTab, "Previous tab", Some((CTRL_SHIFT, Key::Tab))),
-    (Cmd::PinTab, "Pin or unpin tab", None),
-    (Cmd::Split, "Open to the side", Some((CTRL, Key::Backslash))),
-    (Cmd::OtherPane, "Go to the next pane", Some((CTRL_SHIFT, Key::Backslash))),
-    (Cmd::Save, "Save now", Some((CTRL, Key::S))),
-    (Cmd::Rename, "Rename note", Some((Modifiers::NONE, Key::F2))),
-    (Cmd::Move, "Move note to another folder", None),
-    (Cmd::CopyNote, "Duplicate note", None),
-    (Cmd::Bookmark, "Add or remove a bookmark for the note", Some((CTRL_SHIFT, Key::B))),
-    (Cmd::Trash, "Move note to trash", None),
-    (Cmd::UndoFiles, "Undo last move, rename or removal", None),
-    (Cmd::History, "Show older versions of the note", None),
-    (Cmd::OpenTrash, "Open the trash", None),
-    (Cmd::Bold, "Bold", Some((CTRL, Key::B))),
-    (Cmd::Italic, "Italic", Some((CTRL, Key::I))),
-    (Cmd::Strike, "Strikethrough", Some((CTRL_SHIFT, Key::X))),
-    (Cmd::Highlight, "Highlight", Some((CTRL_SHIFT, Key::H))),
-    (Cmd::Code, "Code", Some((CTRL, Key::Backtick))),
-    (Cmd::Underline, "Underline", Some((CTRL, Key::U))),
-    (Cmd::Math, "Math", Some((CTRL, Key::M))),
-    (Cmd::Comment, "Comment", Some((CTRL, Key::Slash))),
-    (Cmd::Link, "Link to a note", Some((CTRL, Key::K))),
-    (Cmd::Text, "Turn into plain text", Some((CTRL_ALT, Key::Num0))),
-    (Cmd::Heading(1), "Heading 1", Some((CTRL, Key::Num1))),
-    (Cmd::Heading(2), "Heading 2", Some((CTRL, Key::Num2))),
-    (Cmd::Heading(3), "Heading 3", Some((CTRL, Key::Num3))),
-    (Cmd::Heading(4), "Heading 4", Some((CTRL, Key::Num4))),
-    (Cmd::Heading(5), "Heading 5", Some((CTRL, Key::Num5))),
-    (Cmd::Heading(6), "Heading 6", Some((CTRL, Key::Num6))),
-    (Cmd::Task, "Create or check task", Some((CTRL, Key::L))),
-    (Cmd::Due, "Set the date a task is due", Some((ALT, Key::D))),
-    (Cmd::Repeat, "Set how often a task comes back", None),
-    (Cmd::Bullets, "Bulleted list", Some((CTRL_SHIFT, Key::Num8))),
-    (Cmd::Numbers, "Numbered list", Some((CTRL_SHIFT, Key::Num7))),
-    (Cmd::Quote, "Quote", Some((CTRL_SHIFT, Key::Num9))),
-    (Cmd::CodeBlock, "Insert code block", Some((CTRL_SHIFT, Key::C))),
-    (Cmd::Callout, "Insert callout", None),
-    (Cmd::Table, "Insert table", None),
-    (Cmd::Divider, "Insert divider", None),
-    (Cmd::Template, "Insert template", Some((ALT, Key::T))),
-    (Cmd::Attach, "Insert picture or file", None),
-    (Cmd::PastePlain, "Paste without formatting", Some((CTRL_SHIFT, Key::V))),
-    (Cmd::MoveUp, "Move lines up", Some((ALT, Key::ArrowUp))),
-    (Cmd::MoveDown, "Move lines down", Some((ALT, Key::ArrowDown))),
-    (Cmd::Duplicate, "Duplicate lines", Some((ALT_SHIFT, Key::ArrowDown))),
-    (Cmd::DeleteLine, "Delete lines", Some((CTRL_SHIFT, Key::K))),
-    (Cmd::SelectNext, "Select next occurrence", Some((CTRL, Key::D))),
-    (Cmd::FoldAll, "Fold all sections", Some((CTRL_ALT, Key::OpenBracket))),
-    (Cmd::UnfoldAll, "Unfold all sections", Some((CTRL_ALT, Key::CloseBracket))),
-    (Cmd::LeftPanel, "Show or hide left panel", Some((CTRL_SHIFT, Key::L))),
-    (Cmd::RightPanel, "Show or hide right panel", Some((CTRL_SHIFT, Key::R))),
-    (Cmd::Theme, "Switch light and dark theme", None),
-    (Cmd::Settings, "Settings", Some((CTRL, Key::Comma))),
-    (Cmd::OpenVault, "Open another folder", None),
-];
-
-/// Other words people use for a command, to find it by.
-pub fn also(cmd: Cmd) -> &'static str {
-    match cmd {
-        Cmd::QuickOpen => "open quick switcher",
-        Cmd::NewNote => "create add",
-        Cmd::Daily => "daily journal",
-        Cmd::DayBefore => "previous yesterday journal",
-        Cmd::DayAfter => "next tomorrow journal",
-        Cmd::Calendar => "month journal days",
-        Cmd::Tasks => "todo list agenda planner due",
-        Cmd::Search => "find everywhere",
-        Cmd::Bookmark => "pin star favorite favourite",
-        Cmd::Palette => "palette actions",
-        Cmd::Files => "explorer sidebar",
-        Cmd::Replace => "substitute",
-        Cmd::Graph => "map network links",
-        Cmd::Read => "preview view mode edit",
-        Cmd::Source => "raw code view mode",
-        Cmd::Split | Cmd::OtherPane => "split window column pane",
-        Cmd::PinTab => "lock keep",
-        Cmd::Rename => "change name title",
-        Cmd::Trash => "delete remove",
-        Cmd::UndoFiles => "restore take back delete",
-        Cmd::History => "versions recovery restore snapshots changes",
-        Cmd::OpenTrash => "deleted removed restore bin recycle",
-        Cmd::Highlight => "mark color",
-        Cmd::Math => "formula equation latex",
-        Cmd::Comment => "hide",
-        Cmd::Heading(_) => "title section",
-        Cmd::Task => "todo checkbox checklist",
-        Cmd::Due => "deadline calendar schedule",
-        Cmd::Repeat => "repeat recurring every week month",
-        Cmd::Bullets => "unordered points",
-        Cmd::Numbers => "ordered",
-        Cmd::Callout => "box note tip warning",
-        Cmd::Divider => "line rule separator",
-        Cmd::Attach => "image embed attachment photo",
-        Cmd::PastePlain => "plain text clipboard insert unformatted",
-        Cmd::SelectNext => "multiple cursors",
-        Cmd::FoldAll => "collapse close",
-        Cmd::UnfoldAll => "expand open",
-        Cmd::LeftPanel | Cmd::RightPanel => "sidebar toggle hide",
-        Cmd::Theme => "dark mode appearance colors",
-        Cmd::Settings => "preferences options configuration",
-        Cmd::OpenVault => "vault switch change",
-        _ => "",
-    }
-}
-
-pub fn shortcut_text(cmd: Cmd) -> String {
-    let found = COMMANDS.iter().find(|c| c.0 == cmd).and_then(|c| c.2);
-    found.map_or(String::new(), |(m, k)| {
-        let mut parts = Vec::new();
-        for (on, name) in [(m.command || m.ctrl, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift")] {
-            parts.extend(on.then_some(name));
-        }
-        parts.push(match k {
-            Key::ArrowLeft => "Left",
-            Key::ArrowRight => "Right",
-            Key::ArrowUp => "Up",
-            Key::ArrowDown => "Down",
-            Key::Backslash => "\\",
-            Key::Backtick => "`",
-            Key::OpenBracket => "[",
-            Key::CloseBracket => "]",
-            Key::Comma => ",",
-            Key::Slash => "/",
-            k => k.name(),
-        });
-        parts.join("+")
-    })
-}
-
-/// Takes a key press out of the input. Unlike egui, this wants exactly these modifiers.
-/// Returns whether the key was pressed and whether it was only being held down.
-fn take(input: &mut egui::InputState, m: Modifiers, k: Key) -> Option<bool> {
-    let mut found = None;
-    input.events.retain(|e| {
-        let Event::Key { key, physical_key, pressed: true, modifiers: x, repeat } = e else {
-            return true;
-        };
-        let ctrl = |m: &Modifiers| m.command || m.ctrl;
-        // Shift turns symbols into others, such as `\` into `|`. Letters and digits have short names.
-        let symbol = m.shift && k.name().len() > 1 && *physical_key == Some(k);
-        let same =
-            (*key == k || symbol) && x.alt == m.alt && x.shift == m.shift && ctrl(x) == ctrl(&m);
-        if same {
-            found = Some(*repeat);
-        }
-        !same
-    });
-    found
 }
 
 pub struct App {
@@ -390,6 +102,7 @@ pub struct App {
     /// Starts editing the title. All of it is selected if this holds true.
     pub focus_title: Option<bool>,
     pub complete: Complete,
+    pub settings: Settings,
     pub find: Find,
     /// Text that was just turned into a link. It stays visible when another note is chosen.
     pub link_text: Option<String>,
@@ -450,6 +163,7 @@ impl App {
         let palette = Palette::new(config.dark, config.accent, config.opacity);
         theme::install_fonts(ctx);
         theme::apply(ctx, &palette);
+        cmd::set_keys(&config.keys);
         date::start_on_sunday(config.sunday);
         let mut app = Self {
             config,
@@ -484,6 +198,7 @@ impl App {
             focus_editor: false,
             focus_title: None,
             complete: Complete::default(),
+            settings: Settings::default(),
             find: Find::default(),
             link_text: None,
             cards: Cards::default(),
@@ -1211,8 +926,9 @@ impl App {
         let view = self.tab().map(|t| t.view.id);
         // Text fields outside the note keep the keys that would change the note.
         let elsewhere = ctx.memory(|m| m.focused()).is_some_and(|f| Some(f) != view);
-        for (cmd, _, keys) in COMMANDS {
-            let Some((m, k)) = keys.filter(|_| !(elsewhere && cmd.edits())) else { continue };
+        for (cmd, _, _) in COMMANDS {
+            let keys = cmd::keys(*cmd).filter(|_| !(elsewhere && cmd.edits()));
+            let Some((m, k)) = keys else { continue };
             if let Some(held) = ctx.input_mut(|i| take(i, m, k))
                 && (!held || cmd.repeats())
             {
@@ -1230,7 +946,7 @@ impl App {
             .enumerate()
         {
             let n = self.panes[self.focus].tabs.len();
-            if ctx.input_mut(|x| take(x, ALT, key)).is_some() && i < n {
+            if ctx.input_mut(|x| take(x, Modifiers::ALT, key)).is_some() && i < n {
                 self.panes[self.focus].active = i;
                 self.focus_editor = true;
             }

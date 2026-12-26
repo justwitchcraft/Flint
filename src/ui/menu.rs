@@ -1,6 +1,7 @@
 //! What a right click in a note offers, and the bar above selected text.
 
-use crate::app::{App, Cmd, shortcut_text};
+use crate::app::App;
+use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::ops::{self, Mark};
 use crate::edit::table::{self, Shape};
 use crate::edit::{
