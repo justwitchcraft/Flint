@@ -2744,7 +2744,11 @@ fn pictures_for_the_readme() {
         note.1 = note.1.replace(task, &format!("{task} {date}"));
     }
     let refs: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-    let (_d, mut h) = harness("readme", &refs, Look::Live);
+    let (d, mut h) = harness("readme", &refs, Look::Live);
+    let guide = "Reading/Saving seeds.pdf";
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo").join(guide);
+    fs::copy(from, d.0.join("Notes").join(guide)).unwrap();
+    h.state_mut().take_changes(&[guide.into()]);
     let ctx = h.ctx.clone();
     let window = h.input_mut().viewports.get_mut(&eframe::egui::ViewportId::ROOT).unwrap();
     window.native_pixels_per_point = Some(1.5);
@@ -2771,6 +2775,13 @@ fn pictures_for_the_readme() {
     h.state_mut().open_note(Path::new("Projects/Garden plan.md"), To::Here);
     h.state_mut().config.right = false;
     picture(&mut h, "panes");
+    h.state_mut().open_page(Path::new(guide), 2, To::Here);
+    h.state_mut().focus = 0;
+    h.state_mut().open_note(Path::new("Projects/Seeds.md"), To::Here);
+    h.state_mut().focus = 1;
+    h.state_mut().expanded.insert("Reading".into());
+    picture(&mut h, "paper");
+    h.state_mut().expanded.remove(Path::new("Reading"));
     h.state_mut().config.right = true;
     h.state_mut().run(Cmd::CloseTab, &ctx);
     h.state_mut().run(Cmd::Tasks, &ctx);

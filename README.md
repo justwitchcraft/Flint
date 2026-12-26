@@ -10,6 +10,10 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 | **Graph** | **Light theme** |
 | ![Graph](docs/images/graph.png) | ![Light](docs/images/light.png) |
 
+A PDF beside a note. What the note quotes is marked on the page:
+
+![Reading a PDF](docs/images/paper.png)
+
 ## Features
 
 - **Live editor:** text is formatted while you type, and Markdown symbols appear only next to the cursor
