@@ -22,7 +22,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Workspace:** notes side by side, tabs you can drag and pin, and everything reopens where you left it. In narrow windows the side panels make room for the note
 - **Map:** what the open note is connected with, always in sight in the right panel
 - **Graph:** notes in the colors of their folders or tags, with readable names, previews, a filter that understands searches, and a view of what is around one note. Thousands of notes move smoothly
-- **Finding things:** bookmarks, quick open, search in all notes with operators such as `tag:` and `line:`, find and replace, and an outline
+- **Finding things:** bookmarks, quick open, search in all notes with operators such as `tag:` and `line:`, live results in a `query` block of a note, find and replace, and an outline
 - **Tags:** a tree of nested tags. Rename one, and every note follows
 - **At home in a vault:** daily notes, templates and attachments use the folders and date formats set in Obsidian
 - **Appearance:** light and dark themes with warm, cool or black pages, any accent color, the fonts you like, adjustable window opacity and blur

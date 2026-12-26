@@ -1,6 +1,7 @@
 //! What clicks on links ask for, and what their targets are.
 
 use crate::vault::is_note;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 pub use crate::md::Dest;
@@ -11,6 +12,13 @@ pub enum Action {
         dest: Dest,
         new_tab: bool,
     },
+    /// Opens a note and selects something in it.
+    Place {
+        path: PathBuf,
+        at: Range<usize>,
+        new_tab: bool,
+    },
+    Search(String),
     /// Shows one of the pictures in a note large.
     Look {
         all: Vec<Sight>,

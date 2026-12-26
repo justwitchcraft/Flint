@@ -267,7 +267,7 @@ impl View {
     }
 
     /// Sets the selections without scrolling.
-    fn put(&mut self, now: f64, mut sels: Vec<Sel>) {
+    pub(super) fn put(&mut self, now: f64, mut sels: Vec<Sel>) {
         buffer::normalize(&mut sels, usize::MAX);
         self.touch(now);
         self.aim = None;
@@ -659,8 +659,7 @@ impl View {
         let j = self.above(i)?;
         let l = cx.line(j);
         let m = cx.doc.model();
-        let whole = l.role == Role::Math || m.draws(l.block);
-        Some(if whole { (m.blocks[l.block].lines.end - 1).min(i - 1) } else { j })
+        Some(if m.stands(l.block) { (m.blocks[l.block].lines.end - 1).min(i - 1) } else { j })
     }
 
     /// The row above or below, as close to `x` as possible.

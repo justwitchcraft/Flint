@@ -2,7 +2,7 @@
 
 use super::blocks::{Model, Role};
 use super::doc::Doc;
-use super::layout::{Env, Laid, mix};
+use super::layout::{Embed, Env, Laid, mix};
 use super::shown::Look;
 use super::view::{Cx, Output, View};
 use crate::moves::Text;
@@ -23,7 +23,7 @@ use crate::md::Dest;
 /// Notes can show notes that show notes, but not without end.
 const DEEPEST: u8 = 3;
 /// Space for the line at the left of an embedded note.
-const INDENT: f32 = 16.0;
+pub(super) const INDENT: f32 = 16.0;
 
 /// The lines a name like `Heading`, `^block` or `[^footnote]` in a link stands for.
 fn lines(doc: &Doc, name: &str) -> Option<Range<usize>> {
@@ -180,6 +180,7 @@ impl Inner {
             note: &path,
             look: Look::Read,
             revision: env.revision,
+            notes: env.notes,
             depth: env.depth + 1,
             ticking: env.ticking,
         };
@@ -277,7 +278,8 @@ pub fn file_kind(target: &str) -> (&'static str, String) {
 }
 
 impl View {
-    /// Draws what is shown inside this note below the lines that ask for it.
+    /// Draws what is shown inside this note below the lines that ask for it. Returns the line of
+    /// a search that is to be changed.
     pub(super) fn embeds(
         &mut self,
         ui: &mut Ui,
@@ -286,13 +288,24 @@ impl View {
         lines: &[(usize, Rc<Laid>)],
         env: &mut Env,
         out: &mut Output,
-    ) {
+    ) -> Option<usize> {
+        let mut change = None;
         for (i, laid) in lines {
             let mut y = origin.y + self.top_of(*i) + laid.height;
-            for (n, (dest, alt)) in laid.embeds.iter().enumerate() {
+            for (n, what) in laid.embeds.iter().enumerate() {
                 let at = pos2(origin.x + laid.inset, y + 4.0);
                 let width = self.width() - laid.inset;
-                let height = self.embed(ui, (*i, n), at, width, view, (dest, alt), env, out);
+                let height = match what {
+                    Embed::File(dest, alt) => {
+                        self.embed(ui, (*i, n), at, width, view, (dest, alt), env, out)
+                    }
+                    Embed::Results(query) => {
+                        let id = self.id.with((*i, n));
+                        let shown = self.results(ui, id, at, width, view, query, env, out);
+                        change = change.or(shown.1.then_some(*i));
+                        shown.0
+                    }
+                };
                 let height = (height + 8.0).ceil();
                 if self.embed_height(*i, n, height) {
                     ui.request_repaint();
@@ -300,6 +313,7 @@ impl View {
                 y += height;
             }
         }
+        change
     }
 
     #[allow(clippy::too_many_arguments)]

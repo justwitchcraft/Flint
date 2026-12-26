@@ -39,6 +39,14 @@ flowchart LR
     C --> E[Link it]
 ```
 
+## Other notes
+
+`![[Name]]` shows another note in this one, and a `query` block shows what a search finds. Both are always up to date, and tasks can be ticked right here:
+
+```query
+task-todo: path:Projects/Seeds
+```
+
 ## Code
 
 ```rust

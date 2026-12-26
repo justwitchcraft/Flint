@@ -48,6 +48,7 @@ fn draw(ui: &mut Ui, pad: &mut Pad) {
         note: Path::new("A.md"),
         look: pad.look,
         revision: 0,
+        notes: 0,
         depth: 0,
         ticking: crate::tasks::Ticking {
             today: chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap(),

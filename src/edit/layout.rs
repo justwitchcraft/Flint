@@ -134,6 +134,14 @@ pub struct Picture {
     pub room: f32,
 }
 
+/// Something with a height that is only known once it was drawn.
+pub enum Embed {
+    /// A note or a file, and the text that describes it.
+    File(Dest, String),
+    /// What a search finds.
+    Results(String),
+}
+
 #[derive(Default)]
 pub struct Laid {
     pub frags: Vec<Frag>,
@@ -144,8 +152,8 @@ pub struct Laid {
     pub mistake: Option<(String, f32)>,
     /// Formulas the cursor is in and their places in the line, to show how they turn out.
     pub drafts: Vec<(Range<usize>, Result<Formula, String>)>,
-    /// Notes shown inside this one, below the text.
-    pub embeds: Vec<(Dest, String)>,
+    /// Notes and other things that are shown inside this one, below the text.
+    pub embeds: Vec<Embed>,
     pub height: f32,
     /// How much of the height is a picture instead of the source, or below it.
     pub below: f32,
@@ -173,6 +181,8 @@ pub struct Env<'a> {
     pub look: Look,
     /// Changes whenever a link may lead somewhere else or an image has changed.
     pub revision: u64,
+    /// Changes whenever the text of any note does.
+    pub notes: u64,
     /// How many notes this one is shown in.
     pub depth: u8,
     pub ticking: Ticking,
@@ -541,6 +551,9 @@ impl Layouter<'_, '_> {
             Role::Fence | Role::Code if self.model.draws(l.block) => {
                 self.diagram(i, inset, right, top)
             }
+            Role::Fence | Role::Code if self.model.asks(l.block) => {
+                self.search(i, inset, right, top)
+            }
             Role::Fence | Role::Code => self.code(i, inset, right, top),
             Role::TableHead | Role::TableRule | Role::TableRow => self.row(i, inset, right, top),
             Role::Front | Role::Property => self.property(i, right),
@@ -785,7 +798,7 @@ impl Layouter<'_, '_> {
                 _ => None,
             };
             let Some((full, path)) = picture else {
-                laid.embeds.push((dest.clone(), alt.clone()));
+                laid.embeds.push(Embed::File(dest.clone(), alt.clone()));
                 continue;
             };
             let at = to + e.range.start.saturating_sub(from);
@@ -952,6 +965,26 @@ impl Layouter<'_, '_> {
             self.sheet(&mut laid, m, right, old);
         }
         laid.height += space;
+        laid
+    }
+
+    /// A line of a search. The results are below the last one, or in place of all of them.
+    fn search(&mut self, i: usize, inset: f32, right: f32, top: f32) -> Laid {
+        let l = &self.model.lines[i];
+        let lines = self.model.blocks[l.block].lines.clone();
+        let area = self.model.lines[lines.start].start..self.model.lines[lines.end - 1].end;
+        let query = self.model.query(self.text, l.block);
+        let open = self.env.look == Look::Live && self.at(area) || query.is_none();
+        let mut laid = if open {
+            self.code(i, inset, right, top)
+        } else {
+            let hidden = Shown::hidden(l.content - l.start, l.end - l.content);
+            let frag = self.frag(hidden, &self.mono(), vec2(inset, top), right - inset);
+            Laid { frags: vec![frag], inset, ..Default::default() }
+        };
+        if i + 1 == lines.end {
+            laid.embeds.extend(query.map(Embed::Results));
+        }
         laid
     }
 

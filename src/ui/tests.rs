@@ -10,7 +10,7 @@ use crate::workspace::{Page, To};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -1019,6 +1019,53 @@ fn one_note_opens_without_its_folder_becoming_a_vault() {
         begin(Config::default(), paths, home(&notes.join("New.md"), std::slice::from_ref(&notes)));
     assert_eq!((current(&h).as_str(), h.state().config.vault.as_ref()), ("New.md", Some(&notes)));
     assert_eq!(read(&d, "New.md"), "");
+}
+
+#[test]
+fn a_note_can_show_what_a_search_finds() {
+    let ask = "```query\ntask-todo: path:Work\n```\n\nEnd";
+    let files = [
+        ("Home.md", &*format!("Start\n\n{ask}\n\n- [ ] own")),
+        ("Work/Beds.md", "---\ntags: [work]\n---\n# Beds\n- [ ] dig\n- [x] rake\n- [ ] sow"),
+        ("Work/Shed.md", "- [ ] sweep"),
+    ];
+    let (d, mut h) = harness("results", &files, Look::Live);
+    // The task of the note itself is only there once.
+    let boxes = |h: &Ui| {
+        let all = h.query_all_by_role(Role::CheckBox).map(|n| n.accesskit_node().label().unwrap());
+        all.collect::<Vec<_>>()
+    };
+    h.run_steps(4);
+    assert_eq!(boxes(&h), ["own", "dig", "sow", "sweep"]);
+    // Ticking a task changes the note it is in.
+    h.get_by_role_and_label(Role::CheckBox, "dig").click();
+    h.run_steps(4);
+    assert!(read(&d, "Work/Beds.md").contains("- [x] dig\n- [x] rake\n- [ ] sow"));
+    assert_eq!(boxes(&h), ["own", "sow", "sweep"]);
+    h.state_mut().undo_files();
+    h.run_steps(4);
+    assert_eq!(boxes(&h), ["own", "dig", "sow", "sweep"]);
+    // The query opens where it is written, and the results follow it.
+    h.get_by_role_and_label(Role::Button, "task-todo: path:Work").click();
+    h.run_steps(4);
+    h.event(Event::Text("/Shed".into()));
+    h.run_steps(4);
+    assert_eq!(text(&mut h), files[0].1.replace("path:Work", "path:Work/Shed"));
+    assert_eq!(boxes(&h), ["own", "sweep"]);
+    // A line leads to its place.
+    h.get_by_role_and_label(Role::Link, "sweep").click();
+    h.run_steps(4);
+    assert_eq!(current(&h), "Work/Shed.md");
+    let sel = h.state_mut().tab().unwrap().view.sels[0];
+    assert_eq!(sel.range(), 6..6);
+    // While reading, a click on the query leads to the search panel.
+    h.state_mut().follow("Home", None, To::Here);
+    h.state_mut().tab_mut().unwrap().look = Look::Read;
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "task-todo: path:Work/Shed").click();
+    h.run_steps(4);
+    let app = h.state();
+    assert!(app.side == Side::Search && app.search.query == "task-todo: path:Work/Shed");
 }
 
 #[test]

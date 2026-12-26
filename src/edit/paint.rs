@@ -248,25 +248,29 @@ impl View {
             match &block.kind {
                 BlockKind::Code { lang } => {
                     done = l.block;
+                    let first = m.lines[block.lines.start];
+                    let whole = first.start..=m.lines[block.lines.end - 1].end;
+                    let raw = self.points.iter().any(|x| whole.contains(x));
+                    if m.query(cx.doc.text(), l.block).is_some() && !raw && !source {
+                        continue;
+                    }
                     // A diagram takes the place of its first line, or is below the last one.
                     let drawn = *i == block.lines.start && laid.below > 0.0;
                     let last = lines.iter().find(|x| x.0 + 1 == block.lines.end);
+                    let below = |x: &(usize, Rc<Laid>)| {
+                        x.1.below + (self.line_height(x.0) - x.1.height).max(0.0)
+                    };
                     let mut rect = rect;
-                    rect.max.y -= last.filter(|_| !drawn).map_or(0.0, |x| x.1.below);
+                    rect.max.y -= last.filter(|_| !drawn).map_or(0.0, below);
                     if !drawn {
                         let rect = rect.shrink2(vec2(0.0, 1.0));
                         painter.rect_filled(rect, CornerRadius::same(9), p.inset);
                     }
-                    let first = m.lines[block.lines.start];
                     if first.role != Role::Fence {
                         continue;
                     }
                     let height = (cx.env.size * 1.35).round();
                     let head = Rect::from_min_size(rect.min, vec2(rect.width(), height + 6.0));
-                    let raw = self
-                        .points
-                        .iter()
-                        .any(|x| first.start <= *x && *x <= m.lines[block.lines.end - 1].end);
                     if !raw && !drawn && !lang.is_empty() {
                         let font = FontId::proportional(cx.env.size * 0.72);
                         let at = pos2(rect.left() + PAD, rect.top() + height / 2.0 + 2.0);

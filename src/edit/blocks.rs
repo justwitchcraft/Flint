@@ -204,20 +204,43 @@ impl Model {
             .then(|| tex.to_owned())
     }
 
-    /// The source of the diagram in a code block, once the block has an end.
-    pub fn diagram(&self, text: &str, block: usize) -> Option<String> {
+    /// What is written in a code block, unless that is nothing.
+    fn code(&self, text: &str, block: usize) -> Option<String> {
         let lines = &self.lines[self.blocks[block].lines.clone()];
         let code = lines.iter().filter(|l| l.role == Role::Code);
         let source = code.map(|l| &text[l.content..l.end]).collect::<Vec<_>>().join("\n");
-        (self.draws(block) && !source.trim().is_empty()).then_some(source)
+        (!source.trim().is_empty()).then_some(source)
+    }
+
+    /// The source of the diagram in a code block, once the block has an end.
+    pub fn diagram(&self, text: &str, block: usize) -> Option<String> {
+        self.code(text, block).filter(|_| self.draws(block))
+    }
+
+    /// The search in a code block whose results are shown.
+    pub fn query(&self, text: &str, block: usize) -> Option<String> {
+        self.code(text, block).filter(|_| self.asks(block))
     }
 
     /// True for blocks that can be shown as a diagram.
     pub fn draws(&self, block: usize) -> bool {
+        self.is(block, "mermaid")
+    }
+
+    /// True for blocks that can be shown as the results of a search.
+    pub fn asks(&self, block: usize) -> bool {
+        self.is(block, "query")
+    }
+
+    /// True for blocks that are only shown the way they are written while a cursor is in them.
+    pub fn stands(&self, block: usize) -> bool {
+        self.blocks[block].kind == BlockKind::Math || self.draws(block) || self.asks(block)
+    }
+
+    fn is(&self, block: usize, name: &str) -> bool {
         let b = &self.blocks[block];
         let closed = b.lines.len() > 2 && self.lines[b.lines.end - 1].role == Role::Fence;
-        matches!(&b.kind, BlockKind::Code { lang } if lang.eq_ignore_ascii_case("mermaid"))
-            && closed
+        matches!(&b.kind, BlockKind::Code { lang } if lang.eq_ignore_ascii_case(name)) && closed
     }
 
     /// The callout whose title is on `line`.

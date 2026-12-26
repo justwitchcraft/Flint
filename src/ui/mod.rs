@@ -95,7 +95,7 @@ impl eframe::App for App {
 }
 
 /// A number of things in words.
-fn many(n: usize, word: &str) -> String {
+pub fn many(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 

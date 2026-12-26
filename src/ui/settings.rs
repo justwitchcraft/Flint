@@ -354,6 +354,7 @@ impl App {
             note: Path::new(""),
             look: Look::Read,
             revision: 0,
+            notes: 0,
             depth: 0,
             ticking,
         };

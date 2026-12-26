@@ -466,6 +466,10 @@ impl App {
             Action::Open { dest: Dest::Tag(tag), .. } => self.search_for(format!("#{tag}")),
             Action::Open { dest: Dest::Day(day), .. } => self.open_daily(day, To::NewTab),
             Action::Open { dest: Dest::Rule { .. }, .. } => {}
+            Action::Search(query) => self.search_for(query),
+            Action::Place { path, at, new_tab } => {
+                self.open_hit(&path, at, if new_tab { To::NewTab } else { To::Here });
+            }
             Action::Look { all, at } => {
                 self.viewer = Some(Viewer::new(all, at, self.now));
                 self.show(Overlay::Viewer);

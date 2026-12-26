@@ -9,6 +9,7 @@ pub mod layout;
 pub mod ops;
 mod paint;
 pub mod picture;
+mod results;
 pub mod shown;
 pub mod table;
 mod view;
@@ -18,6 +19,7 @@ pub use {
     embed::{Inner, block, file_kind, part, shown_part},
     layout::{Env, brief, mix, sign_icon},
     paint::{callout_icon, capitalize, checkbox},
+    results::Answer,
     shown::Look,
     view::{Asked, Output, Place, View, side},
 };

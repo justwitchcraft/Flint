@@ -324,6 +324,7 @@ impl App {
                             note: &path,
                             look: Look::Read,
                             revision: vault.names,
+                            notes: self.revision,
                             depth: 0,
                             ticking,
                         };

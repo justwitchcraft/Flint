@@ -526,6 +526,7 @@ impl App {
             note: path,
             look: tab.look,
             revision: vault.names,
+            notes: self.revision,
             depth: 0,
             ticking,
         };

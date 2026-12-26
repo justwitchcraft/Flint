@@ -395,7 +395,7 @@ pub(super) fn within(line: &Option<Range<usize>>, r: &Range<usize>) -> bool {
 }
 
 /// Splits a text into the marked parts, which are given with their number, and those between them.
-fn pieces(text: &str, marks: &[Range<usize>], mut add: impl FnMut(&str, Option<usize>)) {
+pub fn pieces(text: &str, marks: &[Range<usize>], mut add: impl FnMut(&str, Option<usize>)) {
     let mut at = 0;
     for (i, m) in marks.iter().enumerate() {
         if m.start > at {

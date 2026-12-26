@@ -5,7 +5,7 @@ use crate::date;
 use crate::diagram;
 use crate::edit::blocks::{Align, BlockKind, Role, cells};
 use crate::edit::inline::{self, Elem, Kind};
-use crate::edit::{Doc, callout_icon, capitalize, headings, picture, shown_part};
+use crate::edit::{Answer, Doc, callout_icon, capitalize, headings, picture, shown_part};
 use crate::images;
 use crate::math;
 use crate::md::Dest;
@@ -456,15 +456,7 @@ impl<'a> Writer<'a> {
             }
             number = number.saturating_add(1);
             match mark.task {
-                Some(_) if self.paste => {
-                    open.push_str(if mark.done() { ">\u{2611} " } else { ">\u{2610} " });
-                }
-                Some(_) => {
-                    let done = mark.done();
-                    open.push_str(if done { " class=\"task done\">" } else { " class=\"task\">" });
-                    open.push_str("<input type=\"checkbox\" disabled");
-                    open.push_str(if done { " checked> <span>" } else { "> " });
-                }
+                Some(_) => open.push_str(self.task(mark.done())),
                 None => open.push('>'),
             }
             self.html(&open);
@@ -548,12 +540,25 @@ impl<'a> Writer<'a> {
         self.embeds(n, inside);
     }
 
+    /// The rest of the tag for a task, with its box. Tasks that are done have a span around them.
+    fn task(&self, done: bool) -> &'static str {
+        match (self.paste, done) {
+            (true, true) => ">\u{2611} ",
+            (true, false) => ">\u{2610} ",
+            (_, true) => " class=\"task done\"><input type=\"checkbox\" disabled checked> <span>",
+            (_, false) => " class=\"task\"><input type=\"checkbox\" disabled> ",
+        }
+    }
+
     fn code(&mut self, n: &Source, block: usize, lines: Range<usize>) {
         let (m, text) = (n.doc.model(), n.doc.text());
         if let Some(source) = m.diagram(text, block) {
             self.html("<div class=\"diagram\">");
             self.parts.push(Part::Diagram(source));
             return self.html("</div>\n");
+        }
+        if let Some(query) = m.query(text, block) {
+            return self.results(n, &query);
         }
         let lang = match &m.blocks[block].kind {
             BlockKind::Code { lang } => lang.as_str(),
@@ -582,6 +587,48 @@ impl<'a> Writer<'a> {
             }
         }
         out.push_str(if self.paste { "</pre>\n" } else { "</code></pre>\n" });
+        self.html(&out);
+    }
+
+    /// What a search finds, the way the note shows it.
+    fn results(&mut self, n: &Source, query: &str) {
+        let answer = Answer::new(self.vault, query, n.path);
+        let query = escape(&query.split_whitespace().collect::<Vec<_>>().join(" "));
+        let mut out = match self.paste {
+            true => format!("<p><em>{query}</em></p>\n"),
+            false => format!("<section class=\"embed\">\n<p class=\"from\">{query}</p>\n"),
+        };
+        let more = |n: usize, what: &str| crate::ui::many(n, &format!("more {what}"));
+        if answer.hits.is_empty() {
+            out.push_str("<p>Nothing found</p>\n");
+        } else {
+            out.push_str("<ul>\n");
+        }
+        for hit in &answer.hits {
+            let _ = write!(out, "<li><strong>{}</strong>", escape(&stem(&hit.path)));
+            if !hit.lines.is_empty() {
+                out.push_str("<ul>\n");
+            }
+            for l in &hit.lines {
+                let text = escape(&l.snippet.text);
+                let done = l.mark.is_some_and(|m| m != ' ');
+                let open = if l.mark.is_some() { self.task(done) } else { ">" };
+                let close = if done && !self.paste { "</span>" } else { "" };
+                let _ = writeln!(out, "<li{open}{text}{close}</li>");
+            }
+            if hit.more > 0 {
+                let _ = writeln!(out, "<li><em>{}</em></li>", more(hit.more, "line"));
+            }
+            out.push_str(if hit.lines.is_empty() { "</li>\n" } else { "</ul></li>\n" });
+        }
+        if !answer.hits.is_empty() {
+            out.push_str("</ul>\n");
+        }
+        let rest = answer.count - answer.hits.len();
+        if rest > 0 {
+            let _ = writeln!(out, "<p><em>{}</em></p>", more(rest, "note"));
+        }
+        out.push_str(if self.paste { "" } else { "</section>\n" });
         self.html(&out);
     }
 
@@ -1148,6 +1195,33 @@ mod tests {
         ] {
             assert_eq!(page(md), html, "{md}");
         }
+    }
+
+    #[test]
+    fn results_of_a_search_are_written_out() {
+        let ask = "```query\ntask: OR <b>\n```";
+        let files = [
+            ("A.md", ask),
+            ("Beds.md", "- [ ] dig\n- [x] sow & wait\nno <b>"),
+            ("Tools.md", "- [ ] sharpen"),
+        ];
+        assert_eq!(
+            write("export-query", &files, For::Page),
+            "<h1 class=\"title\">A</h1><section class=\"embed\">\
+             <p class=\"from\">task: OR &lt;b&gt;</p><ul><li><strong>Beds</strong><ul>\
+             <li class=\"task\"><input type=\"checkbox\" disabled> dig</li>\
+             <li class=\"task done\"><input type=\"checkbox\" disabled checked> \
+             <span>sow &amp; wait</span></li><li>no &lt;b&gt;</li></ul></li>\
+             <li><strong>Tools</strong><ul>\
+             <li class=\"task\"><input type=\"checkbox\" disabled> sharpen</li></ul></li></ul>\
+             </section>"
+        );
+        let paste = write("export-query", &files, For::Paste);
+        assert!(paste.contains("<li>\u{2611} sow &amp; wait</li>"), "{paste}");
+        assert_eq!(
+            page("```query\nzebra\n```"),
+            "<section class=\"embed\"><p class=\"from\">zebra</p><p>Nothing found</p></section>"
+        );
     }
 
     #[test]

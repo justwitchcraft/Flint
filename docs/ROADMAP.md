@@ -24,6 +24,7 @@ Items are checked off in the commit that finishes them.
 - [x] Find and replace in a note
 - [x] Search with `tag:`, `path:`, quotes and `-`, ignoring accents, with highlighted matches
 - [x] Replace across all notes, with a preview
+- [x] Results of a search inside of a note
 - [x] One box to jump to notes, headings and commands, recent notes first
 - [x] Previews when hovering over a link
 - [x] A graph that can be read: names that find a place, colors by folder, a filter, previews

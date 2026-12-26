@@ -7,6 +7,7 @@ use super::input::Go;
 use super::layout::{self, Env, Laid, Layouter, STEP, heading_scale, mix, row_height};
 use super::ops::{self, Note};
 use super::picture::Sizing;
+use super::results::Kept;
 use super::shown::Look;
 use super::table;
 use crate::buffer::{self, Edit, Sel};
@@ -184,6 +185,8 @@ pub struct View {
     pub(super) flat: bool,
     /// Notes that are shown inside this one, by line and number on that line.
     pub(super) inner: HashMap<(usize, usize), Held>,
+    /// What the searches in this note find.
+    pub(super) answers: HashMap<String, Kept>,
     /// The formula that was written last, from before a mistake in it, and where it begins.
     good: Option<(usize, Formula)>,
     geo: Geo,
@@ -342,6 +345,7 @@ impl View {
             guard: None,
             flat: false,
             inner: HashMap::new(),
+            answers: HashMap::new(),
             good: None,
             geo: Geo::default(),
             aim: None,
@@ -648,11 +652,10 @@ impl View {
                     (q.base, kind, q.lines.start == i, q.lines.end == i + 1).hash(&mut h);
                 }
             }
-            let draws = m.draws(l.block);
-            if draws || body.contains("![") {
+            if m.draws(l.block) || body.contains("![") {
                 news.hash(&mut h);
             }
-            if l.inline() || l.table() || l.role == Role::Math || draws {
+            if l.inline() || l.table() || m.stands(l.block) {
                 if !span.0.contains(&i) {
                     let lines = m.span(i);
                     let (a, b) = (m.lines[lines.start].start, m.lines[lines.end - 1].end);
@@ -766,7 +769,7 @@ impl View {
         let near = self.points.iter().filter(|p| area.contains(*p));
         match l.role {
             // All of a formula or a diagram is either written or drawn.
-            _ if l.role == Role::Math || m.draws(l.block) => (near.count() > 0).into(),
+            _ if m.stands(l.block) => (near.count() > 0).into(),
             Role::Code | Role::Html => 0,
             Role::Fence | Role::Front | Role::Property => match near.count() {
                 0 => 0,
@@ -1012,7 +1015,12 @@ impl View {
             _ => 0..0,
         };
         self.refine(&mut cx);
-        self.embeds(ui, view, origin, &lines, env, &mut out);
+        if let Some(i) = self.embeds(ui, view, origin, &lines, env, &mut out) {
+            // The end of what is written in the block is above its last line.
+            let pos = doc.model().lines[i].start.saturating_sub(1);
+            self.put(now, vec![Sel::at(pos)]);
+            ui.memory_mut(|m| m.request_focus(self.id));
+        }
         if let Some(go) = out.go.take() {
             // An embedded note has the focus, but it cannot scroll.
             self.scroll(&mut Cx { ui, doc, env, now, room }, go);
@@ -1180,6 +1188,10 @@ impl View {
         self.geo.embeds.insert(key, height) != Some(height)
     }
 
+    pub(super) fn frame(&self) -> u64 {
+        self.geo.frame
+    }
+
     pub(super) fn hold(&mut self, spot: (usize, usize), about: u64, inner: Box<Inner>) {
         self.inner.insert(spot, Held { about, frame: self.geo.frame, inner });
     }
@@ -1198,6 +1210,9 @@ impl View {
         }
         if self.inner.len() > 50 {
             self.inner.retain(|_, h| h.frame + 2 > frame);
+        }
+        if self.answers.len() > 10 {
+            self.answers.retain(|_, a| a.frame + 2 > frame);
         }
     }
 
