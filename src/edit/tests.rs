@@ -704,16 +704,19 @@ fn all_kinds_of_diagrams_can_be_drawn() {
 fn moving_through_a_diagram() {
     let text = "a\n\n```mermaid\npie\n \"b\" : 1\n```\n\nc";
     let mut h = pad("diagram-move", text, Look::Live);
-    focus(&mut h, 0);
-    let walk: Vec<usize> = (0..7)
-        .map(|_| {
-            h.key_press(Key::ArrowDown);
-            h.run_steps(2);
-            let at = h.state().view.sels[0].head;
-            text[..at].matches('\n').count()
-        })
-        .collect();
-    assert_eq!(walk, [1, 2, 3, 4, 5, 6, 7]);
+    let mut walk = |from: usize, key: Key| -> Vec<usize> {
+        focus(&mut h, from);
+        (0..7)
+            .map(|_| {
+                h.key_press(key);
+                h.run_steps(2);
+                let at = h.state().view.sels[0].head;
+                text[..at].matches('\n').count()
+            })
+            .collect()
+    };
+    assert_eq!(walk(0, Key::ArrowDown), [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(walk(text.len(), Key::ArrowUp), [6, 5, 4, 3, 2, 1, 0]);
 }
 
 #[test]
