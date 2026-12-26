@@ -11,6 +11,7 @@ use crate::ui::many;
 use chrono::Local;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Where another device finds this computer.
 pub fn own_place(port: u16) -> String {
@@ -214,7 +215,7 @@ pub fn connect(
         Link::forget(state).map_err(|e| e.to_string())?;
     }
     println!("Connected to \"{folder}\" at {}", link.address);
-    let mut client = Client::open(root, state, link.clone(), history)
+    let mut client = Client::open(root, state, link.clone(), history, Arc::default())
         .map_err(|e| format!("{}: {e}", root.display()))?;
     let news = compare(&mut client, yes)?;
     link.save(state).map_err(|e| format!("The key cannot be written: {e}"))?;
@@ -235,8 +236,8 @@ pub fn sync(root: &Path, state: Option<&Path>, history: bool, quiet: bool) -> Re
         }
         return Ok(());
     };
-    let mut client =
-        Client::open(root, state, link, history).map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut client = Client::open(root, state, link, history, Arc::default())
+        .map_err(|e| format!("{}: {e}", root.display()))?;
     let news = compare(&mut client, false)?;
     if !quiet {
         println!("{}", said(&news));

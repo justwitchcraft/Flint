@@ -155,8 +155,20 @@ impl Server {
         book.unwrap_or_else(PoisonError::into_inner).count()
     }
 
+    pub fn key(&self) -> &Key {
+        &self.inner.key
+    }
+
     pub fn trouble(&self) -> Option<String> {
         lock(&self.inner.book).trouble.clone()
+    }
+
+    /// The names of the devices that are connected.
+    pub fn devices(&self) -> Vec<String> {
+        let mut all: Vec<String> = lock(&self.inner.lines).values().map(|l| l.0.clone()).collect();
+        all.sort();
+        all.dedup();
+        all
     }
 }
 

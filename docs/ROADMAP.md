@@ -52,6 +52,7 @@ Items are checked off in the commit that finishes them.
 
 - [x] History of every note, with differences and restore
 - [x] Trash that can be browsed and restored
+- [x] The same notes on several computers, through a server of one's own
 
 ## 6. Fitting in
 
@@ -81,4 +82,4 @@ Items are checked off in the commit that finishes them.
 
 - Files on disk are the source of truth, and Flint never rewrites a note you did not edit.
 - `.obsidian/` is never written to.
-- Nothing is sent over the network.
+- Nothing is sent over the network, except to a server that you run yourself.

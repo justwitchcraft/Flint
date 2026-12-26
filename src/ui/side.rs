@@ -147,6 +147,7 @@ impl App {
                         self.run(cmd, ui.ctx());
                     }
                 }
+                self.cloud(ui);
             });
         });
     }

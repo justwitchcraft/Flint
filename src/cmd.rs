@@ -89,6 +89,7 @@ pub enum Cmd {
     Smaller,
     UsualSize,
     Settings,
+    Sync,
     OpenVault,
 }
 
@@ -226,6 +227,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Smaller, "Make everything smaller", Some((CTRL, Key::Minus))),
     (Cmd::UsualSize, "Show everything in its usual size", Some((CTRL, Key::Num0))),
     (Cmd::Settings, "Settings", Some((CTRL, Key::Comma))),
+    (Cmd::Sync, "Sync notes with other devices", None),
     (Cmd::OpenVault, "Open another folder", None),
 ];
 
@@ -282,6 +284,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::DarkPages => "invert night paper",
         Cmd::Larger | Cmd::Smaller | Cmd::UsualSize => "zoom scale interface",
         Cmd::Settings => "preferences options configuration keys shortcuts",
+        Cmd::Sync => "server connect share cloud computer",
         Cmd::OpenVault => "vault switch change",
         _ => "",
     }

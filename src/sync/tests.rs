@@ -3,12 +3,14 @@
 use super::client::{Client, News, Question, Reply};
 use super::key::Key;
 use super::link::Link;
+use super::run::{State, Syncing};
 use super::server::Server;
 use super::shelf::tests::Place;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -62,7 +64,8 @@ impl Host {
     }
 
     fn known_device(&self, place: Place) -> Device {
-        let client = Client::open(&place, &place.state(), self.link(), true).unwrap();
+        let stop = Arc::default();
+        let client = Client::open(&place, &place.state(), self.link(), true, stop).unwrap();
         Device { place, client }
     }
 }
@@ -86,7 +89,8 @@ impl Device {
 
     /// As if Flint was started again, without having had the time to write anything down.
     fn again(&self, link: &Link) -> Client {
-        Client::open(&self.place, &self.place.state(), link.clone(), true).unwrap()
+        let stop = Arc::default();
+        Client::open(&self.place, &self.place.state(), link.clone(), true, stop).unwrap()
     }
 
     fn sync(&mut self) -> News {
@@ -710,4 +714,82 @@ fn all_at_once(seed: u64) {
 #[test]
 fn everybody_can_write_at_the_same_time() {
     many(4, all_at_once);
+}
+
+/// Waits until something is true.
+fn until(what: &str, f: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !f() {
+        assert!(start.elapsed() < Duration::from_secs(15), "this does not happen: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn background(place: &Place, host: &Host) -> Syncing {
+    Syncing::start(place, &place.state(), host.link(), true, || {})
+}
+
+#[test]
+fn folders_stay_the_same_in_the_background() {
+    let host = Host::new("run");
+    let (a, b) = (Place::new("run-a"), Place::new("run-b"));
+    a.write("A.md", "a\n");
+    let (sync_a, sync_b) = (background(&a, &host), background(&b, &host));
+    until("the first note arrives", || b.join("A.md").exists());
+    // Without looking at the clock: both wait for changes, here and on the server.
+    b.write("A.md", "a\nb\n");
+    until("a change arrives", || a.read("A.md") == "a\nb\n");
+    fs::create_dir(a.join("Dir")).unwrap();
+    a.write("Dir/B.md", "b");
+    until("a note in a new folder arrives", || b.join("Dir/B.md").exists());
+    a.write("Dir/C.md", "c");
+    until("another note there arrives", || b.join("Dir/C.md").exists());
+    fs::rename(a.join("Dir/B.md"), a.join("Moved.md")).unwrap();
+    until("the new name arrives", || b.join("Moved.md").exists() && !b.join("Dir/B.md").exists());
+    until("it calms down", || sync_b.status().state == State::Done);
+    let news = sync_b.news().unwrap();
+    assert_eq!(news.moved, [("Dir/B.md".into(), "Moved.md".into())]);
+    assert!(news.received >= 3 && sync_a.status().problems.is_empty());
+    // The server goes away for a while.
+    let port = host.server.port;
+    let Host { place, key, server } = host;
+    drop(server);
+    let offline = |s: &Syncing| matches!(s.status().state, State::Trouble(_));
+    until("both notice", || offline(&sync_a) && offline(&sync_b));
+    a.write("A.md", "a\nb\nlater\n");
+    let host = Host { server: Host::start(&place, &key, port), place, key };
+    until("they go on", || b.read("A.md") == "a\nb\nlater\n");
+    // Whoever closes Flint does not have to wait for anything.
+    a.write("Last.md", "x");
+    sync_a.close(Duration::from_secs(5));
+    assert_eq!(host.place.read("Last.md"), "x");
+    drop(sync_b);
+    assert!(host.server.devices().len() <= 1);
+}
+
+#[test]
+fn one_flint_at_a_time_takes_care_of_a_folder() {
+    let host = Host::new("claim");
+    host.place.write("There.md", "x");
+    let host = Host { server: Host::start(&host.place, &host.key, 0), ..host };
+    let a = Place::new("claim-a");
+    a.write("Here.md", "y");
+    let first = background(&a, &host);
+    until("it asks", || first.status().ask.is_some());
+    let second = background(&a, &host);
+    until("the other one waits", || second.status().state == State::Elsewhere);
+    assert_eq!(a.all().len(), 1);
+    first.answer(Reply::Go);
+    until("both folders are the same", || a.all().len() == 2 && host.place.all().len() == 2);
+    drop(first);
+    a.write("New.md", "z");
+    until("the other one goes on", || host.place.join("New.md").exists());
+    let start = Instant::now();
+    drop(second);
+    assert!(start.elapsed() < Duration::from_secs(1));
+    // A key that is wrong is no reason to do anything.
+    let link = Link::new(&host.link().address, &Key::random().unwrap().to_string()).unwrap();
+    let wrong = Syncing::start(&a, &a.state(), link, true, || {});
+    let why = State::Trouble("The server does not accept this key".into());
+    until("the key is refused", || wrong.status().state == why);
 }

@@ -20,6 +20,7 @@ use crate::render::{Action, Dest, is_attachment};
 use crate::scheme::Scheme;
 use crate::spell::{Found, Spelling};
 use crate::start::{Start, home, straight};
+use crate::sync::Syncing;
 use crate::system;
 use crate::tasks::Ticking;
 use crate::theme::{self, Palette};
@@ -40,6 +41,7 @@ use crate::ui::{
     month,
     paper::Quotes,
     pick::Picks,
+    sync::Sharing,
     tasks::Tasks,
 };
 use crate::vault::{Vault, is_note, name, stem};
@@ -50,7 +52,7 @@ use eframe::egui::{self, Event, Key, Modifiers, PointerButton, ViewportCommand};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 const RESCAN: Duration = Duration::from_secs(2);
@@ -165,6 +167,10 @@ pub struct App {
     watch: Option<(PathBuf, Option<Watch>)>,
     /// Off in tests, which want to know when files are looked at.
     pub watching: bool,
+    /// Keeps the vault the same on several devices.
+    pub sharing: Sharing,
+    /// Where syncing goes when the window closes, to end after that.
+    pub leaves: Arc<Mutex<Option<Syncing>>>,
     /// The file dialog that is open.
     picker: Option<mpsc::Receiver<Outcome>>,
     /// What goes on in the background.
@@ -197,6 +203,10 @@ pub enum Offer {
     Unlearn(String),
     /// Opens a page in the browser.
     Open(PathBuf),
+    /// Opens a note or another file of the vault.
+    File(PathBuf),
+    /// Shows how syncing goes.
+    Sync,
 }
 
 /// What came out of something that took a while. There is nothing if a dialog was cancelled.
@@ -288,6 +298,8 @@ impl App {
             scanned: Instant::now(),
             watch: None,
             watching: !cfg!(test),
+            sharing: Sharing::default(),
+            leaves: Arc::default(),
             picker: None,
             jobs: Vec::new(),
         };
@@ -393,6 +405,7 @@ impl App {
         self.follow_scheme(ctx);
         self.spelling.update();
         self.now = ctx.input(|i| i.time);
+        self.keep_synced(ctx);
         if let Some(wait) = self.save_due() {
             ctx.request_repaint_after(wait);
         }
@@ -409,6 +422,7 @@ impl App {
         for outcome in done {
             match outcome {
                 Outcome::Folder(Some(path)) => self.open_vault(&path),
+                Outcome::Folder(None) => self.sharing.wanted = false,
                 Outcome::Files(Some(paths)) => self.attach_files(&paths),
                 other => self.shared(other),
             }
@@ -1174,6 +1188,7 @@ impl App {
             Cmd::Palette => self.show(Overlay::Commands),
             Cmd::Template => self.show(Overlay::Templates),
             Cmd::Settings => self.show(Overlay::Settings),
+            Cmd::Sync => self.sync_now(),
             Cmd::Larger | Cmd::Smaller | Cmd::UsualSize => {
                 let percent = (self.config.zoom * 100.0).round() as i32;
                 self.config.zoom = match cmd {

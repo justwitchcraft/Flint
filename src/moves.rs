@@ -2,7 +2,7 @@
 
 use crate::md::Link;
 use crate::names::{Names, is_relative, relative};
-use crate::vault::{Vault, safe, stem, write_atomic};
+use crate::vault::{Vault, alone, safe, stem, write_atomic};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -128,6 +128,9 @@ impl Vault {
     pub fn relocate(&mut self, from: &Path, to: &Path) -> io::Result<Change> {
         safe(from)?;
         safe(to)?;
+        let _alone = alone();
+        // Syncing may have changed a note a moment ago.
+        self.refresh()?;
         let inside = to.starts_with(from) && to != from;
         if inside {
             return Err(io::Error::other("A folder cannot be moved into itself"));
@@ -185,15 +188,17 @@ impl Vault {
         Ok(missing)
     }
 
-    /// Writes texts and returns the ones that worked, so that the others are not taken back.
+    /// Writes texts and returns the ones that worked, so that the others are not taken back. Notes
+    /// that are different on disk by now are left alone.
     pub fn write_texts(&self, texts: Vec<Text>) -> Vec<Text> {
-        let written = |t: &Text| write_atomic(&self.abs(&t.path), &t.after).is_ok();
+        let same = |t: &Text| fs::read_to_string(self.abs(&t.path)).is_ok_and(|n| n == t.before);
+        let written = |t: &Text| same(t) && write_atomic(&self.abs(&t.path), &t.after).is_ok();
         texts.into_iter().filter(written).collect()
     }
 
-    /// Changes several notes at once. Those that are different on disk by now are left alone.
-    pub fn rewrite(&mut self, mut texts: Vec<Text>) -> io::Result<Change> {
-        texts.retain(|t| fs::read_to_string(self.abs(&t.path)).is_ok_and(|now| now == t.before));
+    /// Changes several notes at once.
+    pub fn rewrite(&mut self, texts: Vec<Text>) -> io::Result<Change> {
+        let _alone = alone();
         let texts = self.write_texts(texts);
         self.refresh()?;
         Ok(Change::Edit(texts))
@@ -201,6 +206,11 @@ impl Vault {
 
     /// Moves a note, file or folder to `.trash` inside the vault. Nothing is deleted for good.
     pub fn trash(&mut self, path: &Path) -> io::Result<Change> {
+        let _alone = alone();
+        self.throw(path)
+    }
+
+    fn throw(&mut self, path: &Path) -> io::Result<Change> {
         safe(path)?;
         fs::create_dir_all(self.root.join(".trash"))?;
         let kept = trash_place(&self.root, path);
@@ -212,6 +222,7 @@ impl Vault {
     /// Takes a change back. Texts that were changed again since then stay as they are, and the
     /// number of those is returned.
     pub fn undo(&mut self, change: &Change) -> io::Result<usize> {
+        let _alone = alone();
         let texts: Vec<Text> = match change {
             Change::Move { from, to, texts, made } => {
                 let lower = |p: &Path| p.to_string_lossy().to_lowercase();
@@ -239,7 +250,7 @@ impl Vault {
                 if fs::read_to_string(self.abs(path)).is_ok_and(|now| now == *text) {
                     fs::remove_file(self.abs(path))?;
                 } else {
-                    self.trash(path)?;
+                    self.throw(path)?;
                 }
                 made.iter().for_each(|dir| _ = fs::remove_dir(self.abs(dir)));
                 texts.clone()

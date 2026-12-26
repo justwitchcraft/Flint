@@ -13,8 +13,11 @@ mod shelf;
 mod tests;
 mod wire;
 
-pub use cli::{connect, disconnect, like_a_key, serve, sync};
+pub use cli::{connect, disconnect, explained, like_a_key, own_place, serve, sync};
+pub use client::{News, Question, Reply, try_link};
 #[cfg(test)]
 pub use key::Key;
 pub use link::Link;
+pub use run::{State, Status, Syncing};
+pub use server::{Server, own_key};
 pub use wire::PORT;

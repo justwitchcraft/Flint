@@ -27,6 +27,7 @@ Both work on the same plain folder of Markdown files. Open your vault in Flint, 
 <sub>Measured in December 2026 with the same example notes, fresh settings and no plugins: Obsidian 1.16.2 with Electron 43 as packaged by Arch Linux, on a computer with 4 cores. Start is the median of three. Memory is that of all processes together, without the memory of the graphics card.</sub>
 
 - **It is there at once.** Flint is one native program without a web browser inside.
+- **Your own server for notes.** Any computer with Flint can keep a folder the same on all your others, encrypted on the way, without an account or a subscription. What two devices write into one note is joined.
 - **Planning without plugins.** One page has the tasks of all notes, with due dates and tasks that come back, and a calendar leads to daily notes.
 - **PDF files beside your notes.** One shortcut quotes selected text with a link to its page, and what you quoted is marked in the file.
 - **Replace in all notes,** with a preview of every change and a way back.
@@ -59,6 +60,7 @@ Stay with Obsidian if you need a phone app, community plugins, Canvas or Bases, 
 - **Tasks:** one page with the tasks of all notes, by date or by note, with due dates (`@friday`) and tasks that come back (`@every 2 weeks`), in the notation of the Tasks plugin for Obsidian
 - **Export:** a note as one web page with everything inside, as PDF, or copied with its formatting for mails and documents
 - **Quick capture:** a small window for a key of your desktop, and commands for the terminal, that write into today's note
+- **Sync:** the same notes on several computers, through a server of your own, with or without a window
 - **Days:** daily notes with a calendar that shows previews, and arrows from one day to the next
 
 ## Install
@@ -90,6 +92,18 @@ A new daily note begins with its template, as in the app.
 ```kdl
 Mod+N { spawn-sh "~/.local/bin/flint capture"; }
 ```
+
+## Notes on several devices
+
+One computer is the server, and the others keep a folder the same as the one there. In the settings (Ctrl+,) under *Sync*, let one be the server, and type the address and the key it shows into the other. Or in the terminal, where the server needs no screen:
+
+```sh
+flint serve ~/notes                    # on the server, shows its address and key
+flint connect 192.168.1.20 ~/notes     # on another computer, asks for the key
+flint sync                             # sends and receives now
+```
+
+[Notes on several devices](docs/Sync.md) explains how to start the server along with the computer, what happens when two devices change the same note, and how everything is protected.
 
 ## Spelling
 
@@ -139,13 +153,13 @@ Click a link to follow it. Ctrl+click opens it in a new tab.
 - Deleted notes move to `.trash` inside the folder and can be put back. Deleting, moving and renaming can be undone.
 - Older versions of notes are kept in `~/.local/state/flint`, as plain Markdown files. Turn this off in the settings if you do not want copies there. Deleting a note for good removes its versions too.
 - Flint never writes to `.obsidian`. Its settings are in `~/.config/flint/config.json`, and what was open in a folder is in `~/.local/state/flint`.
-- Opening a note never loads anything from the internet. Remote images appear as links.
+- Opening a note never loads anything from the internet. Remote images appear as links. Flint only connects to a server that you have set up yourself.
 
 ## Not supported
 
 Background blur depends on the desktop. It works where `ext-background-effect` or the KDE blur protocol is available, such as niri 26.04 and Plasma.
 
-There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
+There are no plugins, canvas, bases or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
 
 ## Development
 

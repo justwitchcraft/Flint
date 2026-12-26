@@ -12,9 +12,10 @@ use eframe::egui::{
     Context, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, pos2, vec2,
 };
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 type Ui = Harness<'static, App>;
 
@@ -3360,4 +3361,156 @@ fn text_is_found_in_pdf_files() {
     h.run_steps(3);
     let shown = h.state().tab().unwrap().reader.count();
     assert!(shown.0 == 9 && shown.1 >= Some(7), "{shown:?}");
+}
+
+/// Draws until something is true, because syncing happens in the background.
+fn until(h: &mut Ui, what: &str, f: impl Fn(&mut Ui) -> bool) {
+    let start = Instant::now();
+    while !f(h) {
+        assert!(start.elapsed() < Duration::from_secs(20), "this does not happen: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+        h.state_mut().rescan();
+        h.run_steps(1);
+    }
+}
+
+/// Replaces what is in a field. An empty one is found by its hint.
+fn type_into(h: &mut Ui, old: &str, text: &str) {
+    let field = |n: &egui_kittest::kittest::AccessKitNode<'_>| {
+        n.placeholder() == Some(old)
+            || n.role() == Role::TextInput && n.value().is_some_and(|v| v == old)
+    };
+    h.get(By::new().predicate(field)).focus();
+    h.run_steps(2);
+    key(h, CTRL, Key::A);
+    h.event(Event::Paste(text.to_owned()));
+    h.run_steps(2);
+}
+
+#[test]
+fn two_devices_keep_a_folder_the_same() {
+    let files = [("Garden.md", "# Garden\n\n- [ ] Beans\n- [ ] Soil\n"), ("Plan.md", "One\n")];
+    let (a, mut one) = harness("sync-a", &files, Look::Live);
+    let (b, mut two) = harness("sync-b", &[("Here.md", "Only here\n")], Look::Live);
+    // The first one becomes the server.
+    let ctx = one.ctx.clone();
+    one.state_mut().run(Cmd::Sync, &ctx);
+    one.run_steps(4);
+    shot(&mut one, "sync-setup");
+    one.get_by_role_and_label(Role::CheckBox, "Let this computer be the server").click();
+    one.run_steps(4);
+    let (port, secret) = {
+        let server = one.state().sharing.server();
+        server.count();
+        (server.port, server.key().to_string())
+    };
+    assert!(one.query_by_label(&secret).is_some(), "the key is shown");
+    shot(&mut one, "sync-server");
+    // The second one connects to it, after a mistake.
+    let ctx = two.ctx.clone();
+    two.state_mut().run(Cmd::Sync, &ctx);
+    two.run_steps(4);
+    type_into(&mut two, "192.168.1.20", &format!("127.0.0.1:{port}"));
+    let wrong = secret[..secret.len() - 1].to_owned() + "*";
+    type_into(&mut two, "ABCD-EFGH-\u{2026}", &wrong);
+    two.get_by_label("Connect").click();
+    two.run_steps(4);
+    shot(&mut two, "sync-wrong");
+    type_into(&mut two, &wrong, &secret);
+    two.get_by_label("Connect").click();
+    until(&mut two, "it asks", |h| h.query_by_label("Join both folders").is_some());
+    shot(&mut two, "sync-question");
+    assert!(!b.0.join("Notes/Plan.md").exists());
+    two.get_by_label("Join both folders").click();
+    until(&mut two, "notes arrive", |_| b.0.join("Notes/Plan.md").exists());
+    until(&mut two, "it calms down", |h| h.query_all_by_label("In sync").count() == 2);
+    shot(&mut two, "sync-done");
+    assert_eq!(read(&a, "Here.md"), "Only here\n");
+    for h in [&mut one, &mut two] {
+        key(h, Modifiers::NONE, Key::Escape);
+        assert!(h.state_mut().open_note(Path::new("Garden.md"), To::NewTab));
+        h.run_steps(3);
+    }
+    // What is written on one device appears in the text on the other.
+    one.state_mut().front().unwrap().1.touch();
+    typed(&mut one, "My ");
+    assert!(one.state_mut().save_all());
+    until(&mut two, "the text changes", |h| text(h).starts_with("My # Garden"));
+    // Both write at the same time, and neither has saved yet.
+    let end = |h: &mut Ui| {
+        let (tab, file) = h.state_mut().front().unwrap();
+        let at = file.doc.text().len();
+        tab.view.select(&file.doc, at..at);
+        h.state_mut().focus_editor = true;
+        h.run_steps(2);
+    };
+    end(&mut two);
+    typed(&mut two, "- [ ] Corn");
+    typed(&mut one, "own ");
+    assert!(one.state_mut().save_all() && two.state_mut().save_all());
+    let both = |t: &str| t.starts_with("My own # Garden") && t.ends_with("- [ ] Soil\n- [ ] Corn");
+    until(&mut one, "both changes are here", |h| both(&text(h)));
+    until(&mut two, "both changes are there", |h| both(&text(h)));
+    assert_eq!(read(&a, "Garden.md"), read(&b, "Garden.md"));
+    // A new name follows to the tab, also if something was not saved yet.
+    end(&mut two);
+    typed(&mut two, " and peas");
+    one.state_mut().rename(Path::new("Garden.md"), "Field.md");
+    until(&mut two, "the name changes", |h| current(h) == "Field.md");
+    assert!(two.state_mut().save_all());
+    until(&mut one, "the rest follows", |h| text(h).ends_with("- [ ] Corn and peas"));
+    assert!(!b.0.join("Notes/Garden.md").exists() && !a.0.join("Notes/Garden.md").exists());
+    // What is deleted there can be found in the trash here.
+    one.state_mut().trash(Path::new("Plan.md"));
+    until(&mut two, "it is in the trash", |h| !h.state().trashed.is_empty());
+    let (kept, before, _) = two.state().trashed[0].clone();
+    assert_eq!((kept, before), (".trash/Plan.md".into(), "Plan.md".into()));
+    // Without a connection everything stays.
+    two.state_mut().run(Cmd::Settings, &ctx);
+    two.run_steps(4);
+    two.get_by_label("Disconnect").click();
+    two.run_steps(4);
+    assert!(two.query_by_label("Connect").is_some());
+    typed(&mut one, "x");
+    assert!(one.state_mut().save_all() && b.0.join("Notes/Field.md").exists());
+}
+
+#[test]
+fn two_versions_of_a_note_can_be_opened() {
+    let (a, mut one) = harness("both-a", &[("A.md", "Water the beans\n")], Look::Live);
+    let (b, mut two) = harness("both-b", &[("B.md", "b\n")], Look::Live);
+    let ctx = one.ctx.clone();
+    one.state_mut().show_sync();
+    one.run_steps(3);
+    one.get_by_role_and_label(Role::CheckBox, "Let this computer be the server").click();
+    one.run_steps(3);
+    let server = one.state().sharing.server();
+    server.count();
+    let link =
+        crate::sync::Link::new(&format!("127.0.0.1:{}", server.port), &server.key().to_string());
+    link.unwrap().save(&two.state().state_dir().unwrap()).unwrap();
+    // It is connected from the start, as after a restart.
+    two.state_mut().sharing = Default::default();
+    until(&mut two, "it asks", |h| h.query_by_label("Show").is_some());
+    two.get_by_label("Show").click();
+    until(&mut two, "it shows more", |h| h.query_by_label("Join both folders").is_some());
+    two.get_by_label("Join both folders").click();
+    until(&mut two, "both are the same", |_| {
+        b.0.join("Notes/A.md").exists() && a.0.join("Notes/B.md").exists()
+    });
+    key(&mut two, Modifiers::NONE, Key::Escape);
+    // Both change the same words.
+    fs::write(a.0.join("Notes/A.md"), "Water the peas\n").unwrap();
+    fs::write(b.0.join("Notes/A.md"), "Water the corn\n").unwrap();
+    let copy = "Notes/A (other version).md";
+    until(&mut two, "there are two notes", |h| {
+        b.0.join(copy).exists() && h.query_by_label("Open").is_some()
+    });
+    shot(&mut two, "sync-two");
+    two.get_by_label("Open").click();
+    two.run_steps(4);
+    assert_eq!(current(&two), "A (other version).md");
+    until(&mut one, "the other one has both as well", |_| a.0.join(copy).exists());
+    one.state_mut().run(Cmd::Settings, &ctx);
+    shot(&mut one, "sync-connected");
 }

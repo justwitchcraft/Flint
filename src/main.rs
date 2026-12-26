@@ -58,6 +58,8 @@ use start::{Ask, How, Share, Start};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The smallest size of the window.
 const LEAST: [f32; 2] = [420.0, 380.0];
@@ -93,15 +95,24 @@ fn main() -> eframe::Result {
         .with_maximized(config.maximized)
         .with_min_inner_size(LEAST);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native(
+    let last = Arc::new(Mutex::new(None));
+    let left = last.clone();
+    let result = eframe::run_native(
         "flint",
         options,
         Box::new(move |cc| {
             let mut app = App::new(&cc.egui_ctx, config, paths);
+            app.leaves = left;
             app.begin(start);
             Ok(Box::new(app))
         }),
-    )
+    );
+    // The window is gone, so nobody has to wait while the last changes go to the server.
+    let sync = last.lock().ok().and_then(|mut l| l.take());
+    if let Some(sync) = sync {
+        sync.close(Duration::from_secs(5));
+    }
+    result
 }
 
 /// Offers a folder to other devices, or keeps it the same as the one of a server.

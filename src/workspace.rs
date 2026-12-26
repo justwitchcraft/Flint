@@ -15,7 +15,7 @@ use crate::ui::files::{Order, Tree};
 use crate::ui::paper::Reader;
 use crate::ui::search::Search;
 use crate::ui::tags::Tags;
-use crate::vault::{Vault, name, stem};
+use crate::vault::{Vault, alone, name, stem};
 use chrono::{DateTime, Utc};
 use eframe::egui::Id;
 use serde::{Deserialize, Serialize};
@@ -571,6 +571,9 @@ impl App {
 
     /// Writes a note if needed. Returns false if its text could not be saved.
     pub fn save(&mut self, path: &Path) -> bool {
+        // Syncing must not change the file from here on, and may have given it another name.
+        let mut renamed = alone();
+        let path = &self.follow_sync(&mut renamed, path);
         let (Some(file), Some(vault)) = (self.files.get_mut(path), self.vault.as_mut()) else {
             return true;
         };
@@ -629,10 +632,19 @@ impl App {
     }
 
     pub fn save_all(&mut self) -> bool {
-        // Try every note, even after one fails.
-        let paths: Vec<PathBuf> = self.files.keys().cloned().collect();
-        let failed = paths.iter().filter(|p| !self.save(p)).count();
-        failed == 0
+        // Names may change while this goes on, so look whether all of them were found.
+        for _ in 0..3 {
+            let dirty = self.files.iter().filter(|(_, f)| f.dirty() || f.edited.is_some());
+            let paths: Vec<PathBuf> = dirty.map(|(p, _)| p.clone()).collect();
+            // Try every note, even after one fails.
+            if paths.iter().filter(|p| !self.save(p)).count() > 0 {
+                return false;
+            }
+            if paths.is_empty() {
+                break;
+            }
+        }
+        true
     }
 
     /// Saves what is due. Returns how long to wait until something may be due again.

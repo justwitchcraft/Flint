@@ -32,10 +32,11 @@
 - A small map at the foot of the right panel shows what the open note is connected with. A click on it leads there, and the map follows.
 - Notes and pictures that other programs add, change or delete appear at once. Folders are watched instead of being read every two seconds, which also makes large ones smoother.
 - If another program changes a note while you write in it, both changes are joined, down to single words and also in lines next to each other. The cursor stays where it is. Only if both changed the same words is there a second note with the other version.
-- The same notes on several devices: `flint serve` offers a folder on one computer, and `flint connect` keeps a folder on another one the same. Everything is encrypted on the way, and nobody gets in without the key.
+- The same notes on several devices: one computer is the server, and the others keep a folder the same as the one there. Turn it on under Sync in the settings, or run `flint serve` on a computer without a screen. Everything is encrypted on the way, and nobody gets in without the key.
+- Changes from other devices appear in the note you are looking at, also while you write. Tabs follow notes that got another name there, and a cloud below the file tree shows how it goes.
 - What two devices write into the same note is joined as well. Only if both changed the same words are there two notes. Changing a note counts more than deleting it, versions that were replaced are kept, and deleted files are in the trash.
 - If many files are gone at once, Flint asks before it removes them on other devices too.
-- `flint sync` sends and receives what is new, and what `flint add` writes goes to the server on its own.
+- `flint connect`, `flint sync` and `flint disconnect` do the same in the terminal, and what `flint add` writes goes to the server on its own.
 - Older versions of every note, with the changes marked line by line and word by word. Any of them can be restored. They are kept on this computer outside of the vault, get fewer as they get older, and can be turned off.
 - A trash that shows what was deleted and when, puts things back where they were, and is the only place that deletes for good.
 - Moving, renaming and deleting can be taken back, so nothing asks for confirmation any more. An Undo button appears for a moment, and the command list has it too.

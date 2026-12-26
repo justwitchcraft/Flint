@@ -4,6 +4,7 @@
 use super::base::Base;
 use super::link::Link;
 use super::plan::{Moved, Plan};
+use super::run::Stop;
 use super::shelf::{Draft, Entry, Found, Shelf, Sum, Unclear, draft, settle};
 use super::wire::{Answer, Ask, Gift, Line, PATIENCE, Refusal, address};
 use crate::merge::{merge, whole};
@@ -12,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How much is sent in one go: so many files, or so many bytes. A larger file goes alone.
@@ -63,6 +65,12 @@ impl News {
         }
     }
 
+    /// Whether something was done.
+    pub fn anything(&self) -> bool {
+        let lists = self.moved.len() + self.trashed.len() + self.doubled.len();
+        self.received + self.sent + self.joined + self.removed + lists > 0
+    }
+
     pub fn add(&mut self, more: Self) {
         self.received += more.received;
         self.sent += more.sent;
@@ -100,10 +108,15 @@ pub struct Client {
     /// The start of the server that this is from, and how many changes were heard of.
     run: u64,
     seq: u64,
+    /// The folders that were there the last time.
+    pub folders: Vec<PathBuf>,
     news: News,
     asked: Option<Question>,
     met: bool,
     parting: bool,
+    /// Nothing was compared before.
+    fresh: bool,
+    stop: Arc<Stop>,
 }
 
 pub fn odd() -> io::Error {
@@ -126,6 +139,11 @@ pub fn call(link: &Link, device: &str) -> io::Result<(Line, u64, String)> {
     }
 }
 
+/// Finds out whether a server can be reached and accepts the key.
+pub fn try_link(link: &Link) -> io::Result<()> {
+    call(link, &device()).map(drop)
+}
+
 /// The name of this computer.
 pub fn device() -> String {
     gethostname::gethostname().to_string_lossy().into_owned()
@@ -134,7 +152,13 @@ pub fn device() -> String {
 impl Client {
     /// `state` is where Flint keeps things about the folder. With `history`, replaced versions of
     /// notes go there as well.
-    pub fn open(root: &Path, state: &Path, link: Link, history: bool) -> io::Result<Self> {
+    pub fn open(
+        root: &Path,
+        state: &Path,
+        link: Link,
+        history: bool,
+        stop: Arc<Stop>,
+    ) -> io::Result<Self> {
         let dir = state.join("sync");
         let older = history.then(|| state.to_owned());
         Ok(Self {
@@ -148,16 +172,29 @@ impl Client {
             unclear: Unclear::default(),
             run: 0,
             seq: 0,
+            folders: Vec::new(),
             news: News::default(),
             asked: None,
             met: false,
             parting: false,
+            fresh: true,
+            stop,
         })
     }
 
     /// Writes down what makes the next start faster.
     pub fn remember(&self) {
         self.shelf.remember();
+    }
+
+    /// Tells once that this was the first time.
+    pub fn fresh(&mut self) -> bool {
+        std::mem::take(&mut self.fresh)
+    }
+
+    /// The start of the server, and how many of its changes are known.
+    pub fn known(&self) -> (u64, u64) {
+        (self.run, self.seq)
     }
 
     /// What was done since this was asked the last time, also if something went wrong after that.
@@ -167,11 +204,15 @@ impl Client {
 
     /// Uses the line that is open, or opens one. After an error it is not used again.
     fn talk<T>(&mut self, f: impl FnOnce(&mut Line) -> io::Result<T>) -> io::Result<T> {
+        if self.stop.stopped() {
+            return Err(ErrorKind::Interrupted.into());
+        }
         let fresh = self.used.elapsed().is_ok_and(|e| e < IDLE);
         let mut line = match self.line.take().filter(|_| fresh) {
             Some(line) => line,
             None => {
                 let (line, run, _) = call(&self.link, &self.device)?;
+                self.stop.watch(0, &line)?;
                 if run != self.run {
                     (self.run, self.seq) = (run, 0);
                 }
@@ -236,7 +277,8 @@ impl Client {
         news: &mut News,
     ) -> io::Result<Turn> {
         self.refresh()?;
-        let found = self.shelf.scan()?;
+        let mut found = self.shelf.scan()?;
+        self.folders = std::mem::take(&mut found.folders);
         let soon = found.unclear.busy() || self.unclear.busy();
         let mut turn = Turn { soon, ..Turn::default() };
         let own = found.unclear.problems().map(|(p, why)| (p.clone(), why.clone()));

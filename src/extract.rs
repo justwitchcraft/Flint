@@ -8,7 +8,7 @@ use crate::moves::{Change, Text, retarget};
 use crate::names;
 use crate::render::same_heading;
 use crate::tasks;
-use crate::vault::Vault;
+use crate::vault::{Vault, alone};
 use std::io;
 use std::ops::Range;
 use std::path::Path;
@@ -191,6 +191,7 @@ impl Vault {
     /// Makes a part of a note a new note next to it, with a link in its place. Links to headings
     /// and blocks in it follow. Also returns where the link ends.
     pub fn split_off(&mut self, path: &Path, part: &Part) -> io::Result<(Change, usize)> {
+        let _alone = alone();
         let gone = || io::Error::from(io::ErrorKind::NotFound);
         let before = self.notes.get(path).map(|n| n.text.clone()).ok_or_else(gone)?;
         let new = self.create(path.parent().unwrap_or(Path::new("")), &part.name, &part.text)?;

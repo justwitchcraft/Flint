@@ -1,7 +1,7 @@
 ---
 tags: [obsidian, flint, reference]
 ---
-**TLDR:** Flint covers everyday writing and linking. Keep Obsidian for plugins, canvas, bases, sync and mobile.
+**TLDR:** Flint covers everyday writing and linking. Keep Obsidian for plugins, canvas, bases and mobile.
 
 | Feature | Obsidian | Flint |
 |:--|:-:|:-:|
@@ -34,6 +34,7 @@ tags: [obsidian, flint, reference]
 | Replace in all notes | With a plugin | Yes, with a preview and undo |
 | PDF files | Read in a tab or in the note | Read in a tab with find and quotes, single pages in the note |
 | Audio and video | Played in the note | Opened in another application |
+| The same notes on several devices | A paid service, or tools made by others | A server of your own, for computers |
 | Canvas, bases, plugins, mobile | Yes | No |
 
 Flint never writes to `.obsidian/`. Deleted notes go to `.trash/` in the vault.

@@ -43,16 +43,18 @@ pub enum Part {
     Writing,
     Notes,
     Tasks,
+    Sync,
     Keys,
     About,
 }
 
-const PARTS: [(Part, &str, &str); 7] = [
+const PARTS: [(Part, &str, &str); 8] = [
     (Part::Look, icon::PAINT_BRUSH, "Appearance"),
     (Part::Text, icon::TEXT_AA, "Text"),
     (Part::Writing, icon::PENCIL_LINE, "Writing"),
     (Part::Notes, icon::FOLDER_SIMPLE, "Notes and folders"),
     (Part::Tasks, icon::CHECK_SQUARE, "Tasks and days"),
+    (Part::Sync, icon::CLOUD, "Sync"),
     (Part::Keys, icon::KEYBOARD, "Shortcuts"),
     (Part::About, icon::INFO, "About Flint"),
 ];
@@ -211,6 +213,7 @@ impl App {
                     Part::Writing => self.writing_part(ui),
                     Part::Notes => self.notes_part(ui),
                     Part::Tasks => self.tasks_part(ui),
+                    Part::Sync => self.sync_part(ui),
                     Part::Keys | Part::About => self.about_part(ui),
                 }
             });
@@ -599,8 +602,9 @@ impl App {
             ui.label(job(text, 12.5, 400.0, p.muted));
             ui.add_space(12.0);
         };
-        let kept = "Notes are files in your folder and nowhere else. Flint never writes to \
-                    .obsidian and never connects to the internet. Links open in your browser.";
+        let kept = "Notes are files in your folder. Flint never writes to .obsidian, and it only \
+                    connects to a server of your own, if you set one up under Sync. Links open in \
+                    your browser.";
         say(ui, "Your notes", kept);
         if let Some(path) = &self.paths.config {
             say(ui, "These settings", &path.to_string_lossy());

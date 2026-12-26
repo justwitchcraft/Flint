@@ -45,6 +45,8 @@ pub struct Config {
     pub dictionaries: Option<Vec<String>>,
     /// Keeps older versions of notes, outside of the vault.
     pub history: bool,
+    /// Folders that are offered to other devices while they are open.
+    pub served: Vec<PathBuf>,
     pub left: bool,
     pub right: bool,
     /// Widths of the panels at the left and right.
@@ -105,6 +107,7 @@ impl Default for Config {
             spelling: true,
             dictionaries: None,
             history: true,
+            served: Vec::new(),
             left: true,
             right: true,
             panels: [250.0, 240.0],

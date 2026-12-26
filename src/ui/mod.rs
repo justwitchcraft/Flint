@@ -19,6 +19,7 @@ pub mod search;
 pub mod settings;
 mod side;
 mod spelling;
+pub mod sync;
 pub mod tags;
 pub mod tasks;
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub use side::{Links, Outline};
 use crate::app::{App, Offer};
 use crate::system;
 use crate::theme;
+use crate::workspace::To;
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, CornerRadius, CursorIcon, Frame, Layout, Margin,
     Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, ViewportCommand, vec2,
@@ -93,6 +95,9 @@ impl eframe::App for App {
         self.save_all();
         self.write_session();
         self.save_config();
+        if let Ok(mut leaves) = self.leaves.lock() {
+            *leaves = self.sharing.syncing.take();
+        }
     }
 }
 
@@ -158,9 +163,17 @@ impl App {
                 let text = RichText::new("Open folder").color(p.page).size(15.0);
                 let button = Button::new(text).fill(p.accent).min_size(vec2(140.0, 36.0));
                 if ui.add(button).clicked() {
+                    self.sharing.wanted = false;
                     self.pick_folder(ui.ctx());
                 }
-                ui.add_space(16.0);
+                ui.add_space(4.0);
+                let text = RichText::new("Get notes from another device").color(p.muted);
+                let tip = "Choose a folder for them, and then the server they come from";
+                if ui.add(Button::new(text).frame(false)).on_hover_text(tip).clicked() {
+                    self.sharing.wanted = true;
+                    self.pick_folder(ui.ctx());
+                }
+                ui.add_space(12.0);
                 for r in self.config.recent.clone() {
                     let text = RichText::new(r.to_string_lossy()).color(p.muted);
                     if ui.add(Button::new(text).frame(false)).clicked() {
@@ -288,8 +301,11 @@ impl App {
                         ui.label(RichText::new(&toast.text).color(p.text));
                         if let Some(offer) = &toast.offer {
                             ui.add_space(6.0);
-                            let page = matches!(offer, Offer::Open(_));
-                            let label = if page { "Open" } else { "Undo" };
+                            let label = match offer {
+                                Offer::Undo | Offer::Unlearn(_) => "Undo",
+                                Offer::Open(_) | Offer::File(_) => "Open",
+                                Offer::Sync => "Show",
+                            };
                             let text = RichText::new(label).color(p.accent).strong();
                             if ui.add(Button::new(text).frame_when_inactive(false)).clicked() {
                                 taken = Some(offer.clone());
@@ -308,6 +324,16 @@ impl App {
             Some(Offer::Open(page)) => {
                 self.toast = None;
                 self.check("Could not open the page", system::browse(&page));
+            }
+            Some(Offer::File(path)) => {
+                self.toast = None;
+                // It may be too new for the list of notes.
+                self.rescan();
+                self.open_path(&path, To::NewTab);
+            }
+            Some(Offer::Sync) => {
+                self.toast = None;
+                self.show_sync();
             }
             None => {}
         }
