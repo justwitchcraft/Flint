@@ -14,6 +14,7 @@ mod graph;
 mod md;
 mod obsidian;
 mod render;
+mod search;
 mod system;
 mod theme;
 mod ui;

@@ -1,6 +1,6 @@
 //! Drives the real interface without a window.
 
-use crate::app::{App, Cmd, Overlay};
+use crate::app::{App, Cmd, Overlay, Side};
 use crate::config::{Config, Paths};
 use crate::edit::Look;
 use crate::render::{Action, Dest};
@@ -185,6 +185,65 @@ fn find_and_replace_in_a_note() {
 }
 
 #[test]
+fn search_leads_to_every_place_with_the_keyboard() {
+    let a = format!(
+        "---\ntags: [x]\n---\nfirst **rose**\n{}\n- [ ] a rose, a rose",
+        "line\n".repeat(200)
+    );
+    let files = [("A.md", a.as_str()), ("Rose.md", "about them"), ("d/B.md", "no flowers")];
+    let (d, mut h) = harness("search", &files, Look::Live);
+    let selected = |h: &mut Ui| {
+        let (tab, file) = h.state_mut().front().unwrap();
+        file.doc.text()[tab.view.sels[0].range()].to_owned()
+    };
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::F);
+    typed(&mut h, "rose");
+    let found = &h.state().search.list.found;
+    assert_eq!(found.iter().map(|f| f.count).collect::<Vec<_>>(), [0, 3], "names come first");
+    h.get_by_label("3 places in 2 notes");
+    h.get_by_label("first rose");
+    // The third row is the first place in the second note.
+    for _ in 0..3 {
+        key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    }
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!((current(&h).as_str(), selected(&mut h).as_str()), ("A.md", "rose"));
+    let view = |h: &Ui| {
+        let v = &h.state().tab().unwrap().view;
+        (v.current, v.matches.len())
+    };
+    assert_eq!(view(&h), (Some(0), 3), "all matches are marked in the note");
+    key(&mut h, Modifiers::NONE, Key::F3);
+    key(&mut h, Modifiers::NONE, Key::F3);
+    assert_eq!(view(&h), (Some(2), 3));
+    assert!(!h.state().find.open);
+    typed(&mut h, "tulip");
+    assert!(text(&mut h).ends_with("- [ ] a rose, a tulip"));
+    assert_eq!(view(&h).1, 0, "writing removes the marks");
+    // Results follow the text once it is saved.
+    assert!(h.state_mut().save_all());
+    h.state_mut().revision += 1;
+    h.run_steps(2);
+    assert_eq!(h.state().search.list.found[1].count, 2);
+    // Without a choice, Enter goes to the first place.
+    h.state_mut().run(Cmd::Search, &Context::default());
+    h.run_steps(2);
+    typed(&mut h, "file:rose");
+    key(&mut h, CTRL, Key::Enter);
+    assert_eq!((current(&h).as_str(), h.state().panes[0].tabs.len()), ("Rose.md", 2));
+    assert_eq!(h.state().search.history, ["file:rose", "rose"]);
+    h.state_mut().write_session();
+    h.state_mut().search.history.clear();
+    assert!(h.state_mut().read_session());
+    assert_eq!(h.state().search.history, ["file:rose", "rose"]);
+    // Notes can be folded, and queries that are not finished do no harm.
+    h.state_mut().search_for("/ro(/");
+    h.run_steps(2);
+    h.get_by_label("Incomplete expression");
+    assert_eq!(read(&d, "Rose.md"), "about them");
+}
+
+#[test]
 fn selected_text_stays_when_it_is_linked() {
     let table = "about beds\n\n| a | b |\n|---|---|\n| x | Beds |";
     let (d, mut h) = harness("link", &[("A.md", table), ("Garden beds.md", "")], Look::Live);
@@ -203,7 +262,8 @@ fn selected_text_stays_when_it_is_linked() {
     assert!(h.state_mut().save_all());
     assert!(read(&d, "A.md").contains("| [[Garden beds\\|Beds]] |"), "{}", read(&d, "A.md"));
     let vault = h.state().vault.as_ref().unwrap();
-    assert_eq!(vault.backlinks(Path::new("Garden beds.md")).len(), 2);
+    let linked = crate::search::backlinks(vault, Path::new("Garden beds.md"));
+    assert_eq!(linked[0].count, 2);
 }
 
 #[test]
@@ -443,7 +503,7 @@ fn formatting_keys_leave_other_fields_alone() {
     key(&mut h, CTRL | Modifiers::SHIFT, Key::F);
     typed(&mut h, "x");
     key(&mut h, CTRL, Key::B);
-    assert_eq!((text(&mut h).as_str(), h.state().search.as_str()), ("**word**", "x"));
+    assert_eq!((text(&mut h).as_str(), h.state().search.query.as_str()), ("**word**", "x"));
 }
 
 /// Presses and releases a mouse button `n` times.
@@ -650,35 +710,66 @@ fn daily_notes_follow_the_folders_set_in_obsidian() {
     assert_eq!(h.state().daily_path(day), Path::new("Mine/2026/02-03.md"));
 }
 
-/// Run with `cargo test --release large -- --ignored --nocapture` to measure frame times.
+/// Run with `cargo test large -- --ignored --nocapture` to see how long things take.
 #[test]
 #[ignore = "timing depends on the machine"]
 fn large_vault_timing() {
     let long =
         "Some **text** with a [[Note 7]] link, #tag and `code`.\n- [ ] task\n\n".repeat(3000);
     let mut files = vec![("Long.md".to_owned(), long)];
-    for i in 0..2000 {
-        files.push((format!("Note {i}.md"), format!("[[Note {}]] [[Note {}]]", i / 2, i / 7)));
+    let words = "Seeds, soil and *patience* make a garden; see also the shed. ".repeat(40);
+    for i in 0..10_000 {
+        let links = format!("[[Note {}]] [[Note {}]] #t{}", i / 2, i / 7, i % 50);
+        let text = format!("# Note {i}\n{links}\n\n{words}\n\n- [ ] water it\n{words}");
+        files.push((format!("{}/Note {i}.md", i % 100), text));
     }
     let refs: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let took = |name: &str, t: std::time::Instant| println!("{name}: {:?}", t.elapsed());
     let (_d, mut h) = harness("large", &refs, Look::Live);
+    let root = h.state().vault.as_ref().unwrap().root.clone();
+    let t = std::time::Instant::now();
+    h.state_mut().open_vault(&root);
+    took("open 10000 notes", t);
     let ctx = h.ctx.clone();
     let time = |h: &mut Ui, name: &str, f: &dyn Fn(&mut Ui)| {
         let t = std::time::Instant::now();
         (0..10).for_each(|_| f(h));
-        println!("{name}: {:?} per frame", t.elapsed() / 10);
+        println!("{name}: {:?} each", t.elapsed() / 10);
     };
-    time(&mut h, "200 KB note", &|h| h.run_steps(1));
+    h.state_mut().open_note(Path::new("Long.md"), To::NewTab);
+    time(&mut h, "frame of a 200 KB note", &|h| h.run_steps(1));
     time(&mut h, "typing in it", &|h| {
         h.event(Event::Text("a".into()));
         h.run_steps(1);
     });
-    h.state_mut().run(Cmd::Graph, &ctx);
+    let step = |h: &mut Ui, name: &str| {
+        let t = std::time::Instant::now();
+        h.run_steps(1);
+        took(name, t);
+    };
+    assert!(h.state_mut().save_all());
+    h.state_mut().revision += 1;
+    step(&mut h, "frame after a change");
+    for query in ["e", "patience", "garden shed", "\"note 77\"", "tag:t7", "line:(seeds shed)"] {
+        h.state_mut().search_for(query);
+        step(&mut h, &format!("search for {query}"));
+    }
+    h.state_mut().side = Side::Tags;
+    step(&mut h, "tags");
+    h.state_mut().side = Side::Files;
+    step(&mut h, "file tree");
+    h.state_mut().run(Cmd::QuickOpen, &ctx);
+    h.run_steps(1);
+    typed(&mut h, "note 9");
+    step(&mut h, "switcher");
+    h.key_press(Key::Escape);
     h.run_steps(2);
-    time(&mut h, "graph of 2000 notes", &|h| h.run_steps(1));
     let t = std::time::Instant::now();
     h.state_mut().rescan();
-    println!("rescan: {:?}", t.elapsed());
+    took("rescan", t);
+    h.state_mut().run(Cmd::Graph, &ctx);
+    step(&mut h, "graph opens");
+    time(&mut h, "graph", &|h| h.run_steps(1));
 }
 
 /// Writes screenshots when `FLINT_SHOTS` names a folder.
@@ -718,6 +809,13 @@ fn every_view_draws() {
     h.state_mut().run(Cmd::Replace, &ctx);
     shot(&mut h, "find");
     h.state_mut().close_find();
+    h.state_mut().search_for("note link");
+    h.run_steps(2);
+    shot(&mut h, "search");
+    h.state_mut().search_for("");
+    h.run_steps(2);
+    shot(&mut h, "search-help");
+    h.state_mut().side = Side::Files;
     h.state_mut().open_note(Path::new("Markdown tour.md"), To::NewTab);
     h.state_mut().run(Cmd::Split, &ctx);
     h.state_mut().run(Cmd::Source, &ctx);

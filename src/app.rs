@@ -11,8 +11,9 @@ use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::system;
 use crate::theme::{self, Palette};
+use crate::ui::search::{List, Search};
 use crate::ui::{Outline, complete::Complete, find::Find};
-use crate::vault::{Hit, Vault, stem};
+use crate::vault::{Vault, stem};
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
@@ -261,16 +262,14 @@ pub struct App {
     pub images: Images,
     pub side: Side,
     pub expanded: HashSet<PathBuf>,
-    pub search: String,
-    /// Results and the query and revision they were computed for.
-    pub hits: (String, u64, Vec<Hit>),
-    pub backlinks: (Option<PathBuf>, u64, Vec<Hit>),
+    pub search: Search,
+    /// Notes that link to a note, and the revision this was true for.
+    pub backlinks: (Option<PathBuf>, u64, List),
     pub outline: Outline,
     pub overlay: Option<Overlay>,
     pub query: String,
     pub selected: usize,
     pub focus_overlay: bool,
-    pub focus_search: bool,
     pub focus_editor: bool,
     /// Starts editing the title. All of it is selected if this holds true.
     pub focus_title: Option<bool>,
@@ -316,15 +315,13 @@ impl App {
             images: Images::default(),
             side: Side::Files,
             expanded: HashSet::new(),
-            search: String::new(),
-            hits: (String::new(), 0, Vec::new()),
-            backlinks: (None, 0, Vec::new()),
+            search: Search::default(),
+            backlinks: (None, 0, List::default()),
             outline: Outline::default(),
             overlay: None,
             query: String::new(),
             selected: 0,
             focus_overlay: false,
-            focus_search: false,
             focus_editor: false,
             focus_title: None,
             complete: Complete::default(),
@@ -455,11 +452,7 @@ impl App {
                     self.say("This kind of link is not supported");
                 }
             }
-            Action::Open { dest: Dest::Tag(tag), .. } => {
-                self.search = format!("#{tag}");
-                self.side = Side::Search;
-                self.config.left = true;
-            }
+            Action::Open { dest: Dest::Tag(tag), .. } => self.search_for(format!("#{tag}")),
             Action::Open { dest: Dest::Note { target, heading }, new_tab } => {
                 self.follow(&target, heading, if new_tab { To::NewTab } else { To::Here });
             }
@@ -862,7 +855,7 @@ impl App {
             Cmd::Search => {
                 self.config.left = true;
                 self.side = Side::Search;
-                self.focus_search = true;
+                self.search.focus = true;
             }
             Cmd::Find | Cmd::Replace => self.open_find(cmd == Cmd::Replace),
             Cmd::FindNext | Cmd::FindPrevious => self.find_next(cmd == Cmd::FindPrevious),

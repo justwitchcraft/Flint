@@ -8,7 +8,7 @@ use crate::graph::Kind;
 use crate::render::{Dest, same_heading};
 use crate::theme;
 use crate::vault::stem;
-use crate::workspace::{Page, To};
+use crate::workspace::{Page, Tab, To};
 use eframe::egui::{
     self, Align, Align2, CornerRadius, CursorIcon, DragAndDrop, FontId, Frame, Key, Label, Layout,
     Margin, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
@@ -499,8 +499,9 @@ impl App {
         if front {
             self.suggest(ui);
             let escape = |ui: &Ui| ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-            if self.find.open
-                && self.tab().is_some_and(|t| ui.memory(|m| m.has_focus(t.view.id)))
+            // Escape also takes away what a search pointed out.
+            let marked = |t: &Tab| self.find.open || !t.view.matches.is_empty();
+            if self.tab().is_some_and(|t| marked(t) && ui.memory(|m| m.has_focus(t.view.id)))
                 && escape(ui)
             {
                 self.close_find();
@@ -561,6 +562,9 @@ impl App {
         });
         let (down, name) = (title.down, title.name);
         if out.edited {
+            if !self.find.open {
+                tab.view.matches.clear();
+            }
             file.touch();
             // Suggestions follow the text in the next frame.
             ui.ctx().request_repaint();

@@ -22,7 +22,7 @@ Items are checked off in the commit that finishes them.
 ## 2. Finding things
 
 - [x] Find and replace in a note
-- [ ] Search with `tag:`, `path:`, quotes and `-`, ignoring accents, with highlighted matches
+- [x] Search with `tag:`, `path:`, quotes and `-`, ignoring accents, with highlighted matches
 - [ ] Replace across all notes, with a preview
 - [ ] One box to jump to notes, headings and commands, recent notes first
 - [ ] Previews when hovering over a link

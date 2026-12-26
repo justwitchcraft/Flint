@@ -16,7 +16,7 @@ tags: [obsidian, flint, reference]
 | Notes side by side | Rows and columns | Up to four columns |
 | Typeset math and diagrams | Yes | Shown as source |
 | Embedding a single paragraph (`#^id`) | Yes | Shows the whole note |
-| Search operators | Many | Words and `#tag` |
+| Search operators | Many | Nearly all of them |
 | PDF, audio and video | Shown in the note | Opened in another application |
 | Canvas, bases, plugins, mobile | Yes | No |
 

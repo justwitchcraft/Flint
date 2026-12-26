@@ -1,17 +1,15 @@
 //! The panels at both sides of the window.
 
-use super::{BAR, job};
+use super::{BAR, job, search::Mark};
 use crate::app::{App, Cmd, Overlay, Side};
 use crate::edit::{self, Heading};
+use crate::search;
 use crate::theme;
-use crate::vault::{self, Hit};
-use crate::workspace::To;
 use eframe::egui::{
-    Align, Button, CursorIcon, Frame, Label, Layout, Margin, Panel, Rect, RichText, ScrollArea,
-    Sense, TextEdit, TextFormat, Ui, containers::menu::MenuButton, vec2,
+    Align, Button, Frame, Layout, Margin, Panel, Rect, RichText, ScrollArea, TextFormat, Ui,
+    containers::menu::MenuButton, vec2,
 };
 use egui_phosphor::regular as icon;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// The top of a panel, which lines up with the tabs.
@@ -28,13 +26,13 @@ impl App {
                 app.config.left = false;
             }
             for (side, glyph, tip) in [
-                (Side::Files, icon::FOLDER_SIMPLE, "Files"),
-                (Side::Search, icon::MAGNIFYING_GLASS, "Search"),
-                (Side::Tags, icon::HASH, "Tags"),
+                (Side::Files, icon::FOLDER_SIMPLE, "Files".to_owned()),
+                (Side::Search, icon::MAGNIFYING_GLASS, super::search::tip()),
+                (Side::Tags, icon::HASH, "Tags".to_owned()),
             ] {
-                if app.icon_button(ui, glyph, tip, app.side == side).clicked() {
+                if app.icon_button(ui, glyph, &tip, app.side == side).clicked() {
                     app.side = side;
-                    app.focus_search = side == Side::Search;
+                    app.search.focus = side == Side::Search;
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -63,8 +61,7 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     for (tag, n) in tags {
                         if self.row(ui, icon::HASH, &format!("{tag}  {n}"), 0.0, false).clicked() {
-                            self.search = format!("#{tag}");
-                            self.side = Side::Search;
+                            self.search_for(format!("#{tag}"));
                         }
                     }
                 });
@@ -114,72 +111,6 @@ impl App {
         });
     }
 
-    fn search_panel(&mut self, ui: &mut Ui) {
-        let p = self.palette;
-        let edit = TextEdit::singleline(&mut self.search)
-            .hint_text("Search words or #tag")
-            .margin(Margin::symmetric(10, 7))
-            .desired_width(f32::INFINITY);
-        let r = ui.add(edit);
-        if std::mem::take(&mut self.focus_search) {
-            r.request_focus();
-        }
-        if let Some(v) = &self.vault
-            && (self.hits.0 != self.search || self.hits.1 != self.revision)
-        {
-            self.hits = (self.search.clone(), self.revision, v.search(&self.search, 200));
-        }
-        ui.add_space(4.0);
-        if self.hits.2.is_empty() && !self.search.trim().is_empty() {
-            ui.label(RichText::new("No matches").color(p.faint));
-        }
-        let hits = std::mem::take(&mut self.hits.2);
-        let picked = self.hit_list(ui, &hits);
-        self.hits.2 = hits;
-        self.pick_hit(ui, picked);
-    }
-
-    fn pick_hit(&mut self, ui: &Ui, picked: Option<(PathBuf, Option<Range<usize>>)>) {
-        let Some((path, at)) = picked else { return };
-        let to = To::click(ui.input(|i| i.modifiers.command));
-        match at {
-            Some(at) => self.open_hit(&path, at, to),
-            None => _ = self.open_note(&path, to),
-        }
-    }
-
-    /// Shows search results by note. Returns what was clicked: a note, or a place in it.
-    fn hit_list(&self, ui: &mut Ui, hits: &[Hit]) -> Option<(PathBuf, Option<Range<usize>>)> {
-        let p = &self.palette;
-        let mut picked = None;
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for (i, h) in hits.iter().enumerate() {
-                if i == 0 || hits[i - 1].path != h.path {
-                    let name = vault::stem(&h.path);
-                    if self.row(ui, icon::FILE_TEXT, &name, 0.0, false).clicked() {
-                        picked = Some((h.path.clone(), None));
-                    }
-                }
-                let line = h.text.trim_start_matches(['#', '-', '>', ' ']);
-                if line.is_empty() {
-                    continue;
-                }
-                let text = RichText::new(line).size(12.0).color(p.faint);
-                let frame =
-                    Frame::new().inner_margin(Margin { left: 29, right: 6, top: 0, bottom: 5 });
-                let r = frame.show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.add(Label::new(text).truncate().sense(Sense::click()))
-                });
-                if r.inner.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    picked = Some((h.path.clone(), Some(h.offset..h.offset)));
-                }
-            }
-        });
-        picked
-    }
-
     pub(super) fn right(&mut self, ui: &mut Ui) {
         let bar = top(ui);
         self.bar(ui, bar, |app, ui| {
@@ -198,16 +129,21 @@ impl App {
         self.outline(ui, &path);
         let Some(v) = &self.vault else { return };
         if self.backlinks.0.as_ref() != Some(&path) || self.backlinks.1 != self.revision {
-            self.backlinks = (Some(path.clone()), self.revision, v.backlinks(&path));
+            (self.backlinks.0, self.backlinks.1) = (Some(path.clone()), self.revision);
+            self.backlinks.2.set(search::backlinks(v, &path));
         }
-        let hits = std::mem::take(&mut self.backlinks.2);
-        self.heading(ui, &format!("Linked from ({})", hits.len()));
-        if hits.is_empty() {
+        let n = self.backlinks.2.found.len();
+        self.heading(ui, &format!("Linked from ({n})"));
+        if n == 0 {
             ui.label(RichText::new("No notes link here").size(12.5).color(self.palette.faint));
+            return;
         }
-        let picked = ui.push_id("backlinks", |ui| self.hit_list(ui, &hits)).inner;
-        self.backlinks.2 = hits;
-        self.pick_hit(ui, picked);
+        let Some(v) = &self.vault else { return };
+        let list = &mut self.backlinks.2;
+        let picked = ui.push_id("backlinks", |ui| list.show(ui, &self.palette, v, Mark::Link));
+        if let Some(pick) = picked.inner {
+            self.open_pick(pick);
+        }
     }
 
     /// Headings of a note. The one being read or written is marked.

@@ -18,7 +18,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Pictures and files:** paste a screenshot, drop a file, or drag a note into the text to link it
 - **Workspace:** notes side by side, tabs you can drag and pin, and everything reopens where you left it
 - **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
-- **Finding things:** quick open, search in all notes, tags and outline
+- **Finding things:** quick open, search in all notes with operators such as `tag:` and `line:`, find and replace, tags and outline
 - **At home in a vault:** daily notes, templates and attachments use the folders and date formats set in Obsidian
 - **Appearance:** light and dark themes, any accent color, adjustable window opacity and blur
 - **Writing:** type `/` for a menu of blocks, plus several cursors, folding, autosave, daily notes and templates
@@ -87,6 +87,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/buffer.rs` | Text with undo and several cursors |
 | `src/edit/` | The editor: blocks, inline formatting, layout, commands and input |
 | `src/render.rs` | Embedded notes and images |
+| `src/search.rs` | Search in all notes, its query language and snippets |
 | `src/system.rs` | Opening files with other applications |
 | `src/obsidian.rs`, `src/date.rs` | Folders and date formats set in Obsidian |
 | `src/find.rs` | Matching text, loosely or by regular expression |

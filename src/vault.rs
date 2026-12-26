@@ -33,13 +33,6 @@ pub struct Vault {
     by_name: HashMap<String, Vec<PathBuf>>,
 }
 
-pub struct Hit {
-    pub path: PathBuf,
-    pub line: usize,
-    pub offset: usize,
-    pub text: String,
-}
-
 pub fn stem(p: &Path) -> String {
     p.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
@@ -193,61 +186,10 @@ impl Vault {
             .cloned()
     }
 
-    /// Notes linking to `path`, with the line each link appears on.
-    pub fn backlinks(&self, path: &Path) -> Vec<Hit> {
-        let mut out = Vec::new();
-        for n in self.notes.values().filter(|n| n.path != path) {
-            for l in &n.info.links {
-                if self.resolve(&l.target, &n.path).as_deref() == Some(path) {
-                    out.push(hit(n, l.range.start));
-                }
-            }
-        }
-        out.dedup_by(|a, b| a.path == b.path && a.line == b.line);
-        out
-    }
-
     pub fn tags(&self) -> BTreeMap<String, usize> {
         let mut out = BTreeMap::new();
         for t in self.notes.values().flat_map(|n| &n.info.tags) {
             *out.entry(t.to_lowercase()).or_insert(0) += 1;
-        }
-        out
-    }
-
-    /// Case-insensitive search. Every word must appear in the note; `#tag` matches tags.
-    pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
-        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        let mut out = Vec::new();
-        if words.is_empty() {
-            return out;
-        }
-        for n in self.notes.values() {
-            let name = n.name().to_lowercase();
-            let all = words.iter().all(|w| match w.strip_prefix('#') {
-                Some(t) if !t.is_empty() => n.info.tags.iter().any(|x| {
-                    let x = x.to_lowercase();
-                    x == t || x.starts_with(&format!("{t}/"))
-                }),
-                _ => name.contains(w.as_str()) || contains_ci(&n.text, w),
-            });
-            if !all {
-                continue;
-            }
-            let (mut pos, mut found) = (0, 0);
-            for line in n.text.split_inclusive('\n') {
-                if found < 5 && words.iter().any(|w| contains_ci(line, w)) {
-                    out.push(hit(n, pos));
-                    found += 1;
-                }
-                pos += line.len();
-            }
-            if found == 0 {
-                out.push(hit(n, 0));
-            }
-            if out.len() >= limit {
-                break;
-            }
         }
         out
     }
@@ -397,21 +339,6 @@ impl Vault {
     }
 }
 
-fn contains_ci(hay: &str, lower: &str) -> bool {
-    hay.to_lowercase().contains(lower)
-}
-
-fn hit(n: &Note, offset: usize) -> Hit {
-    let start = n.text[..offset].rfind('\n').map_or(0, |i| i + 1);
-    let end = n.text[offset..].find('\n').map_or(n.text.len(), |i| offset + i);
-    Hit {
-        path: n.path.clone(),
-        line: n.text[..start].matches('\n').count(),
-        offset: start,
-        text: n.text[start..end].trim().to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,7 +388,7 @@ mod tests {
         assert_eq!(text("New Name.md"), "self [[New Name#Top]]");
         assert!(text("d/L.md").starts_with("[[New Name|o]] ![[New Name]]"));
         assert!(text("d/L.md").ends_with("`[[Old]]`"));
-        assert_eq!(v.backlinks(Path::new("New Name.md")).len(), 1);
+        assert_eq!(crate::search::backlinks(&v, Path::new("New Name.md")).len(), 1);
     }
 
     #[test]
@@ -485,13 +412,5 @@ mod tests {
         assert_eq!(v.mention(Path::new("x/r.pdf")), "[[r.pdf]]");
         assert!(v.attach(Path::new("../out"), "x.png", b"").is_err());
         assert_eq!(v.files.len(), 2);
-    }
-
-    #[test]
-    fn search_matches_all_words_and_nested_tags() {
-        let (_d, v) = vault("search", &[("A.md", "Alpha\nbeta #work/x"), ("B.md", "alpha")]);
-        assert_eq!(v.search("ALPHA beta", 50).len(), 2);
-        assert!(v.search("#work", 50).iter().all(|h| h.path == Path::new("A.md")));
-        assert!(v.search("  ", 50).is_empty());
     }
 }

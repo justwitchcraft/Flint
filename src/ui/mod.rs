@@ -6,6 +6,7 @@ pub mod find;
 mod menu;
 mod overlay;
 mod pane;
+pub mod search;
 mod side;
 #[cfg(test)]
 mod tests;

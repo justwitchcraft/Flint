@@ -3,6 +3,8 @@
 use crate::app::App;
 use crate::edit::blocks::Role;
 use crate::edit::{Doc, Look, Place, View};
+use crate::search::Sort;
+use crate::ui::search::Search;
 use crate::vault::stem;
 use eframe::egui::Id;
 use serde::{Deserialize, Serialize};
@@ -203,6 +205,8 @@ pub struct Session {
     recent: Vec<PathBuf>,
     expanded: Vec<PathBuf>,
     places: Vec<(PathBuf, Place)>,
+    searches: Vec<String>,
+    sort: Sort,
 }
 
 /// State of the workspace that the interface does not need to know about.
@@ -672,6 +676,8 @@ impl App {
             places: self.recent.iter().filter_map(place).collect(),
             recent: self.recent.clone(),
             expanded: self.expanded.iter().cloned().collect(),
+            searches: self.search.history.clone(),
+            sort: self.search.sort,
         };
         let written = path
             .parent()
@@ -689,6 +695,7 @@ impl App {
         self.memory.places = s.places.into_iter().collect();
         self.recent = s.recent;
         self.expanded = s.expanded.into_iter().collect();
+        (self.search.history, self.search.sort) = (s.searches, s.sort);
         let mut panes = Vec::new();
         for (k, saved) in s.panes.into_iter().enumerate() {
             let mut pane = Pane { share: saved.share.clamp(0.05, 1.0), ..Default::default() };
@@ -725,6 +732,7 @@ impl App {
         self.focus = 0;
         self.recent.clear();
         self.expanded.clear();
+        self.search = Search::default();
         self.memory = Memory { counter: self.memory.counter, ..Default::default() };
     }
 }

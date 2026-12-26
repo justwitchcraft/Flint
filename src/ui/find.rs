@@ -86,7 +86,8 @@ impl App {
 
     /// Goes to the next or the previous match.
     pub fn find_next(&mut self, back: bool) {
-        if !self.find.open {
+        // A search in all notes may have left matches to go through.
+        if !self.find.open && self.tab().is_none_or(|t| t.view.matches.is_empty()) {
             // Go on with what was looked for the last time.
             if self.find.query.is_empty() {
                 return self.open_find(false);
@@ -269,7 +270,7 @@ impl App {
     }
 }
 
-fn select_all(ui: &Ui, id: Id, text: &str) {
+pub(super) fn select_all(ui: &Ui, id: Id, text: &str) {
     use eframe::egui::text::{CCursor, CCursorRange};
     let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
     let all = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
