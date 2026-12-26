@@ -20,7 +20,7 @@ pub fn same_heading(a: &str, b: &str) -> bool {
 
 pub fn is_image(target: &str) -> bool {
     let ext = target.rsplit('.').next().unwrap_or("").to_lowercase();
-    ["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str())
+    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].contains(&ext.as_str())
 }
 
 /// True when a link target names an attachment rather than a note.

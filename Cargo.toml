@@ -12,7 +12,7 @@ egui-phosphor = "0.15"
 egui_system_font_provider = "0.38"
 emojis = "0.9.1"
 htmd = "0.8.1"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 katex-native = "0.1.1"
 mermaid-svg = "0.8"
 notify = "9"

@@ -43,6 +43,7 @@
 - Changed shortcuts: today's note is now Ctrl+Shift+D, Ctrl+\ opens the note to the side, and Ctrl+Shift+\ goes to the next pane.
 - Text copied from web pages and office programs is pasted as Markdown: headings, links, lists, tasks, tables, code with its language, and formulas as LaTeX. Ctrl+Shift+V pastes only the text.
 - Notes with many or large photos open at once. Pictures are read in the background, take less memory, look sharper, and stand upright no matter how the camera was held.
+- SVG and BMP files are shown as pictures.
 - Paste pictures from the clipboard, or insert, drop and link files. They go to the attachment folder set in Obsidian or to `Attachments`.
 - Drag notes and files from the tree into the text to link them.
 - Cells copied from a spreadsheet become a table, or fill the cells of one.
