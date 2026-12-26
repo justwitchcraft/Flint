@@ -106,6 +106,7 @@
 - Links to a heading of the same note, such as `[up](#top)`, are no longer counted as tags.
 - Renaming `note` to `Note` no longer replaces another note that has this name already.
 - Notes whose names are nearly as long as the system allows can be saved.
+- Notes are also saved and synced while the window cannot be seen, such as behind a locked screen.
 - Footnotes are links: a click leads to the note, and its number leads back.
 - Code blocks are colored by language, for about 60 language names.
 - Custom title bar that holds the tabs, view buttons and window buttons.
