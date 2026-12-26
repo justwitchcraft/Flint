@@ -23,6 +23,9 @@ const FADE: f32 = 0.14;
 const DIM: f32 = 0.68;
 /// The longest name that is shown without pointing at it.
 const LONG: usize = 32;
+/// How many notes in sight are asked whether there is room for their names. If there are more, they
+/// are too close to each other anyway, and those with many links come first.
+const TRIED: usize = 1500;
 /// Where a name can be: below its node, above it, or beside it.
 const SIDES: [(Align2, Vec2); 4] = [
     (Align2::CENTER_TOP, vec2(0.0, 1.0)),
@@ -365,12 +368,13 @@ impl Graph {
         // While something is pointed at, only the names around it matter.
         let around = |i: &usize| view.lit < 0.5 || near(*i);
         let rest = all().filter(|i| !first(i) && !is_open(i) && around(i));
-        for i in all().filter(first).chain(all().filter(is_open)).chain(rest) {
-            let n = &self.nodes[i];
+        let place = |i: usize| {
             let at = view.rect.center() + (self.pos[i] - view.camera.center) * view.camera.zoom;
-            if !view.rect.contains(at) {
-                continue;
-            }
+            view.rect.contains(at).then_some((i, at))
+        };
+        let rest = all().filter(first).chain(all().filter(is_open)).chain(rest);
+        for (i, at) in rest.filter_map(place).take(TRIED) {
+            let n = &self.nodes[i];
             let letters = n.label.chars().count().min(LONG) as f32;
             let size = vec2(letters * wide, height);
             let place = |side: u8| {
