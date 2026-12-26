@@ -1,6 +1,10 @@
 # Text
 
-**Bold**, *italic*, ~~removed~~, ==marked== and `code`. A web link: https://commonmark.org. Math stays as written: $a^2 + b^2$.
+**Bold**, *italic*, ~~removed~~, ==marked== and `code`. A web link: https://commonmark.org. Math: $a^2 + b^2 = c^2$, or on lines of its own:
+
+$$
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+$$
 
 # Lists
 

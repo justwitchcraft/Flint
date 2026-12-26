@@ -30,11 +30,13 @@ struct Seg {
     src_end: usize,
     at: usize,
     end: usize,
+    /// Something else is shown, even if it happens to be just as long.
+    other: bool,
 }
 
 impl Seg {
     fn linear(&self) -> bool {
-        self.src_end - self.src == self.end - self.at
+        !self.other && self.src_end - self.src == self.end - self.at
     }
 }
 
@@ -44,9 +46,9 @@ pub struct Map(Vec<Seg>);
 
 impl Map {
     /// Adds the next piece: `len` bytes of source shown as `shown` bytes.
-    fn push(&mut self, src: usize, len: usize, shown: usize) {
+    fn push(&mut self, src: usize, len: usize, shown: usize, other: bool) {
         let at = self.0.last().map_or(0, |s| s.end);
-        let new = Seg { src, src_end: src + len, at, end: at + shown };
+        let new = Seg { src, src_end: src + len, at, end: at + shown, other };
         match self.0.last_mut() {
             Some(l) if l.linear() && new.linear() && l.src_end == src => {
                 l.src_end = new.src_end;
@@ -93,6 +95,18 @@ impl Map {
     }
 }
 
+/// Stands for a formula. The space between the two characters is as wide as the formula.
+pub const PLACE: &str = "\u{a0}\u{a0}";
+
+/// Where a formula is within a text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub range: Range<usize>,
+    pub tex: String,
+    /// Written with two dollar signs.
+    pub display: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub text: String,
@@ -103,6 +117,7 @@ pub struct Shown {
     pub links: Vec<(Range<usize>, usize)>,
     /// Images on this line, as indexes of elements.
     pub images: Vec<usize>,
+    pub formulas: Vec<Place>,
 }
 
 impl Shown {
@@ -116,12 +131,17 @@ impl Shown {
     /// Shows nothing for `len` bytes of source.
     pub fn hidden(src: usize, len: usize) -> Self {
         let mut s = Self::default();
-        s.map.push(src, len, 0);
+        s.map.push(src, len, 0, false);
         s
     }
 
     pub fn add(&mut self, text: &str, src: usize, len: usize, style: Style) {
-        self.map.push(src, len, text.len());
+        self.put(text, src, len, style, false);
+    }
+
+    /// Adds a text that stands for `len` bytes of the source.
+    fn put(&mut self, text: &str, src: usize, len: usize, style: Style, other: bool) {
+        self.map.push(src, len, text.len(), other);
         let start = self.text.len();
         self.text.push_str(text);
         match self.runs.last_mut() {
@@ -193,6 +213,7 @@ pub fn show(
         let (a, b) = (w[0], w[1]);
         let (mut flags, mut hidden, mut link) = (0, false, None);
         let mut replaced: Option<&str> = None;
+        let mut formula = None;
         for (i, e, open) in near.iter().filter(|n| n.1.range.contains(&a)) {
             let read_only = matches!(e.kind, Kind::Comment | Kind::BlockId);
             if matches!(e.kind, Kind::Image { .. }) {
@@ -208,7 +229,10 @@ pub fn show(
                 hidden = true;
             } else if let Some(s) = e.shown.as_deref().filter(|_| !open) {
                 // A piece inside a replaced element shows nothing of its own.
-                replaced = Some(if a == e.inner.start.max(part.start) { s } else { "" });
+                let math = e.kind == Kind::Math;
+                let first = if math { e.inner.start } else { e.inner.start.max(part.start) };
+                replaced = Some(if a == first { s } else { "" });
+                formula = (math && a == first).then_some(*e);
             }
             flags |= style(&e.kind);
             if e.dest().is_some() {
@@ -218,9 +242,16 @@ pub fn show(
         let at = out.text.len();
         let source = src + a - part.start;
         match (hidden, replaced) {
-            (true, _) => out.map.push(source, b - a, 0),
-            (_, Some(s)) => out.add(s, source, b - a, flags),
+            (true, _) => out.map.push(source, b - a, 0, false),
+            (_, Some(s)) => out.put(s, source, b - a, flags, true),
             _ => out.add(&text[a..b], source, b - a, flags),
+        }
+        if let Some(e) = formula.filter(|_| out.text.len() > at) {
+            out.formulas.push(Place {
+                range: at..out.text.len(),
+                tex: text[e.inner.clone()].to_owned(),
+                display: text[e.range.clone()].starts_with("$$"),
+            });
         }
         if let Some(i) = link.filter(|_| out.text.len() > at) {
             match out.links.last_mut() {
@@ -230,7 +261,7 @@ pub fn show(
         }
     }
     if part.is_empty() {
-        out.map.push(src, 0, 0);
+        out.map.push(src, 0, 0, false);
     }
     out
 }

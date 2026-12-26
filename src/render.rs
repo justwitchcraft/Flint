@@ -1,5 +1,6 @@
 //! Pictures, and what clicks on links ask for.
 
+use crate::math::Formulas;
 use crate::vault::is_note;
 use eframe::egui::{self, TextureHandle};
 use std::collections::HashMap;
@@ -14,11 +15,14 @@ pub enum Action {
 
 /// Decoded images, kept as textures. `None` marks a file that could not be decoded.
 #[derive(Default)]
-pub struct Images(HashMap<PathBuf, Option<TextureHandle>>);
+pub struct Images {
+    files: HashMap<PathBuf, Option<TextureHandle>>,
+    pub formulas: Formulas,
+}
 
 impl Images {
     pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
-        if let Some(t) = self.0.get(path) {
+        if let Some(t) = self.files.get(path) {
             return t.clone();
         }
         let load = || {
@@ -33,17 +37,17 @@ impl Images {
             Some(ctx.load_texture(path.to_string_lossy(), pixels, egui::TextureOptions::LINEAR))
         };
         let texture = load();
-        self.0.insert(path.to_owned(), texture.clone());
+        self.files.insert(path.to_owned(), texture.clone());
         texture
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.files.clear();
     }
 
     /// Reads a picture again the next time it is shown.
     pub fn forget(&mut self, path: &Path) {
-        self.0.remove(path);
+        self.files.remove(path);
     }
 }
 

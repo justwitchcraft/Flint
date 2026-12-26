@@ -15,7 +15,8 @@ tags: [obsidian, flint, reference]
 | Formatting while you type | Yes | Yes |
 | Editing tables cell by cell | Yes | Yes |
 | Notes side by side | Rows and columns | Up to four columns |
-| Typeset math and diagrams | Yes | Shown as source |
+| Typeset math | Yes | Yes, with the result shown while you write |
+| Mermaid diagrams | Yes | Shown as source |
 | Embedding a section or a single paragraph (`#^id`) | Yes | Yes, with tasks that can be ticked |
 | Preview of a link under the pointer | Yes | Yes |
 | Search operators | Many | Nearly all of them |

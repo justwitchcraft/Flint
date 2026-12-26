@@ -13,6 +13,7 @@ mod find;
 mod fit;
 mod graph;
 mod history;
+mod math;
 mod md;
 mod mentions;
 mod moves;

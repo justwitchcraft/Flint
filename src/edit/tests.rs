@@ -493,3 +493,74 @@ fn large_note_timing() {
         h.run_steps(1);
     });
 }
+
+const FORMULAS: &str = r"Euler wrote $e^{i\pi} + 1 = 0$, and $x$ is $\frac{a}{b}$ or $\sqrt{x^2 + y^2}$ of it. A sum $\displaystyle\sum_{i=0}^{n} i^2$ needs more room, and so does a matrix $\begin{pmatrix} a & b \\ c & d \end{pmatrix}$ in the middle of a sentence that goes on for a while.
+
+- [ ] item with $\alpha \to \beta$
+- **bold** $v = \frac{\Delta s}{\Delta t}$
+
+$$
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+$$
+
+Text $\text{prędkość światła} = c$, $\text{ŁĄKA}_{\text{gęś}} = \textbf{łąka}$, $\text{скорость}$ and a mistake $\frac{a$ here.
+
+$$\begin{aligned} (a+b)^2 &= a^2 + 2ab + b^2 \\ &\ge \color{red}{4ab} \end{aligned} \tag{1}$$
+
+| Name | Formula |
+|---|---|
+| Area | $A = \pi r^2$ |
+
+> [!tip] Inside
+> $$
+> \hat{f}(\xi) = \int f(x)\, e^{-2\pi i x \xi}\,dx
+> $$
+
+$$
+\nonsense{x}
+$$
+
+End";
+
+#[test]
+fn formulas_are_drawn_and_can_be_edited() {
+    let mut h = pad_with("math", FORMULAS, Look::Live, true, vec2(900.0, 900.0));
+    h.run_steps(4);
+    shot(&mut h, "math-dark");
+    let mut light = pad_with("math-light", FORMULAS, Look::Read, false, vec2(900.0, 900.0));
+    light.run_steps(4);
+    shot(&mut light, "math-light");
+    // Inside of a formula, its source is there and the result floats next to it.
+    let at = FORMULAS.find("frac{a}{b}").unwrap();
+    focus(&mut h, at);
+    typed(&mut h, "d");
+    shot(&mut h, "math-draft");
+    let block = FORMULAS.find("e^{-x^2}").unwrap() + 1;
+    focus(&mut h, block);
+    typed(&mut h, "2");
+    shot(&mut h, "math-block");
+    typed(&mut h, "{");
+    shot(&mut h, "math-mistake");
+}
+
+#[test]
+fn moving_through_a_formula_block() {
+    let text = "a\n\n$$\nx\n$$\n\nb";
+    let mut h = pad("math-move", text, Look::Live);
+    let walk = |h: &mut Harness<'static, Pad>, from: usize, key: Key, n: usize| -> Vec<usize> {
+        focus(h, from);
+        (0..n)
+            .map(|_| {
+                h.key_press(key);
+                h.run_steps(2);
+                h.state().view.sels[0].head
+            })
+            .collect()
+    };
+    assert_eq!(walk(&mut h, 0, Key::ArrowDown, 6), [2, 5, 6, 8, 11, 12]);
+    assert_eq!(walk(&mut h, text.len(), Key::ArrowUp, 6), [11, 10, 6, 3, 2, 0]);
+    let all: Vec<usize> = (2..13).collect();
+    assert_eq!(walk(&mut h, 1, Key::ArrowRight, 11), all);
+    let back: Vec<usize> = (0..12).rev().collect();
+    assert_eq!(walk(&mut h, 12, Key::ArrowLeft, 12), back);
+}

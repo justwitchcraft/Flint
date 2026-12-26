@@ -8,6 +8,7 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock", "s
 eframe = "0.38"
 egui-phosphor = "0.15"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+katex-native = "0.1.1"
 notify = "9"
 pulldown-cmark = "0.13"
 regex = "1"
@@ -15,6 +16,8 @@ rfd = "0.18"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 similar = { version = "3", features = ["inline"] }
+tiny-skia = "0.11"
+ttf-parser = "0.25"
 unicode-segmentation = "1.14.0"
 walkdir = "3"
 

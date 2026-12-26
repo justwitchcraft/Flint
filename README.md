@@ -11,7 +11,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 ## Features
 
 - **Live editor:** text is formatted while you type, and Markdown symbols appear only next to the cursor
-- **Markdown:** tables, footnotes, highlights, callouts, properties, comments, colored code, images and embeds
+- **Markdown:** tables, footnotes, highlights, callouts, properties, comments, colored code, math, images and embeds
 - **Tables:** edited in place, cell by cell, with columns that line themselves up
 - **Checklists:** click a box and the file updates
 - **Links:** `[[wikilinks]]` with suggestions, previews under the pointer, embeds, backlinks, and link updates when you rename or move notes, files and folders
@@ -73,7 +73,7 @@ Click a link to follow it. Ctrl+click opens it in a new tab.
 
 Background blur depends on the desktop. It works where `ext-background-effect` or the KDE blur protocol is available, such as niri 26.04 and Plasma.
 
-Math and diagrams appear as source. There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
+Mermaid diagrams appear as source. There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
 
 ## Development
 
@@ -90,6 +90,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/buffer.rs` | Text with undo and several cursors |
 | `src/edit/` | The editor: blocks, inline formatting, layout, commands and input |
 | `src/render.rs` | Images, and what clicks on links ask for |
+| `src/math.rs` | Typeset formulas |
 | `src/search.rs` | Search in all notes, its query language and snippets |
 | `src/system.rs` | Opening files with other applications |
 | `src/names.rs`, `src/moves.rs` | Where links lead, and changes to files that can be undone |
@@ -99,4 +100,4 @@ cargo clippy --all-targets -- -D warnings
 | `src/workspace.rs` | Open notes, tabs, panes and saving |
 | `src/app.rs`, `src/ui/` | Commands and interface |
 
-Flint is an independent project and is not affiliated with Obsidian. It bundles the Inter typeface under the [SIL Open Font License](assets/fonts/Inter-OFL.txt).
+Flint is an independent project and is not affiliated with Obsidian. It bundles the Inter typeface and, for formulas, the KaTeX typefaces, both under the SIL Open Font License ([Inter](assets/fonts/Inter-OFL.txt), [KaTeX](assets/fonts/KaTeX-OFL.txt)).

@@ -5,6 +5,7 @@ use super::inline::{self, Elem, Kind};
 use super::shown::{self, Look, Map, Shown, Style};
 use super::table::cell_text;
 use crate::code::{self, Carry};
+use crate::math::{self, Formula};
 use crate::md::Dest;
 use crate::render::{Images, is_image};
 use crate::theme::{self, Palette};
@@ -38,8 +39,36 @@ pub enum Fill {
     Key,
 }
 
+/// Where the letters of a row stand. Rows with a tall formula have extra room.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Feet {
+    /// The extra room is above and below the text instead of only above it.
+    center: bool,
+    /// Height of an ordinary row, and the distance from its top to where the letters stand.
+    row: f32,
+    up: f32,
+}
+
+impl Feet {
+    /// Where the letters stand in a row between `top` and `bottom`.
+    pub fn level(&self, top: f32, bottom: f32) -> f32 {
+        self.top(top, bottom) + self.up
+    }
+
+    /// Where an ordinary row with the same text would begin.
+    fn top(&self, top: f32, bottom: f32) -> f32 {
+        if self.center { (top + bottom - self.row) / 2.0 } else { bottom - self.row }
+    }
+
+    /// Height of a row that has room for a formula.
+    fn room(&self, m: &Formula) -> f32 {
+        let above = (m.up + 2.0 - self.up).max(0.0);
+        let below = (m.down + 2.0 - (self.row - self.up)).max(0.0);
+        self.row + if self.center { 2.0 * above.max(below) } else { above }
+    }
+}
+
 /// A piece of text laid out on its own: a line, its raw markers, or one table cell.
-#[derive(Debug)]
 pub struct Frag {
     pub job: LayoutJob,
     /// Positions are relative to the start of the line.
@@ -47,6 +76,29 @@ pub struct Frag {
     pub pos: Vec2,
     pub size: Vec2,
     pub fills: Vec<(Range<usize>, Fill)>,
+    /// Formulas, by the number of the character they begin at.
+    pub formulas: Vec<(usize, Formula)>,
+    pub feet: Feet,
+    /// Height of the first row.
+    first: f32,
+}
+
+impl Frag {
+    /// The middle of the letters in the first row.
+    fn middle(&self) -> f32 {
+        self.pos.y + self.feet.top(0.0, self.first) + self.feet.row / 2.0
+    }
+}
+
+/// A formula on lines of its own.
+pub struct Sheet {
+    pub formula: Formula,
+    /// Where its letters begin, relative to the start of the line.
+    pub pos: Vec2,
+    /// Where its number ends.
+    pub right: f32,
+    /// It was typeset before a mistake was made that is still there.
+    pub old: bool,
 }
 
 #[derive(Debug)]
@@ -69,6 +121,11 @@ pub struct Laid {
     pub frags: Vec<Frag>,
     pub links: Vec<Link>,
     pub pictures: Vec<Picture>,
+    pub sheet: Option<Sheet>,
+    /// What is wrong with a formula and where to say it.
+    pub mistake: Option<(String, f32)>,
+    /// Formulas the cursor is in and their places in the line, to show how they turn out.
+    pub drafts: Vec<(Range<usize>, Result<Formula, String>)>,
     /// Notes shown inside this one, below the text.
     pub embeds: Vec<(Dest, String)>,
     pub height: f32,
@@ -181,6 +238,8 @@ pub struct Layouter<'a, 'b> {
     /// Places in the note where symbols are shown.
     pub points: &'a [usize],
     pub tables: &'a mut HashMap<u64, Arc<Vec<f32>>>,
+    /// The last formula without a mistake, and where the block with it begins.
+    pub good: &'a mut Option<(usize, Formula)>,
     /// What the code above leaves open.
     pub carry: Carry,
     pub key: u64,
@@ -243,13 +302,36 @@ impl Layouter<'_, '_> {
     fn frag(&self, s: Shown, base: &Base, pos: Vec2, wrap: f32) -> Frag {
         let mut job = LayoutJob::default();
         let mut fills: Vec<(Range<usize>, Fill)> = Vec::new();
+        let (formulas, feet) = self.formulas(&s, base, wrap);
+        let mut set = formulas.iter();
+        let mut next = set.next();
         let boxed = |s: Style| s & (shown::CODE | shown::TAG | shown::KEY);
         let mut last = 0;
         for (r, style) in &s.runs {
             // Text in a box needs some room on both sides.
             let gap = if boxed(*style) != boxed(last) && r.start > 0 { 4.0 } else { 0.0 };
             last = *style;
-            job.append(&s.text[r.clone()], gap, self.format(*style, base));
+            let mut from = r.start;
+            while let Some((place, m)) = next.filter(|n| n.0.end <= r.end) {
+                if from < place.start {
+                    job.append(&s.text[from..place.start], 0.0, self.format(*style, base));
+                }
+                let mut f = self.format(*style & !shown::MATH, base);
+                f.line_height = Some(feet.room(m));
+                let mut size = LayoutJob::default();
+                size.append("\u{a0}", 0.0, f.clone());
+                let galley = self.ui.fonts_mut(|fonts| fonts.layout_job(size));
+                let own = galley.rows.first().and_then(|r| r.glyphs.first());
+                let own = own.map_or(0.0, |g| g.advance_width);
+                let half = place.start + shown::PLACE.len() / 2;
+                job.append(&s.text[place.start..half], 0.0, f.clone());
+                job.append(&s.text[half..place.end], m.width - 2.0 * own, f);
+                from = place.end;
+                next = set.next();
+            }
+            if from < r.end {
+                job.append(&s.text[from..r.end], gap, self.format(*style, base));
+            }
             for (flag, fill) in [
                 (shown::CODE, Fill::Code),
                 (shown::MARK, Fill::Mark),
@@ -268,7 +350,37 @@ impl Layouter<'_, '_> {
         if s.runs.is_empty() {
             job.append("", 0.0, self.format(0, base));
         }
-        self.place(job, s.map, fills, pos, wrap)
+        if feet.center {
+            job.sections.iter_mut().for_each(|s| s.format.valign = eframe::egui::Align::Center);
+        }
+        let mut f = self.place(job, s.map, fills, pos, wrap);
+        let count = |at: usize| s.text[..at].chars().count();
+        f.formulas = formulas.into_iter().map(|(r, m)| (count(r.start), m)).collect();
+        f.feet = feet;
+        f
+    }
+
+    /// Typesets the formulas in a text and finds out how much room the rows need for them.
+    fn formulas(&self, s: &Shown, base: &Base, room: f32) -> (Vec<(Range<usize>, Formula)>, Feet) {
+        let mut feet = Feet { center: false, row: base.row, up: 0.0 };
+        if s.formulas.is_empty() {
+            return (Vec::new(), feet);
+        }
+        let set = s.formulas.iter().filter_map(|p| {
+            Some((p.range.clone(), self.formula(&p.tex, p.display, base, room).ok()?))
+        });
+        let set: Vec<_> = set.collect();
+        let mut letter = LayoutJob::default();
+        letter.append("x", 0.0, self.format(0, base));
+        feet.up = self.baseline(&letter);
+        feet.center = set.iter().any(|m| m.1.down + 2.0 > base.row - feet.up);
+        (set, feet)
+    }
+
+    fn formula(&self, tex: &str, display: bool, base: &Base, room: f32) -> Result<Formula, String> {
+        let color = if base.done { self.env.palette.faint } else { base.color };
+        let style = math::Style { display, size: base.size, color, room: room.max(40.0) };
+        self.env.images.formulas.get(self.ui.ctx(), tex, style)
     }
 
     fn place(
@@ -280,8 +392,11 @@ impl Layouter<'_, '_> {
         wrap: f32,
     ) -> Frag {
         job.wrap.max_width = wrap.max(40.0);
-        let size = self.ui.fonts_mut(|f| f.layout_job(job.clone())).size();
-        Frag { job, map, pos, size, fills }
+        let galley = self.ui.fonts_mut(|f| f.layout_job(job.clone()));
+        let row = job.sections.first().and_then(|s| s.format.line_height).unwrap_or(0.0);
+        let first = galley.rows.first().map_or(row, |r| r.height());
+        let feet = Feet { center: false, row, up: 0.0 };
+        Frag { job, map, pos, size: galley.size(), fills, formulas: Vec::new(), feet, first }
     }
 
     /// True when a point is within the given part of the note, or at its edges.
@@ -304,6 +419,7 @@ impl Layouter<'_, '_> {
             Role::Fence | Role::Code => self.code(i, inset, right, top),
             Role::TableHead | Role::TableRule | Role::TableRow => self.row(i, inset, right, top),
             Role::Front | Role::Property => self.property(i, right),
+            Role::Math => self.math(i, inset, right, top),
             _ => self.raw(i, inset, right, top),
         };
         laid.height += bottom;
@@ -342,6 +458,7 @@ impl Layouter<'_, '_> {
         let p = self.model.paragraph(self.text, line);
         let mut elems = inline::parse(&p.text, &self.model.refs);
         for e in &mut elems {
+            self.set(e, &p.text);
             let before = p.text[..e.range.start].rsplit('\n').next().unwrap_or_default();
             let after = p.text[e.range.end..].split('\n').next().unwrap_or_default();
             if !(before.trim().is_empty() && after.trim().is_empty()) {
@@ -349,6 +466,17 @@ impl Layouter<'_, '_> {
             }
         }
         (p, elems)
+    }
+
+    /// Formulas without a mistake are shown instead of their source.
+    fn set(&self, e: &mut Elem, text: &str) {
+        if e.kind != Kind::Math || self.env.look == Look::Source {
+            return;
+        }
+        let display = text[e.range.clone()].starts_with("$$");
+        if self.formula(&text[e.inner.clone()], display, &self.base(), self.width).is_ok() {
+            e.shown = Some(shown::PLACE.to_owned());
+        }
     }
 
     /// Files that cannot be shown become links when they are part of a sentence.
@@ -464,15 +592,31 @@ impl Layouter<'_, '_> {
             |e: &Elem| elems.iter().position(|x| std::ptr::eq(x, e)).is_some_and(|i| open[i]);
         let part = para.part(i);
         let at = l.content - l.start;
-        let mut text =
-            shown::show(Shown::default(), &para.text, &elems, part, at, self.env.look, is_open);
+        let mut text = shown::show(
+            Shown::default(),
+            &para.text,
+            &elems,
+            part.clone(),
+            at,
+            self.env.look,
+            is_open,
+        );
         let mut laid = Laid { inset, raw, ..Default::default() };
         self.links(&mut text, &elems, 0, &mut laid.links, &open);
+        for (e, _) in elems.iter().zip(&open).filter(|(e, open)| **open && e.kind == Kind::Math) {
+            let (from, to) = (e.range.start.max(part.start), e.range.end.min(part.end));
+            if from < to {
+                let display = para.text[e.range.clone()].starts_with("$$");
+                let draft =
+                    self.formula(&para.text[e.inner.clone()], display, &base, right - inset);
+                laid.drafts.push((at + from - part.start..at + to - part.start, draft));
+            }
+        }
         let images: Vec<&Elem> = text.images.iter().map(|i| &elems[*i]).collect();
         let bare = !images.is_empty() && text.text.trim().is_empty();
         let y = top + above;
         let frag = self.frag(text, &base, vec2(inset, y), right - inset);
-        laid.middle = y + base.row / 2.0;
+        laid.middle = frag.middle();
         let mut bottom = y + if bare { 0.0 } else { frag.size.y };
         laid.frags.push(frag);
         if raw && !prefix.is_empty() {
@@ -625,6 +769,88 @@ impl Layouter<'_, '_> {
         Laid { frags: vec![frag], height, inset, middle: y + base.row / 2.0, ..Default::default() }
     }
 
+    /// A line of a formula that has lines of its own. Without a cursor in it, its first line
+    /// shows the finished formula and the others take no space.
+    fn math(&mut self, i: usize, inset: f32, right: f32, top: f32) -> Laid {
+        let l = &self.model.lines[i];
+        let lines = self.model.blocks[l.block].lines.clone();
+        let (start, end) =
+            (self.model.lines[lines.start].start, self.model.lines[lines.end - 1].end);
+        let open = self.env.look == Look::Live && self.at(start..end);
+        let Some(tex) = self.model.formula(self.text, l.block) else {
+            return self.raw(i, inset, right, top);
+        };
+        let set = self.formula(&tex, true, &self.base(), right - inset);
+        let space = (self.env.size * 0.6).round();
+        if !open && let Ok(formula) = set {
+            let body = l.end - l.marker;
+            let hidden = Shown::hidden(l.marker - l.start, body);
+            let frag = self.frag(hidden, &self.mono(), vec2(inset, top), right - inset);
+            let mut laid = Laid { frags: vec![frag], inset, ..Default::default() };
+            if i == lines.start {
+                laid.height = top + space;
+                self.sheet(&mut laid, formula, right, false);
+                laid.height += space;
+                laid.middle = laid.height / 2.0;
+            }
+            return laid;
+        }
+        let mut laid = self.tex(i, inset, right, top);
+        if i + 1 < lines.end {
+            return laid;
+        }
+        // While it is being written, the formula is below its source.
+        let (formula, old) = match set {
+            Ok(m) => {
+                *self.good = Some((start, m.clone()));
+                (Some(m), false)
+            }
+            Err(e) => {
+                laid.mistake = Some((e, laid.height + 4.0));
+                laid.height += (self.env.size * 1.5).round() + 4.0;
+                let good = self.good.as_ref().filter(|g| open && g.0 == start);
+                (good.map(|g| g.1.clone()), true)
+            }
+        };
+        if let Some(m) = formula {
+            laid.height += space;
+            self.sheet(&mut laid, m, right, old);
+        }
+        laid.height += space;
+        laid
+    }
+
+    /// A line of a formula as it is written, with colors.
+    fn tex(&self, i: usize, inset: f32, right: f32, top: f32) -> Laid {
+        let (l, base, p) = (&self.model.lines[i], self.mono(), self.env.palette);
+        let body = self.src(l.marker..l.end);
+        let mut job = LayoutJob::default();
+        for (r, t) in code::tokens(body, "tex", &mut None) {
+            let dollars = body[r.clone()].trim_matches('$').is_empty();
+            let mut f = theme::mono(base.size, if dollars { p.faint } else { t.color(p) });
+            f.line_height = Some(base.row);
+            job.append(&body[r], 0.0, f);
+        }
+        if body.is_empty() {
+            job.append("", 0.0, self.format(0, &base));
+        }
+        let map = Shown::plain(body, l.marker - l.start, 0).map;
+        let frag = self.place(job, map, Vec::new(), vec2(inset, top), right - inset);
+        let (height, middle) = (top + frag.size.y, top + base.row / 2.0);
+        Laid { frags: vec![frag], height, inset, middle, raw: true, ..Default::default() }
+    }
+
+    /// Puts a formula in the middle of the page, below what is there already.
+    fn sheet(&self, laid: &mut Laid, formula: Formula, right: f32, old: bool) {
+        let room = right - laid.inset;
+        // The number at the right edge moves the formula if there is not enough space for both.
+        let tag = formula.tag.as_ref().map_or(0.0, |t| t.width + self.env.size);
+        let x = ((room - formula.width) / 2.0).min(room - tag - formula.width).max(0.0);
+        let pos = vec2(laid.inset + x, laid.height + formula.up);
+        laid.height += formula.height().ceil();
+        laid.sheet = Some(Sheet { formula, pos, right, old });
+    }
+
     /// Lines that are shown as they are written, in the background.
     fn raw(&self, i: usize, inset: f32, right: f32, top: f32) -> Laid {
         let l = &self.model.lines[i];
@@ -773,6 +999,7 @@ impl Layouter<'_, '_> {
         }
         let mut elems = inline::parse(&row[text.clone()], &self.model.refs);
         for e in &mut elems {
+            self.set(e, &row[text.clone()]);
             self.settle(e);
             // Pictures do not fit the rows of a table, so show their names.
             if let Kind::Image { dest: Dest::Note { target, .. }, .. } = &e.kind {

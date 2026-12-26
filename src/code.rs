@@ -242,6 +242,7 @@ pub fn tokens(line: &str, lang: &str, carry: &mut Carry) -> Vec<(Range<usize>, T
     };
     let markup = l.names.starts_with("html");
     let sql = l.names.starts_with("sql");
+    let tex = l.names.starts_with("latex");
     let mut i = 0;
     if let Some((close, t)) = *carry {
         match line.find(close) {
@@ -311,6 +312,8 @@ pub fn tokens(line: &str, lang: &str, carry: &mut Carry) -> Vec<(Range<usize>, T
                 if matches!(before, Some('<' | '/')) { Token::Keyword } else { Token::Plain }
             } else if known || prefixed && c != '!' {
                 Token::Keyword
+            } else if tex {
+                Token::Plain
             } else if after == Some('(')
                 || after == Some('!') && rest[end + 1..].starts_with(['(', '['])
             {

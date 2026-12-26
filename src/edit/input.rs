@@ -626,7 +626,16 @@ impl View {
         } else if l.start < pos && pos < first {
             return step(l.start);
         }
-        self.above(i).map_or(pos, |j| self.last(cx, j))
+        self.over(cx, i).map_or(pos, |j| self.last(cx, j))
+    }
+
+    /// The line above, for a cursor. A finished formula looks like one line, but is entered from
+    /// below at its last one.
+    fn over(&self, cx: &Cx, i: usize) -> Option<usize> {
+        let j = self.above(i)?;
+        let l = cx.line(j);
+        let last = cx.doc.model().blocks[l.block].lines.end - 1;
+        Some(if l.role == Role::Math { last.min(i - 1) } else { j })
     }
 
     /// The row above or below, as close to `x` as possible.
@@ -642,7 +651,7 @@ impl View {
                 return self.in_row(cx, i, f, row - 1, x);
             }
         }
-        let Some(j) = (if down { self.below(i) } else { self.above(i) }) else {
+        let Some(j) = (if down { self.below(i) } else { self.over(cx, i) }) else {
             let pos = if down { self.last(cx, i) } else { self.first(cx, i) };
             return Hit { pos, row_end: false };
         };

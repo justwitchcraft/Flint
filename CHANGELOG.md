@@ -42,6 +42,7 @@
 - Daily notes and templates use the folders, date formats and template set in Obsidian. The settings of Flint can override the folders.
 - Templates understand formats such as `{{date:dddd D MMMM}}`, and also `{{yesterday}}`, `{{tomorrow}}` and `{{cursor}}`.
 - Settings that cannot be read no longer reset all the others.
+- Formulas in TeX are typeset, in sentences (`$x^2$`) and on lines of their own (`$$`), with `\tag` numbers, matrices, `aligned` and colors. While you write one, its result is shown next to it, along with what is wrong with it. Letters such as `ł` and `ę` work in `\text{}`.
 - Rest the pointer on a link to see where it leads: the note or just the linked section, a picture, a file, an address or a footnote. The preview can be scrolled, its links work and its tasks can be ticked. It can be turned off.
 - Embedded notes look like notes: tasks can be ticked, sections folded and text copied. A link to a block (`#^name`) shows only that block, and files without a preview become tiles.
 - Footnotes are links: a click leads to the note, and its number leads back.

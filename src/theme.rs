@@ -4,6 +4,7 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
     Stroke, TextFormat, epaint::text::VariationCoords,
 };
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -155,9 +156,18 @@ pub fn icons(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
 }
 
+const INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
+
+/// The font of the text, for what is not drawn by the user interface.
+pub fn inter() -> &'static ttf_parser::Face<'static> {
+    static FACE: LazyLock<ttf_parser::Face<'static>> =
+        LazyLock::new(|| ttf_parser::Face::parse(INTER, 0).expect("the font is part of the app"));
+    &FACE
+}
+
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    let inter = FontData::from_static(include_bytes!("../assets/fonts/Inter.ttf"));
+    let inter = FontData::from_static(INTER);
     let italic = FontData::from_static(include_bytes!("../assets/fonts/Inter-Italic.ttf"));
     fonts.font_data.insert("inter".into(), inter.into());
     fonts.font_data.insert("inter-italic".into(), italic.into());

@@ -194,6 +194,16 @@ impl Model {
         p
     }
 
+    /// The formula in a block between dollar signs, unless there is something else in it.
+    pub fn formula(&self, text: &str, block: usize) -> Option<String> {
+        let b = &self.blocks[block];
+        let lines = b.lines.clone().map(|i| &text[self.lines[i].content..self.lines[i].end]);
+        let all = lines.collect::<Vec<_>>().join("\n");
+        let tex = all.trim().strip_prefix("$$")?.strip_suffix("$$")?.trim();
+        (b.kind == BlockKind::Math && !tex.is_empty() && !tex.contains("$$"))
+            .then(|| tex.to_owned())
+    }
+
     /// The callout whose title is on `line`.
     pub fn callout(&self, line: usize) -> Option<&Callout> {
         self.quotes[self.lines[line].quote].callout.as_ref()

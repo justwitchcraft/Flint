@@ -9,9 +9,9 @@ use super::view::{Cx, Output, View, chars, spans};
 use crate::buffer::{Edit, Sel};
 use crate::theme::{self, Palette};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Pos2, Rect, Response,
-    Role as Kind, Sense, Shape as Drawing, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
-    text_selection::visuals::paint_text_cursor, vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontId, LayerId, Order, Painter, Pos2, Rect,
+    Response, Role as Kind, Sense, Shape as Drawing, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
+    text::CCursor, text_selection::visuals::paint_text_cursor, vec2,
 };
 use egui_phosphor::regular as icon;
 use std::rc::Rc;
@@ -71,7 +71,25 @@ impl View {
         for (i, laid) in lines {
             let at = origin + vec2(0.0, self.top_of(*i));
             for f in &laid.frags {
-                painter.galley(at + f.pos, cx.galley(&f.job), p.text);
+                let galley = cx.galley(&f.job);
+                for (index, formula) in &f.formulas {
+                    let r = galley.pos_from_cursor(CCursor::new(*index));
+                    let y = f.feet.level(r.top(), r.bottom());
+                    formula.paint(&painter, at + f.pos + vec2(r.left(), y), Color32::WHITE);
+                }
+                painter.galley(at + f.pos, galley, p.text);
+            }
+            if let Some(s) = &laid.sheet {
+                let tint = Color32::WHITE.gamma_multiply(if s.old { 0.4 } else { 1.0 });
+                s.formula.paint(&painter, at + s.pos, tint);
+                if let Some(tag) = &s.formula.tag {
+                    tag.paint(&painter, at + vec2(s.right - tag.width, s.pos.y), tint);
+                }
+            }
+            if let Some((text, y)) = &laid.mistake {
+                let mut job = crate::ui::job(text, cx.env.size * 0.85, 450.0, p.red);
+                job.wrap.max_width = self.width() - laid.inset;
+                painter.galley(at + vec2(laid.inset, *y), cx.galley(&job), p.red);
             }
             for picture in &laid.pictures {
                 let rect = picture.rect.translate(at.to_vec2());
@@ -92,6 +110,7 @@ impl View {
         }
         if focused && cx.env.look != Look::Read {
             self.carets(cx, &painter, origin, view, out);
+            self.draft(cx, origin, view, lines);
         }
 
         let now = cx.now;
@@ -113,6 +132,46 @@ impl View {
             None => return,
         }
         cx.ui.request_repaint();
+    }
+
+    /// Shows how a formula in a sentence turns out while the cursor is in it.
+    fn draft(&self, cx: &Cx, origin: Pos2, view: Rect, lines: &Lines) {
+        let [sel] = self.sels[..] else { return };
+        let i = cx.line_of(sel.head);
+        let at = sel.head - cx.line(i).start;
+        let laid = lines.iter().find(|l| l.0 == i).map(|l| &l.1);
+        let near = |d: &&(std::ops::Range<usize>, _)| d.0.start <= at && at <= d.0.end;
+        let found = laid.and_then(|l| l.drafts.iter().find(near));
+        let Some((range, draft)) = found.filter(|_| sel.is_empty() && !self.calm) else { return };
+        let start = cx.line(i).start;
+        let places = self.areas(cx, origin, lines, start + range.start..start + range.end);
+        let Some(place) = places.last().filter(|r| view.intersects(**r)) else { return };
+        let p = cx.env.palette;
+        let galley = draft
+            .as_ref()
+            .err()
+            .map(|e| cx.galley(&crate::ui::job(e, cx.env.size * 0.85, 450.0, p.red)));
+        let size = match (draft, &galley) {
+            (Ok(m), _) => vec2(m.width, m.height()),
+            (_, Some(g)) => g.size(),
+            _ => return,
+        };
+        let size = size + vec2(24.0, 16.0);
+        let above = place.bottom() + size.y + 8.0 > view.bottom();
+        let y = if above { place.top() - size.y - 5.0 } else { place.bottom() + 5.0 };
+        let x = place.left().min(view.right() - size.x - 8.0).max(view.left() + 8.0);
+        let rect = Rect::from_min_size(pos2(x, y).round(), size);
+        let id = LayerId::new(Order::Foreground, self.id.with("draft"));
+        let painter = cx.ui.ctx().layer_painter(id).with_clip_rect(view.expand(20.0));
+        let radius = CornerRadius::same(9);
+        painter.add(cx.ui.visuals().popup_shadow.as_shape(rect, radius));
+        painter.rect(rect, radius, p.page, Stroke::new(1.0, p.line), StrokeKind::Inside);
+        let corner = rect.min + vec2(12.0, 8.0);
+        match (draft, galley) {
+            (Ok(m), _) => m.paint(&painter, corner + vec2(0.0, m.up), Color32::WHITE),
+            (_, Some(g)) => painter.galley(corner, g, p.red),
+            _ => {}
+        }
     }
 
     /// Backgrounds of callouts, code and tables, and the bars beside quotes.
@@ -216,6 +275,21 @@ impl View {
                                 (l.role == Role::Code).then(|| &cx.doc.text()[l.content..l.end])
                             });
                             ui.copy_text(code.collect::<Vec<_>>().join("\n"));
+                            self.copied = Some((l.block, cx.now));
+                        }
+                    }
+                }
+                BlockKind::Math => {
+                    done = l.block;
+                    let copied = self.copied.is_some_and(|(b, t)| b == l.block && cx.now - t < 1.4);
+                    let tex = m.formula(cx.doc.text(), l.block).filter(|_| !source);
+                    if let Some(tex) = tex.filter(|_| copied || ui.rect_contains_pointer(rect)) {
+                        // The number of the formula is at the right edge.
+                        let at = pos2(rect.right() - 13.0, rect.top() + 15.0);
+                        let glyph = if copied { icon::CHECK } else { icon::COPY };
+                        let id = self.id.with(("copy", block.lines.start));
+                        if button(ui, painter, at, glyph, "Copy TeX", id, copied, &p).clicked() {
+                            ui.copy_text(tex);
                             self.copied = Some((l.block, cx.now));
                         }
                     }
@@ -341,6 +415,16 @@ impl View {
                 continue;
             }
             let at = origin + vec2(0.0, self.top_of(*i));
+            if let Some(s) = laid.sheet.as_ref().filter(|_| laid.height > 0.0) {
+                let lines = &cx.doc.model().blocks[l.block].lines;
+                let all = cx.line(lines.start).start..cx.line(lines.end - 1).end;
+                if range.start <= all.start && all.end <= range.end {
+                    let corner = at + s.pos - vec2(6.0, s.formula.up + 4.0);
+                    let size = vec2(s.formula.width + 12.0, s.formula.height() + 8.0);
+                    out.push(Rect::from_min_size(corner, size));
+                    continue;
+                }
+            }
             // The selection goes on in the next line.
             let on = range.end > l.end;
             let last = laid.frags.len().wrapping_sub(1);
@@ -437,7 +521,7 @@ impl View {
             let mut job = egui::text::LayoutJob::default();
             job.append(text, 0.0, theme::text(size, 400.0, false, p.muted));
             let galley = cx.galley(&job);
-            let y = laid.frags.last().map_or(0.0, |f| f.pos.y);
+            let y = laid.middle - galley.size().y / 2.0;
             painter.galley(pos2(right - galley.size().x, at.y + y), galley, p.muted);
         };
 

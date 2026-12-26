@@ -10,6 +10,7 @@ use super::shown::Look;
 use super::table;
 use crate::buffer::{self, Edit, Sel};
 use crate::code::{self, Carry};
+use crate::math::Formula;
 use crate::md::Dest;
 use crate::moves::Text;
 use crate::render::Action;
@@ -173,6 +174,8 @@ pub struct View {
     pub(super) flat: bool,
     /// Notes that are shown inside this one, by line and number on that line.
     pub(super) inner: HashMap<(usize, usize), Held>,
+    /// The formula that was written last, from before a mistake in it, and where it begins.
+    good: Option<(usize, Formula)>,
     geo: Geo,
     pub(super) aim: Option<Aim>,
     pub(super) mark: Mark,
@@ -308,6 +311,7 @@ impl View {
             guard: None,
             flat: false,
             inner: HashMap::new(),
+            good: None,
             geo: Geo::default(),
             aim: None,
             mark: Mark { pos: 0, y: TOP },
@@ -538,6 +542,7 @@ impl View {
         self.folds.iter_mut().for_each(to);
         self.points.iter_mut().for_each(to);
         self.table.iter_mut().for_each(to);
+        self.good.iter_mut().for_each(|g| to(&mut g.0));
         to(&mut self.mark.pos);
         for m in &mut self.matches {
             *m =
@@ -605,7 +610,7 @@ impl View {
                     (q.base, kind, q.lines.start == i, q.lines.end == i + 1).hash(&mut h);
                 }
             }
-            if l.inline() || l.table() {
+            if l.inline() || l.table() || l.role == Role::Math {
                 if !span.0.contains(&i) {
                     let lines = m.span(i);
                     let (a, b) = (m.lines[lines.start].start, m.lines[lines.end - 1].end);
@@ -718,7 +723,9 @@ impl View {
         let area = m.lines[lines.start].start..m.lines[lines.end - 1].end + 1;
         let near = self.points.iter().filter(|p| area.contains(*p));
         match l.role {
-            Role::Code | Role::Math | Role::Html => 0,
+            Role::Code | Role::Html => 0,
+            // All of a formula is either written or typeset.
+            Role::Math => (near.count() > 0).into(),
             Role::Fence | Role::Front | Role::Property => match near.count() {
                 0 => 0,
                 _ => mix(self.points.iter().filter(on_line).collect::<Vec<_>>()) | 1,
@@ -756,6 +763,7 @@ impl View {
                     width: self.geo.width,
                     points: &self.points,
                     tables: &mut self.geo.tables,
+                    good: &mut self.good,
                     carry: self.geo.carry.get(&i).copied().flatten(),
                     key: table,
                 }
