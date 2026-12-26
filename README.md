@@ -22,7 +22,7 @@ Both work on the same plain folder of Markdown files. Open your vault in Flint, 
 |:--|--:|--:|
 | Start, until your notes are there | 0.15 s | 1.0 s |
 | Memory | 51 MiB, 1 process | 268 MiB, 7 processes |
-| Size on disk | 56 MiB | 363 MiB |
+| Size on disk | 54 MiB | 363 MiB |
 
 <sub>Measured in December 2026 with the same example notes, fresh settings and no plugins: Obsidian 1.16.2 with Electron 43 as packaged by Arch Linux, on a computer with 4 cores. Start is the median of three. Memory is that of all processes together, without the memory of the graphics card.</sub>
 
