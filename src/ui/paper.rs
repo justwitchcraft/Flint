@@ -3,18 +3,24 @@
 use super::menu::entry;
 use super::{job, pane::FOOT};
 use crate::app::App;
+use crate::buffer::Sel;
 use crate::cmd::{Cmd, shortcut_text};
+use crate::edit::ops;
+use crate::html::escaped;
 use crate::pdf::{self, Paper, Place, Text, To, Trouble};
 use crate::render::{Action, Dest};
-use crate::vault::{name, stem};
+use crate::vault::{Vault, name, stem};
 use crate::workspace::{self, Page};
 use eframe::egui::{
-    self, Align, CursorIcon, Event, EventFilter, Id, Key, Label, Layout, Modifiers, Pos2, Rect,
-    ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
+    self, Align, Area, Color32, CursorIcon, Event, EventFilter, Frame, Id, Key, Label, Layout,
+    Margin, Modifiers, Order, Pos2, Rect, ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2, pos2,
+    vec2,
 };
 use egui_phosphor::regular as icon;
+use std::collections::HashMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Room between the pages, and beside them.
@@ -28,6 +34,8 @@ const ZOOM: (f32, f32) = (0.3, 6.0);
 const PAUSE: f64 = 0.12;
 /// Where a page is seen after going to something on it.
 const ABOVE: f32 = 24.0;
+/// The color behind text that is quoted in a note.
+const QUOTED: Color32 = Color32::from_rgba_premultiplied(102, 84, 24, 102);
 
 /// A letter: its page, and where it is in the text of that.
 type Spot = (usize, usize);
@@ -119,6 +127,105 @@ impl Reader {
     }
 }
 
+/// Text that a note has taken from a PDF.
+struct Quote {
+    page: usize,
+    text: String,
+    note: PathBuf,
+    /// Where it is in the note.
+    at: Range<usize>,
+}
+
+/// A part of a page, and which quote it is.
+type Marked = (Range<usize>, usize);
+
+/// What notes quote from the files that are open.
+#[derive(Default)]
+pub struct Quotes {
+    /// The state of all notes that this was true for.
+    revision: u64,
+    files: HashMap<PathBuf, Rc<Vec<Quote>>>,
+    /// Where they are, for the pages that were seen.
+    found: HashMap<(PathBuf, usize), Rc<Vec<Marked>>>,
+}
+
+impl Quotes {
+    /// Everything that is quoted from a file.
+    fn of(&mut self, vault: &Vault, revision: u64, file: &Path) -> Rc<Vec<Quote>> {
+        if self.revision != revision {
+            *self = Self { revision, ..Self::default() };
+        }
+        let find = || {
+            let mut out = Vec::new();
+            for n in vault.notes.values() {
+                for l in n.info.links.iter().filter(|l| vault.leads_to(l, &n.path, file)) {
+                    if let Some((text, at)) = quote_before(&n.text, l.range.start) {
+                        let page = pdf::page_in(l.heading.as_deref());
+                        out.push(Quote { page, text, note: n.path.clone(), at });
+                    }
+                }
+            }
+            Rc::new(out)
+        };
+        self.files.entry(file.to_owned()).or_insert_with(find).clone()
+    }
+
+    /// The quoted parts of a page.
+    fn on(&mut self, file: &Path, all: &[Quote], paper: &Paper, n: usize) -> Rc<Vec<Marked>> {
+        let key = (file.to_owned(), n);
+        if let Some(found) = self.found.get(&key) {
+            return found.clone();
+        }
+        let text = |n: usize| paper.written(n).map(|w| &w.text);
+        let Some(page) = text(n) else { return Rc::default() };
+        let before = n.checked_sub(1).and_then(text);
+        let mut out = Vec::new();
+        for (i, q) in all.iter().enumerate() {
+            let goes_on = || before.and_then(|b| b.quoted(&q.text)).is_some_and(|b| b.1);
+            if q.page == n || q.page + 1 == n && goes_on() {
+                out.extend(page.quoted(&q.text).map(|found| (found.0, i)));
+            }
+        }
+        let out = Rc::new(out);
+        // This may not be all for as long as the page before was not read.
+        if before.is_some() || all.iter().all(|q| q.page + 1 != n) {
+            self.found.insert(key, out.clone());
+        }
+        out
+    }
+}
+
+/// The quote that ends with a link at a position of a note, and where it is.
+fn quote_before(text: &str, link: usize) -> Option<(String, Range<usize>)> {
+    let start = |at: usize| text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let inside = |line: Range<usize>| text[line].trim_start().strip_prefix('>');
+    let mut from = start(link);
+    let mut lines = vec![inside(from..link)?];
+    while from > 0 {
+        let before = start(from - 1);
+        let own = |l: &&str| !l.contains("#page=") && !l.trim_start().starts_with("[!");
+        let Some(line) = inside(before..from - 1).filter(own) else { break };
+        lines.push(line);
+        from = before;
+    }
+    lines.reverse();
+    let quote = lines.join("\n");
+    quote.contains(char::is_alphanumeric).then_some((quote, from..link))
+}
+
+/// Text as a quote in Markdown, with a link to where it is from.
+fn quoted(text: &str, link: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let listed = line.strip_prefix(pdf::BULLETS);
+        let line = escaped(listed.unwrap_or(line).trim(), None, None);
+        let mark = if listed.is_some() { "- " } else { "" };
+        out.push_str(format!("> {mark}{line}").trim_end());
+        out.push('\n');
+    }
+    out + &format!(">\n> {link}\n\n")
+}
+
 /// Where the pages are, from the top left of all of them.
 struct Sheets<'a> {
     pages: &'a [Vec2],
@@ -181,6 +288,93 @@ impl App {
             tab.reader.go(place);
         }
         self.focus_editor = true;
+    }
+
+    /// The note that quotes go to: the one beside, or else the one that was read last.
+    fn quote_to(&self) -> Option<(Option<usize>, PathBuf)> {
+        let note = |i: usize| Some((i, self.panes[i].tab()?.page.note()?));
+        let beside = (0..self.panes.len()).filter_map(note);
+        match beside.min_by_key(|n| n.0.abs_diff(self.focus)) {
+            Some((i, path)) => Some((Some(i), path.to_owned())),
+            None => Some((None, self.recent.first()?.clone())),
+        }
+    }
+
+    /// Puts the selected text of the PDF in front into a note, with a link to its page.
+    pub fn quote_page(&mut self, ctx: &egui::Context) {
+        let chosen = self.paper_in_front(ctx).and_then(|p| self.tab()?.reader.text(&p));
+        let Some((n, text)) = chosen else { return self.say("Select what to quote first") };
+        let path = self.tab().and_then(|t| t.page.pdf()).map(Path::to_owned).unwrap_or_default();
+        let quote = quoted(&text, &self.page_link(&path, n));
+        let Some((pane, note)) = self.quote_to() else {
+            return self.say("Open a note first, the quote will be added to it");
+        };
+        let (here, now) = (self.focus, self.now);
+        match pane {
+            Some(pane) => self.focus = pane,
+            None => _ = self.open_note(&note, workspace::To::Side),
+        }
+        if let Some((tab, file)) = self.front() {
+            let end = file.doc.len();
+            // Without a cursor that someone has put somewhere, the end is the best place.
+            if tab.view.sels.iter().all(|s| s.end() == 0) {
+                tab.view.sels = vec![Sel::at(end)];
+            }
+            tab.view.edit(&mut file.doc, now, |n, s| {
+                ops::insert_block(n, s.last().copied().unwrap_or_default(), &quote, quote.len())
+            });
+            file.touch();
+            self.say(format!("Quoted in \"{}\"", stem(&note)));
+        }
+        // Reading goes on where it was.
+        self.focus = here.min(self.panes.len() - 1);
+        self.focus_editor = true;
+        if let Some(tab) = self.tab_mut() {
+            tab.reader.chosen = None;
+        }
+    }
+
+    /// Shows what a note has quoted, in the note.
+    fn go_to_quote(&mut self, note: &Path, at: Range<usize>) {
+        let to = match self.quote_to() {
+            Some((Some(pane), _)) => {
+                self.focus = pane;
+                workspace::To::Reuse
+            }
+            _ => workspace::To::Side,
+        };
+        self.open_hit(note, at.start..at.start, to);
+    }
+
+    /// Buttons for selected text, above it if there is room.
+    fn page_bar(&mut self, ctx: &egui::Context, body: Rect, chosen: Rect, link: String) {
+        let above = chosen.top() - 46.0 > body.top();
+        let y = if above { chosen.top() - 44.0 } else { chosen.bottom() + 8.0 };
+        let note = self.quote_to().map(|n| stem(&n.1));
+        let area = Area::new(Id::unique("page bar")).order(Order::Foreground);
+        let at = pos2(chosen.left() - 8.0, y);
+        area.fixed_pos(at).constrain_to(body.shrink(6.0)).show(ctx, |ui| {
+            let frame = Frame::popup(ui.style()).corner_radius(10);
+            frame.inner_margin(Margin::same(4)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    if let Some(note) = note {
+                        let tip = format!("Quote in {note} ({})", shortcut_text(Cmd::Quote));
+                        if self.icon_button(ui, icon::QUOTES, &tip, false).clicked() {
+                            self.quote_page(ctx);
+                        }
+                    }
+                    if self.icon_button(ui, icon::COPY, "Copy (Ctrl+C)", false).clicked() {
+                        self.copy_from_page(ctx, self.focus);
+                    }
+                    let tip = "Copy link to this page";
+                    if self.icon_button(ui, icon::LINK, tip, false).clicked() {
+                        ctx.copy_text(link);
+                        self.say("Copied");
+                    }
+                });
+            });
+        });
     }
 
     /// The PDF in front, if it was read.
@@ -265,7 +459,8 @@ impl App {
         let mut area = ScrollArea::both().id_salt("pages").auto_shrink(false);
         if start {
             let x = (sheets.size.x - body.width()) / 2.0 + reader.aside * sheets.scale;
-            area = area.scroll_offset(vec2(x.max(0.0), sheets.y(reader.place).max(0.0)));
+            let most = (sheets.size - body.size()).max(Vec2::ZERO);
+            area = area.scroll_offset(vec2(x, sheets.y(reader.place)).clamp(Vec2::ZERO, most));
         }
         let mut step = 0.0;
         step += if key(Key::ArrowDown) { 60.0 } else { 0.0 };
@@ -277,6 +472,10 @@ impl App {
 
         let mut go = None;
         let sharp = reader.painted;
+        let Some(vault) = &self.vault else { return };
+        let quotes = self.quotes.of(vault, self.revision, path);
+        // Where the selected text is on the screen.
+        let mut chosen: Option<Rect> = None;
         let out = area.show_viewport(&mut child, |ui, view| {
             let (all, _) = ui.allocate_exact_size(sheets.size, Sense::hover());
             let first = sheets.place(view.top()).0;
@@ -290,12 +489,23 @@ impl App {
                 let width = (paper.pages[n].x * sharp).round();
                 self.images.paint(ui, &pdf::page(&file, n), rect, width, &p);
                 let Some(written) = paper.written(n) else { continue };
-                if let Some(part) = reader.part(n, &written.text) {
-                    for area in written.text.areas(&part) {
+                let paint = |part: &Range<usize>, color: Color32| {
+                    let mut all: Option<Rect> = None;
+                    for area in written.text.areas(part) {
                         let area = (area * sheets.scale).translate(rect.min.to_vec2());
-                        let color = p.accent.gamma_multiply(0.34);
                         ui.painter().rect_filled(area.expand2(vec2(0.5, 0.0)), 2, color);
+                        if area.intersects(body) {
+                            all = Some(all.map_or(area, |a| a.union(area)));
+                        }
                     }
+                    all
+                };
+                for (part, _) in self.quotes.on(path, &quotes, &paper, n).iter() {
+                    paint(part, QUOTED);
+                }
+                if let Some(part) = reader.part(n, &written.text) {
+                    let area = paint(&part, p.accent.gamma_multiply(0.34));
+                    chosen = chosen.into_iter().chain(area).reduce(|a, b| a.union(b));
                 }
             }
             if step != 0.0 {
@@ -327,14 +537,21 @@ impl App {
 
         // The mouse selects text, follows links, and moves pages that have no text.
         let (shift, held) = ui.input(|i| (i.modifiers.shift, i.pointer.press_origin()));
-        let mut link = None;
+        let (mut link, mut quote) = (None, None);
         if let Some(pos) = pointer {
             let (n, at) = here(pos);
             let written = paper.written(n);
             let hit = |l: &&(Rect, To)| l.0.expand(1.0).contains(at);
             link = written.and_then(|w| w.links.iter().find(hit)).map(|l| l.1.clone());
             let text = written.is_some_and(|w| w.text.is_at(at));
-            if link.is_some() && !r.dragged() {
+            let marked = self.quotes.on(path, &quotes, &paper, n);
+            let hit = |m: &&Marked| {
+                let areas = written.map(|w| w.text.areas(&m.0)).unwrap_or_default();
+                areas.iter().any(|a| a.contains(at))
+            };
+            let hit = marked.iter().find(hit).filter(|_| link.is_none() && !shift);
+            quote = hit.map(|m| &quotes[m.1]);
+            if (link.is_some() || quote.is_some()) && !r.dragged() {
                 ui.set_cursor_icon(CursorIcon::PointingHand);
             } else if text || r.dragged() && reader.chosen.is_some() {
                 ui.set_cursor_icon(CursorIcon::Text);
@@ -387,6 +604,12 @@ impl App {
             self.act(Action::Open { dest, new_tab: false }, ui.ctx());
         } else if let Some(To::Web(url)) = &link {
             r.clone().on_hover_text_at_pointer(url);
+        } else if let Some(q) = quote {
+            r.clone().on_hover_text_at_pointer(format!("Quoted in {}", stem(&q.note)));
+            if r.clicked() {
+                self.focus = pane;
+                return self.go_to_quote(&q.note, q.at.clone());
+            }
         }
 
         let Some(tab) = self.panes[pane].tabs.get_mut(active) else { return };
@@ -409,9 +632,15 @@ impl App {
             reader.chosen = Some(((now, 0), (now, text)));
         }
         if focused && ui.input(|i| i.events.contains(&Event::Copy)) {
-            self.copy_from_page(ui, &paper, pane);
+            self.copy_from_page(&ctx, pane);
         }
-        r.context_menu(|ui| self.page_menu(ui, &paper, pane, path, now));
+        let busy = r.is_pointer_button_down_on() || r.context_menu_opened();
+        if let Some(chosen) = chosen.filter(|_| front && !busy) {
+            let first = self.panes[pane].tab().and_then(|t| t.reader.chosen);
+            let link = self.page_link(path, first.map_or(now, |(a, b)| a.0.min(b.0)));
+            self.page_bar(&ctx, body, chosen, link);
+        }
+        r.context_menu(|ui| self.page_menu(ui, pane, path, now));
         self.page_foot(ui, page, pane, (now, last));
         if let Some(place) = go {
             self.focus = pane;
@@ -419,18 +648,26 @@ impl App {
         }
     }
 
-    fn copy_from_page(&mut self, ui: &Ui, paper: &Paper, pane: usize) {
-        let text = self.panes[pane].tab().and_then(|t| t.reader.text(paper));
+    fn copy_from_page(&mut self, ctx: &egui::Context, pane: usize) {
+        self.focus = pane;
+        let text = self.paper_in_front(ctx).and_then(|p| self.tab()?.reader.text(&p));
         if let Some((_, text)) = text {
-            ui.copy_text(text);
+            ctx.copy_text(text);
         }
+        self.focus_editor = true;
     }
 
-    fn page_menu(&mut self, ui: &mut Ui, paper: &Paper, pane: usize, path: &Path, n: usize) {
-        let text = self.panes[pane].tab().and_then(|t| t.reader.text(paper));
-        if text.is_some() {
+    fn page_menu(&mut self, ui: &mut Ui, pane: usize, path: &Path, n: usize) {
+        if self.panes[pane].tab().is_some_and(|t| t.reader.chosen.is_some()) {
             if entry(ui, icon::COPY, "Copy", "Ctrl+C").clicked() {
-                self.copy_from_page(ui, paper, pane);
+                self.copy_from_page(ui.ctx(), pane);
+            }
+            let note = self.quote_to().map(|n| format!("Quote in {}", stem(&n.1)));
+            if let Some(name) = note
+                && entry(ui, icon::QUOTES, &name, &shortcut_text(Cmd::Quote)).clicked()
+            {
+                self.focus = pane;
+                self.quote_page(ui.ctx());
             }
             ui.separator();
         }

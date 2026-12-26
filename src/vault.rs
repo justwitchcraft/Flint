@@ -1,7 +1,7 @@
 //! A vault is a plain folder. This module indexes it and performs all file operations.
 
-use crate::md::{self, Analysis, Dest};
-use crate::names::Names;
+use crate::md::{self, Analysis, Dest, Link};
+use crate::names::{Names, key};
 use crate::start::straight;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -225,6 +225,14 @@ impl Vault {
     pub fn resolve_file(&self, target: &str, from: &Path) -> Option<PathBuf> {
         let listed = self.index.find(target, from).filter(|p| !self.notes.contains_key(*p));
         listed.cloned().or_else(|| self.nearby(target, from))
+    }
+
+    /// Whether a link in a note leads to a file that is not a note.
+    pub fn leads_to(&self, link: &Link, from: &Path, file: &Path) -> bool {
+        // Most links have another name, which is faster to see than where they lead.
+        let name = |p: &str| key(p.rsplit('/').next().unwrap_or(p));
+        name(&link.target) == name(&file.to_string_lossy())
+            && self.resolve_file(&link.target, from).as_deref() == Some(file)
     }
 
     /// The same destination, written so that it does not matter which note the link is in.

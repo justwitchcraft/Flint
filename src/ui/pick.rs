@@ -193,7 +193,9 @@ impl App {
             let entry = Entry::new(icon::LIGHTNING, *label, Pick::Run(*cmd));
             Some((score + bonus, entry.marks(marks).detail(shortcut_text(*cmd))))
         };
-        COMMANDS.iter().enumerate().filter(|c| writing || !c.1.0.edits()).filter_map(fits).collect()
+        let book = self.tab().is_some_and(|t| t.page.pdf().is_some());
+        let can = |c: Cmd| writing || !c.edits() || book && c == Cmd::Quote;
+        COMMANDS.iter().enumerate().filter(|c| can(c.1.0)).filter_map(fits).collect()
     }
 
     fn folders_like(&self, query: &Query, from: &Path) -> Vec<Found> {

@@ -195,7 +195,7 @@ fn code(text: &str) -> String {
 }
 
 /// Puts a backslash before symbols that would mean something in Markdown.
-fn escaped(text: &str, before: Option<char>, after: Option<char>) -> String {
+pub fn escaped(text: &str, before: Option<char>, after: Option<char>) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);

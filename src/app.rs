@@ -38,6 +38,7 @@ use crate::ui::{
     find::Find,
     history::Past,
     month,
+    paper::Quotes,
     pick::Picks,
     tasks::Tasks,
 };
@@ -139,6 +140,7 @@ pub struct App {
     /// Text that was just turned into a link. It stays visible when another note is chosen.
     pub link_text: Option<String>,
     pub cards: Cards,
+    pub quotes: Quotes,
     pub due: Option<Due>,
     pub tasks: Tasks,
     /// Asks for the date of the task at the cursor in the next frame.
@@ -269,6 +271,7 @@ impl App {
             find: Find::default(),
             link_text: None,
             cards: Cards::default(),
+            quotes: Quotes::default(),
             due: None,
             tasks: Tasks::default(),
             ask_due: false,
@@ -1327,6 +1330,9 @@ impl App {
             Cmd::Heading(k) => self.edit(|n, s| ops::turn(n, s, Turn::Heading(k))),
             Cmd::Bullets => self.edit(|n, s| ops::turn(n, s, Turn::Bullet)),
             Cmd::Numbers => self.edit(|n, s| ops::turn(n, s, Turn::Number)),
+            Cmd::Quote if self.tab().is_some_and(|t| t.page.pdf().is_some()) => {
+                self.quote_page(ctx);
+            }
             Cmd::Quote => self.edit(|n, s| ops::turn(n, s, Turn::Quote)),
             Cmd::Task => {
                 let how = self.ticking();

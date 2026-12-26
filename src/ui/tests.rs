@@ -3199,3 +3199,49 @@ fn text_in_pdf_files_can_be_copied() {
     h.run_steps(5);
     h.get_by_label("This file cannot be shown");
 }
+
+#[test]
+fn text_in_pdf_files_becomes_a_quote() {
+    let (d, mut h) = harness("pdf-quote", &[("A.md", "Notes on seeds")], Look::Live);
+    let first: &[&str] =
+        &["Sow the *seeds* early in the year, when the ground is not fro-", "zen."];
+    add_pdf(&d, &mut h, "Seeds.pdf", &[first, &["Water", "Every day."]]);
+    h.state_mut().open_page(Path::new("Seeds.pdf"), 0, To::Side);
+    h.run_steps(5);
+    let take = |h: &mut Ui, n: usize, from: &str, to: &str| {
+        let (from, to) = (on_page(h, n, from), on_page(h, n, to));
+        drag(h, from.left_center() + vec2(0.2, 0.0), to.right_center() - vec2(0.2, 0.0));
+        h.run_steps(3);
+    };
+    take(&mut h, 0, "the", "zen.");
+    shot(&mut h, "pdf-bar");
+    key(&mut h, Modifiers { shift: true, ..CTRL }, Key::Num9);
+    h.run_steps(3);
+    // It goes to the end of the note, and reading goes on.
+    let whole = "Notes on seeds\n\n> the \\*seeds\\* early in the year, when the ground is not \
+                 frozen.\n>\n> [[Seeds.pdf#page=1|Seeds, page 1]]\n\n";
+    let written = |h: &Ui| h.state().files[Path::new("A.md")].doc.text().to_owned();
+    assert_eq!(written(&h), whole);
+    assert_eq!(h.state().tab().unwrap().page, Page::Pdf("Seeds.pdf".into()));
+    // The next one comes after it. The button does the same as the shortcut.
+    key(&mut h, Modifiers::NONE, Key::ArrowRight);
+    h.run_steps(5);
+    take(&mut h, 1, "Every", "day.");
+    let button = format!("Quote in A ({})", shortcut_text(Cmd::Quote));
+    h.get_by_label(&button).click();
+    h.run_steps(3);
+    let both = format!("{whole}> Every day.\n>\n> [[Seeds.pdf#page=2|Seeds, page 2]]\n\n");
+    assert_eq!(written(&h), both);
+    // What is quoted is marked, and leads back to the note.
+    assert!(h.state_mut().save_all());
+    key(&mut h, Modifiers::NONE, Key::Home);
+    h.run_steps(5);
+    h.event(Event::PointerMoved(pos2(5.0, 5.0)));
+    shot(&mut h, "pdf-quoted");
+    let at = on_page(&h, 0, "early").center();
+    h.run_steps(40);
+    click(&mut h, at, PointerButton::Primary, 1);
+    assert_eq!(h.state().tab().unwrap().page, Page::Note("A.md".into()));
+    let head = h.state().tab().unwrap().view.head();
+    assert_eq!(head, both.find("> the").unwrap());
+}

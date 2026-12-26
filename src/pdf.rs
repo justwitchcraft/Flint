@@ -29,8 +29,10 @@ const PARTS: usize = 5000;
 const DEEPEST: u8 = 8;
 /// How far letters reach below and above the line they stand on, in thousandths of their size.
 const REACH: (f64, f64) = (-215.0, 800.0);
+/// How many letters at both ends of a quote have to be the same as on the page.
+const ENDS: usize = 32;
 /// What lists begin their lines with.
-const BULLETS: [char; 7] = ['•', '▪', '◦', '–', '‣', '∙', '●'];
+pub const BULLETS: [char; 7] = ['•', '▪', '◦', '–', '‣', '∙', '●'];
 
 pub fn is_pdf(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
@@ -374,6 +376,8 @@ pub struct Text {
     /// Where each letter begins in it, and its place on the page in points.
     letters: Vec<(usize, Rect)>,
     lines: Vec<Row>,
+    /// Only the letters and digits, all of them small, and where each is in the text.
+    bare: (String, Vec<(usize, usize)>),
 }
 
 #[derive(Debug)]
@@ -433,6 +437,32 @@ impl Text {
     pub fn line(&self, at: usize) -> Range<usize> {
         let found = self.lines.iter().find(|l| l.text.start <= at && at <= l.text.end);
         found.map_or(at..at, |l| l.text.clone())
+    }
+
+    /// The part of the text that a quote was taken from, and whether it goes on on the next page.
+    pub fn quoted(&self, quote: &str) -> Option<(Range<usize>, bool)> {
+        let (all, places) = &self.bare;
+        let quote: String = quote.chars().filter_map(bare).collect();
+        // Everything between the first and the last words belongs to it, even a changed word.
+        let ends = quote.char_indices().nth(ENDS).map_or(quote.len(), |c| c.0);
+        let last = quote.char_indices().rev().nth(ENDS).map_or(0, |c| c.0);
+        let from = all.find(&quote[..ends]).filter(|_| quote.len() > 1);
+        let end = |from: usize| Some(from + all[from..].find(&quote[last..])? + quote.len() - last);
+        let to = from.and_then(end);
+        let more = from.is_some() && to.is_none();
+        let (from, to) = match from {
+            Some(from) => (from, to.unwrap_or(all.len())),
+            None if quote.len() > 1 => (0, end(0)?),
+            None => return None,
+        };
+        // The same words far away from each other are not what was meant.
+        if to - from > quote.len() * 2 + ENDS {
+            return None;
+        }
+        let place = |at: usize| places[places.partition_point(|p| p.0 <= at) - 1].1;
+        let last = place(all[..to].char_indices().next_back()?.0);
+        let end = last + self.all[last..].chars().next().map_or(0, char::len_utf8);
+        Some((place(from)..end, more))
     }
 
     /// The places of a part of the text, one for each line.
@@ -612,8 +642,21 @@ impl Pen {
 
     fn finish(mut self) -> Text {
         self.end_line();
+        let mut found = (String::new(), Vec::new());
+        for (at, c) in self.text.all.char_indices() {
+            if let Some(c) = bare(c) {
+                found.1.push((found.0.len(), at));
+                found.0.push(c);
+            }
+        }
+        self.text.bare = found;
         self.text
     }
+}
+
+/// A letter or digit as it is compared. Everything else may differ between a text and its quote.
+fn bare(c: char) -> Option<char> {
+    c.is_alphanumeric().then(|| c.to_lowercase().next().unwrap_or(c))
 }
 
 /// Letters that are one sign, written out, without anything that cannot be seen.
@@ -807,6 +850,14 @@ pub mod tests {
         assert_eq!(text.areas(&(0..text.all.len())).len(), 2);
         assert_eq!(text.copy(&(at("ground")..text.all.len())), "ground is not frozen.");
         assert_eq!(text.copy(&(at("ground")..at("is not"))), "ground");
+        // A quote is found again, also if someone changed how it is written.
+        let quoted = |quote: &str| text.quoted(quote).map(|(r, more)| (&text.all[r], more));
+        assert_eq!(quoted("the *seeds* early"), Some(("the seeds early", false)));
+        assert_eq!(quoted("is not frozen."), Some(("is not fro-\nzen", false)));
+        let long = "early in the year, if the ground is not frozen. The next page goes on.";
+        let rest = "early in the year, if the ground is not fro-\nzen";
+        assert_eq!(quoted(long), Some((rest, true)));
+        assert_eq!((quoted("Something else"), quoted("")), (None, None));
     }
 
     #[test]

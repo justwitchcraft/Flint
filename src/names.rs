@@ -12,7 +12,7 @@ pub struct Names {
 }
 
 /// A path the way links are compared with it: lowercase, with `/` and without `.md`.
-fn key(path: &str) -> String {
+pub fn key(path: &str) -> String {
     let path = path.replace('\\', "/").to_lowercase();
     path.strip_suffix(".md").map(str::to_owned).unwrap_or(path)
 }

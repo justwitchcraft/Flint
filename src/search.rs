@@ -655,9 +655,9 @@ pub fn backlinks(vault: &Vault, web: &Web, path: &Path) -> Vec<Found> {
         vault.notes.values().collect()
     };
     let found = from.into_iter().filter_map(|n| {
-        let mine = |l: &&md::Link| {
-            let to = if note { Vault::resolve } else { Vault::resolve_file };
-            to(vault, &l.target, &n.path).as_deref() == Some(path)
+        let mine = |l: &&md::Link| match note {
+            true => vault.resolve(&l.target, &n.path).as_deref() == Some(path),
+            false => vault.leads_to(l, &n.path, path),
         };
         let marks: Vec<_> = n.info.links.iter().filter(mine).map(|l| l.range.clone()).collect();
         (!marks.is_empty()).then(|| Found::new(n, marks))
