@@ -1213,7 +1213,7 @@ pub(super) fn column(laid: &Laid, x: f32) -> Option<usize> {
 /// A guess at the height of a line, good enough for the scroll bar.
 fn estimate(l: &Line, width: f32, env: &Env) -> f32 {
     let (size, look) = (env.size, env.look);
-    let row = row_height(size);
+    let row = row_height(size, env.palette);
     let rows = |len: usize, size: f32, width: f32| {
         (len as f32 * size * 0.5 / width.max(60.0)).ceil().max(1.0)
     };

@@ -1,7 +1,7 @@
 //! User settings, stored outside the vault so notes folders stay clean.
 
 use crate::edit::{Look, mix};
-use crate::theme::{Palette, Prose, Tone};
+use crate::theme::{Palette, Prose, SPACING, Tone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -28,6 +28,8 @@ pub struct Config {
     pub text_font: String,
     pub code_font: String,
     pub font_size: f32,
+    /// Height of a line, relative to the size of the text.
+    pub spacing: f32,
     pub line_width: f32,
     /// How notes are shown in new tabs.
     pub look: Look,
@@ -81,6 +83,7 @@ impl Default for Config {
             text_font: String::new(),
             code_font: String::new(),
             font_size: 15.5,
+            spacing: SPACING,
             line_width: 740.0,
             look: Look::Live,
             format_bar: true,
@@ -144,7 +147,8 @@ impl Config {
 
     /// All colors, and how text looks. `slant` is what installing the fonts returned.
     pub fn palette(&self, slant: bool) -> Palette {
-        let prose = Prose { font: self.fonts(), slant };
+        let spacing = self.spacing.clamp(1.2, 2.4);
+        let prose = Prose { font: self.fonts(), slant, spacing };
         Palette { prose, ..Palette::new(self.dark, self.accent, self.opacity, self.tone) }
     }
 

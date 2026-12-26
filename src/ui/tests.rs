@@ -1222,6 +1222,12 @@ fn fonts_are_chosen_from_a_list() {
     h.state_mut().restyle(&ctx);
     h.run_steps(4);
     shot(&mut h, "fonts-page");
+    // Lines can be further apart, which moves everything below.
+    let before = spot(&mut h, note.find("more").unwrap());
+    h.state_mut().config.spacing = 2.0;
+    h.state_mut().restyle(&ctx);
+    h.run_steps(4);
+    assert!(spot(&mut h, note.find("more").unwrap()).y > before.y + 3.0);
 }
 
 #[test]

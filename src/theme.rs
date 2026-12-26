@@ -50,13 +50,24 @@ pub enum Tone {
 }
 
 /// What the text of notes looks like.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prose {
     /// Tells fonts apart.
     pub font: u64,
     /// The font has no italic letters of its own.
     pub slant: bool,
+    /// Height of a line, relative to the size of the text.
+    pub spacing: f32,
 }
+
+impl Default for Prose {
+    fn default() -> Self {
+        Self { font: 0, slant: false, spacing: SPACING }
+    }
+}
+
+/// The usual height of a line.
+pub const SPACING: f32 = 1.55;
 
 const fn rgb(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)

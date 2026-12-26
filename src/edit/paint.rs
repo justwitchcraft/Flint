@@ -108,7 +108,7 @@ impl View {
             let hint = if read { "This note is empty" } else { "Start writing" };
             let mut job = egui::text::LayoutJob::default();
             job.append(hint, 0.0, theme::prose(&p, cx.env.size, 400.0, false, p.faint));
-            let row = layout::row_height(cx.env.size);
+            let row = layout::row_height(cx.env.size, &p);
             let y = ((row * 0.6).round() - row) / 2.0;
             painter.galley(origin + vec2(0.0, y.round()), cx.galley(&job), p.faint);
         }

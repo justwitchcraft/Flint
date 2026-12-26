@@ -165,8 +165,9 @@ fn caps(ui: &Ui, p: &Palette, keys: &[&str], right: f32, y: f32, color: Color32)
 impl App {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         let p = self.palette;
-        let look =
-            |c: &crate::config::Config| (c.dark, c.tone, c.accent, c.opacity, c.zoom, c.fonts());
+        let look = |c: &crate::config::Config| {
+            (c.dark, c.tone, c.accent, c.opacity, c.zoom, c.fonts(), c.spacing)
+        };
         let before = look(&self.config);
         let height = HEIGHT.min(ui.ctx().content_rect().height() - 190.0).max(200.0);
         let parts = Rect::from_min_size(ui.cursor().min, vec2(170.0, height));
@@ -324,6 +325,9 @@ impl App {
         let c = &mut self.config;
         setting(ui, &p, "Size", "", |ui| {
             slider(ui, Slider::new(&mut c.font_size, 12.0..=24.0).step_by(0.5).fixed_decimals(1));
+        });
+        setting(ui, &p, "Line spacing", "", |ui| {
+            slider(ui, Slider::new(&mut c.spacing, 1.3..=2.1).step_by(0.05).fixed_decimals(2));
         });
         setting(ui, &p, "Line width", "Shorter lines are easier to read", |ui| {
             slider(ui, Slider::new(&mut c.line_width, 480.0..=1200.0).step_by(20.0));

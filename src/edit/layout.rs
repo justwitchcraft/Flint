@@ -182,7 +182,7 @@ impl Env<'_> {
     /// Hash of everything here that affects how lines look.
     pub fn key(&self) -> u64 {
         let p = self.palette;
-        let prose = (p.prose.font, p.prose.slant);
+        let prose = (p.prose.font, p.prose.slant, p.prose.spacing.to_bits());
         let looks = (self.size.to_bits(), p.dark, p.tone, p.accent.to_array(), prose, self.look);
         mix((looks, self.note, self.revision, self.ticking.today))
     }
@@ -207,8 +207,8 @@ pub fn heading_scale(level: u8) -> f32 {
 }
 
 /// Height of a row of ordinary text.
-pub fn row_height(size: f32) -> f32 {
-    (size * 1.55).round()
+pub fn row_height(size: f32, p: &Palette) -> f32 {
+    (size * p.prose.spacing).round()
 }
 
 /// Left and right edge of a line's text, from the quotes and lists around it.
@@ -365,7 +365,14 @@ pub struct Layouter<'a, 'b> {
 impl Layouter<'_, '_> {
     fn base(&self) -> Base {
         let (size, color) = (self.env.size, self.env.palette.text);
-        Base { size, weight: 400.0, color, row: row_height(size), mono: false, done: false }
+        Base {
+            size,
+            weight: 400.0,
+            color,
+            row: row_height(size, self.env.palette),
+            mono: false,
+            done: false,
+        }
     }
 
     fn mono(&self) -> Base {
