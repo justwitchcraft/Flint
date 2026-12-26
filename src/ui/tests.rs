@@ -1220,6 +1220,38 @@ fn pictures_files_and_notes_land_in_the_text() {
 }
 
 #[test]
+fn web_pages_are_pasted_with_their_formatting() {
+    let (_d, mut h) = harness("web", &[("A.md", "one two\n\n```\ncode\n```\n")], Look::Live);
+    let copy = |html: &str| crate::clip::HTML.with(|h| *h.borrow_mut() = Some(html.to_owned()));
+    let paste = |h: &mut Ui, s: &str| {
+        h.event(Event::Paste(s.into()));
+        h.run_steps(3);
+    };
+    copy("<p>a <b>bold</b> <a href='https://a.b/'>link</a></p>");
+    key(&mut h, CTRL, Key::ArrowRight);
+    paste(&mut h, "a bold link");
+    assert!(text(&mut h).starts_with("onea **bold** [link](https://a.b/) two\n"));
+    key(&mut h, CTRL, Key::Z);
+    // Without formatting if that was asked for, or if the clipboard is about something else.
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::V);
+    paste(&mut h, "a bold link");
+    assert!(text(&mut h).starts_with("onea bold link two\n"));
+    key(&mut h, CTRL, Key::Z);
+    paste(&mut h, "other");
+    assert!(text(&mut h).starts_with("oneother two\n"));
+    key(&mut h, CTRL, Key::Z);
+    // Blocks get lines of their own.
+    copy("<h2>Title</h2><ul><li>x</li></ul>");
+    paste(&mut h, "Title\nx");
+    assert!(text(&mut h).starts_with("one\n\n## Title\n\n- x\n\n two\n"), "{}", text(&mut h));
+    key(&mut h, CTRL, Key::Z);
+    let at = text(&mut h).find("code").unwrap();
+    h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(at)];
+    paste(&mut h, "Title\nx");
+    assert_eq!(text(&mut h), "one two\n\n```\nTitle\nxcode\n```\n", "code stays as it is");
+}
+
+#[test]
 fn cells_from_a_spreadsheet_become_a_table() {
     let (_d, mut h) = harness("cells", &[("A.md", "")], Look::Live);
     let paste = |h: &mut Ui, s: &str| {

@@ -2,7 +2,7 @@
 
 use super::blocks::{Line, Marker, Model, Role, list_marker};
 use super::inline::{self, Elem, Kind as Inline};
-use super::table;
+use super::{Doc, table};
 use crate::buffer::{self, Change, Edit, Kind, Sel};
 use crate::md;
 use crate::tasks::{self, Ticking};
@@ -1024,6 +1024,31 @@ pub fn paste(n: &Note, sels: &[Sel], text: &str) -> Edit {
         plan.insert(from..r.end, new);
     }
     plan.edit(Kind::Other)
+}
+
+/// Puts a text where the cursors are, exactly as it is.
+pub fn paste_plain(sels: &[Sel], text: &str) -> Edit {
+    let mut plan = Plan::default();
+    for sel in sels {
+        plan.insert(sel.range(), text);
+    }
+    plan.edit(Kind::Other)
+}
+
+/// Pastes Markdown that can have several blocks. Those that are more than a paragraph get lines
+/// of their own.
+pub fn paste_blocks(n: &Note, sel: Sel, text: &str) -> Edit {
+    let new = Doc::new(text.to_owned());
+    let lines = &new.model().lines;
+    let block = |l: Option<&Line>| l.is_some_and(|l| !matches!(l.role, Role::Text));
+    let (r, (_, l)) = (sel.range(), n.line_at(sel.start()));
+    let (_, end) = n.line_at(sel.end());
+    let before = !n.src(l.content.min(r.start)..r.start).trim().is_empty();
+    let after = !n.src(r.end..end.end).trim().is_empty();
+    let own = l.table() || l.verbatim();
+    let above = if !own && before && block(lines.first()) { "\n\n" } else { "" };
+    let below = if !own && after && block(lines.last()) { "\n\n" } else { "" };
+    paste(n, &[sel], &format!("{above}{text}{below}"))
 }
 
 /// Inserts a block on lines of its own. `at` is where the cursor goes within `block`.

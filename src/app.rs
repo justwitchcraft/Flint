@@ -1,12 +1,14 @@
 //! Application state, commands and navigation. Drawing lives in `ui`.
 
 use crate::buffer::{Edit, Sel};
+use crate::clip;
 use crate::config::{Config, Paths};
 use crate::date;
 use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
 use crate::graph::Graph;
+use crate::html;
 use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment};
@@ -23,7 +25,7 @@ use crate::vault::{Vault, is_note, name, stem};
 use crate::watch::Watch;
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, ViewportCommand};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -124,6 +126,7 @@ pub enum Cmd {
     UnfoldAll,
     Template,
     Attach,
+    PastePlain,
     LeftPanel,
     RightPanel,
     Theme,
@@ -235,6 +238,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Divider, "Insert divider", None),
     (Cmd::Template, "Insert template", Some((ALT, Key::T))),
     (Cmd::Attach, "Insert picture or file", None),
+    (Cmd::PastePlain, "Paste without formatting", Some((CTRL_SHIFT, Key::V))),
     (Cmd::MoveUp, "Move lines up", Some((ALT, Key::ArrowUp))),
     (Cmd::MoveDown, "Move lines down", Some((ALT, Key::ArrowDown))),
     (Cmd::Duplicate, "Duplicate lines", Some((ALT_SHIFT, Key::ArrowDown))),
@@ -286,6 +290,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::Callout => "box note tip warning",
         Cmd::Divider => "line rule separator",
         Cmd::Attach => "image embed attachment photo",
+        Cmd::PastePlain => "plain text clipboard insert unformatted",
         Cmd::SelectNext => "multiple cursors",
         Cmd::FoldAll => "collapse close",
         Cmd::UnfoldAll => "expand open",
@@ -379,6 +384,8 @@ pub struct App {
     pub query: String,
     pub selected: usize,
     pub focus_overlay: bool,
+    /// When pasting without formatting was asked for. The clipboard answers a little later.
+    pub plain_paste: Option<f64>,
     pub focus_editor: bool,
     /// Starts editing the title. All of it is selected if this holds true.
     pub focus_title: Option<bool>,
@@ -473,6 +480,7 @@ impl App {
             query: String::new(),
             selected: 0,
             focus_overlay: false,
+            plain_paste: None,
             focus_editor: false,
             focus_title: None,
             complete: Complete::default(),
@@ -1144,6 +1152,48 @@ impl App {
         self.focus_editor = true;
     }
 
+    /// Pastes text with the formatting it was copied with. The editor pastes everything else.
+    pub fn paste(&mut self, ui: &egui::Ui) {
+        let pasted = |e: &Event| matches!(e, Event::Paste(_));
+        if self.overlay.is_some() || !ui.input(|i| i.events.iter().any(pasted)) {
+            return;
+        }
+        let wanted = self.plain_paste.take().is_some_and(|t| self.now - t < 1.0);
+        let waiting = wanted || self.focus_editor;
+        let Some((tab, file)) = self.front() else { return };
+        let focused = ui.memory(|m| m.focused());
+        let ready = focused == Some(tab.view.id) || focused.is_none() && waiting;
+        if tab.look == Look::Read || !ready {
+            return;
+        }
+        let text = ui.input(|i| {
+            i.events
+                .iter()
+                .find_map(|e| if let Event::Paste(t) = e { Some(t.clone()) } else { None })
+        });
+        let Some(text) = text else { return };
+        let mut rich = None;
+        if let [s] = tab.view.sels[..]
+            && !wanted
+        {
+            let model = file.doc.model();
+            let code = model.lines[model.line_of(s.start())].verbatim();
+            let html = if code { None } else { clip::html() };
+            // Cells of a spreadsheet have their own way into a table, unless there are links.
+            let cells = table::from_cells(&text).is_some();
+            let html = html.filter(|h| !cells || h.contains("href="));
+            rich = html.filter(|h| html::same_text(h, &text)).and_then(|h| html::to_markdown(&h));
+        }
+        if !wanted && rich.is_none() {
+            return;
+        }
+        ui.input_mut(|i| i.events.retain(|e| !pasted(e)));
+        self.edit(|n, s| match (&rich, s) {
+            (Some(rich), [s]) => ops::paste_blocks(n, *s, rich),
+            _ => ops::paste_plain(s, &text),
+        });
+    }
+
     /// Changes the table the cursor is in.
     pub fn reshape(&mut self, shape: table::Shape) {
         self.edit(|n, s| {
@@ -1375,6 +1425,11 @@ impl App {
                 if let Some((tab, file)) = self.front() {
                     tab.view.fold_all(&file.doc, cmd == Cmd::FoldAll);
                 }
+            }
+            Cmd::PastePlain => {
+                self.plain_paste = Some(self.now);
+                self.focus_editor |= ctx.memory(|m| m.focused().is_none());
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
             }
             Cmd::Attach => self.pick(ctx, |dialog| {
                 Picked::Files(dialog.set_title("Insert a picture or file").pick_files())

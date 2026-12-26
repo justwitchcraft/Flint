@@ -16,6 +16,7 @@ tags: [obsidian, flint, reference]
 | The tasks of all notes on one page | With community plugins | Yes |
 | Due dates for tasks, and tasks that come back | With community plugins | Yes, in the notation of the Tasks plugin |
 | Formatting while you type | Yes | Yes |
+| Web pages pasted as Markdown | Yes | Yes, with formulas as LaTeX |
 | Editing tables cell by cell | Yes | Yes |
 | Notes side by side | Rows and columns | Up to four columns |
 | Typeset math | Yes | Yes, with the result shown while you write |

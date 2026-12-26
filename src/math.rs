@@ -121,6 +121,11 @@ fn typeset(tex: &str, display: bool) -> Typeset {
     worker.as_ref().and_then(ask).unwrap_or_else(|| Err("Formulas do not work here".to_owned()))
 }
 
+/// Whether a formula can be shown.
+pub fn parses(tex: &str) -> bool {
+    typeset(tex, false).is_ok()
+}
+
 /// What is wrong with a formula, without the technical part of the message.
 fn message(e: &str) -> String {
     let e = e.rsplit("parse error: ").next().unwrap_or(e);

@@ -109,6 +109,7 @@ impl App {
             self.focus_editor = true;
             ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
         }
+        self.command(ui, Cmd::PastePlain, icon::CLIPBOARD_TEXT, "Paste without formatting");
         ui.separator();
         more(ui, icon::TEXT_AA, "Format", |ui| {
             for (cmd, _, glyph, label) in MARKS {

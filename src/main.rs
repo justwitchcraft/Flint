@@ -5,6 +5,7 @@ mod app;
 #[cfg(target_os = "linux")]
 mod blur;
 mod buffer;
+mod clip;
 mod code;
 mod config;
 mod date;
@@ -14,7 +15,9 @@ mod find;
 mod fit;
 mod graph;
 mod history;
+mod html;
 mod math;
+mod mathml;
 mod md;
 mod mentions;
 mod moves;

@@ -402,6 +402,11 @@ pub fn from_cells(text: &str) -> Option<String> {
     Some(Grid { align: vec![Align::Left; rows[0].len()], rows }.write("", (0, 0)).0)
 }
 
+/// A table with these cells, of which every row has as many. The first one is the heading.
+pub fn written_rows(rows: Vec<Vec<String>>) -> String {
+    Grid { align: vec![Align::Left; rows[0].len()], rows }.write("", (0, 0)).0
+}
+
 /// Puts copied cells into the table at `pos`, starting at that cell. It grows as needed.
 pub fn fill(n: &Note, pos: usize, text: &str) -> Option<Edit> {
     let s = spot(n, pos)?;

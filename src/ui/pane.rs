@@ -523,6 +523,7 @@ impl App {
     fn note(&mut self, ui: &mut Ui, pane: usize, page: Rect, path: &Path) {
         let front = pane == self.focus;
         if front {
+            self.paste(ui);
             self.suggest(ui);
             let escape = |ui: &Ui| ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             // Escape also takes away what a search pointed out.
