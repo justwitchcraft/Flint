@@ -602,41 +602,38 @@ impl App {
                 let rect = rect.translate(all.min.to_vec2());
                 let rect = egui::emath::GuiRounding::round_to_pixels(rect, ui.pixels_per_point());
                 let width = (paper.pages[n].x * sharp).round();
-                self.images.paint(ui, &pdf::page(&file, n), rect, width, &p);
-                let Some(written) = paper.written(n) else { continue };
-                let paint = |part: &Range<usize>, color: Color32| {
-                    let mut all: Option<Rect> = None;
-                    for area in written.text.areas(part) {
-                        let area = (area * sheets.scale).translate(rect.min.to_vec2());
-                        ui.painter().rect_filled(area.expand2(vec2(0.5, 0.0)), 2, color);
-                        if area.intersects(body) {
-                            all = Some(all.map_or(area, |a| a.union(area)));
+                let marks = || {
+                    let Some(written) = paper.written(n) else { return };
+                    let areas = |part: &Range<usize>| {
+                        let areas = written.text.areas(part).into_iter();
+                        areas.map(|a| (a * sheets.scale).translate(rect.min.to_vec2()))
+                    };
+                    let mark = |part: &Range<usize>, color: Color32| {
+                        for area in areas(part) {
+                            ui.painter().rect_filled(area.expand2(vec2(0.5, 0.0)), 2, color);
                         }
+                    };
+                    for (part, _) in self.quotes.on(path, &quotes, &paper, n).iter() {
+                        mark(part, QUOTED);
                     }
-                    all
-                };
-                for (part, _) in self.quotes.on(path, &quotes, &paper, n).iter() {
-                    paint(part, QUOTED);
-                }
-                for (i, m) in reader.found.get(n).into_iter().flatten().flatten().enumerate() {
-                    paint(m, FOUND);
-                    if reader.current == Some((n, i)) {
-                        for area in written.text.areas(m) {
-                            let area = (area * sheets.scale).translate(rect.min.to_vec2());
+                    let found = reader.found.get(n).into_iter().flatten().flatten();
+                    for (i, part) in found.enumerate() {
+                        mark(part, FOUND);
+                        if reader.current == Some((n, i)) {
                             let line = Stroke::new(1.5, CURRENT);
-                            ui.painter().rect_stroke(
-                                area.expand(1.0),
-                                2,
-                                line,
-                                StrokeKind::Outside,
-                            );
+                            for area in areas(part) {
+                                let (area, kind) = (area.expand(1.0), StrokeKind::Outside);
+                                ui.painter().rect_stroke(area, 2, line, kind);
+                            }
                         }
                     }
-                }
-                if let Some(part) = reader.part(n, &written.text) {
-                    let area = paint(&part, p.accent.gamma_multiply(0.34));
-                    chosen = chosen.into_iter().chain(area).reduce(|a, b| a.union(b));
-                }
+                    if let Some(part) = reader.part(n, &written.text) {
+                        mark(&part, p.accent.gamma_multiply(0.34));
+                        let seen = areas(&part).filter(|a| a.intersects(body));
+                        chosen = chosen.into_iter().chain(seen).reduce(|a, b| a.union(b));
+                    }
+                };
+                self.images.page(ui, &pdf::page(&file, n), rect, width, &p, marks);
             }
             if step != 0.0 {
                 ui.scroll_with_delta(vec2(0.0, -step));

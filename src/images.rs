@@ -97,15 +97,7 @@ impl Images {
         let found = self.show(ui.ctx(), path, width * ui.pixels_per_point());
         let shown = found.as_ref().map_or(0.0, |f| f.appeared);
         if pdf::split(path).is_some() {
-            ui.painter().rect_filled(rect, 3, Color32::WHITE);
-            if let Some(found) = found {
-                let image = Image::new((found.texture.id(), rect.size()));
-                let image = image.tint(Color32::WHITE.gamma_multiply(shown));
-                image.corner_radius(3).paint_at(ui, rect);
-            }
-            let line = Stroke::new(1.0, p.line);
-            ui.painter().rect_stroke(rect, 3, line, StrokeKind::Outside);
-            return;
+            return self.page(ui, path, rect, width, p, || {});
         }
         if shown < 1.0 {
             ui.painter().rect_filled(rect, 6, p.inset.gamma_multiply(1.0 - shown));
@@ -121,6 +113,27 @@ impl Images {
         image.corner_radius(6).paint_at(ui, area);
     }
 
+    /// Paints a page of a PDF. What `marks` paints is behind the letters, like with a real marker.
+    pub fn page(
+        &self,
+        ui: &Ui,
+        page: &Path,
+        rect: Rect,
+        width: f32,
+        p: &Palette,
+        marks: impl FnOnce(),
+    ) {
+        ui.painter().rect_filled(rect, 3, Color32::WHITE);
+        marks();
+        if let Some(found) = self.show(ui.ctx(), page, width * ui.pixels_per_point()) {
+            let image = Image::new((found.texture.id(), rect.size()));
+            let image = image.tint(Color32::WHITE.gamma_multiply(found.appeared));
+            image.corner_radius(3).paint_at(ui, rect);
+        }
+        let line = Stroke::new(1.0, p.line);
+        ui.painter().rect_stroke(rect, 3, line, StrokeKind::Outside);
+    }
+
     /// A picture in its full size, to be used elsewhere, on paper if it should not be seen through.
     pub fn whole(&self, path: &Path, paper: Option<Color32>) -> Option<ColorImage> {
         let size = self.size(path)?;
@@ -129,6 +142,7 @@ impl Images {
         // Drawings are often shown larger than they are.
         let width = if is_sharp(path) { exact(size, size.x * 2.0, 8192.0) } else { u32::MAX };
         let image = Job { path: path.to_owned(), svg, version: 0, width, papers }.read()?.image;
+        let paper = paper.or(pdf::split(path).map(|_| Color32::WHITE));
         let Some(paper) = paper else { return Some(image) };
         let paper = Color32::from_rgb(paper.r(), paper.g(), paper.b());
         let pixels = image.pixels().iter().map(|c| paper.blend(*c)).collect();
@@ -487,10 +501,20 @@ fn paint(svg: &str, trim: bool, width: u32) -> Option<Picture> {
     Some(Picture { reads: Reads::new(&image), image, size: drawing.size })
 }
 
+/// A page without the white of its paper. In front of white it looks the same as before.
+fn ink(page: &ColorImage) -> ColorImage {
+    let ink = |c: &Color32| {
+        let white = c.r().min(c.g()).min(c.b());
+        let [r, g, b] = [c.r(), c.g(), c.b()].map(|c| c - white);
+        Color32::from_rgba_premultiplied(r, g, b, 255 - white)
+    };
+    ColorImage::new(page.resolution(), page.pixels().iter().map(ink).collect())
+}
+
 fn read(path: &Path, width: u32, papers: &Papers) -> Option<Picture> {
     if let Some((file, n)) = pdf::split(path) {
         let paper = papers.read(file).ok()?;
-        let (size, image) = (*paper.pages.get(n)?, paper.paint(n, width)?);
+        let (size, image) = (*paper.pages.get(n)?, ink(&paper.paint(n, width)?));
         // Whoever sees a page can also select what is on it.
         paper.write_out(n);
         return Some(Picture { reads: Reads::ANYWHERE, image, size });
@@ -607,6 +631,20 @@ mod tests {
         assert_ne!(images.size(&path), guess);
         assert_eq!(images.news(&ctx), news + 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pages_look_the_same_without_their_paper() {
+        let colors = [0x000000, 0xffffff, 0x808080, 0xc89664, 0xffff00, 0x0a0b0c];
+        let color = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+        let page = ColorImage::new([6, 1], colors.map(color).to_vec());
+        let ink = ink(&page);
+        assert_eq!(ink.pixels()[..2], [Color32::BLACK, Color32::TRANSPARENT]);
+        for (new, old) in ink.pixels().iter().zip(page.pixels()) {
+            let new = Color32::WHITE.blend(*new);
+            let far = |f: fn(&Color32) -> u8| f(&new).abs_diff(f(old));
+            assert!(far(Color32::r).max(far(Color32::g)).max(far(Color32::b)) <= 1, "{new:?}");
+        }
     }
 
     #[test]

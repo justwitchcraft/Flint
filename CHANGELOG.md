@@ -85,7 +85,7 @@
 - `[[file.pdf#page=3]]` opens a PDF on that page, and `![[file.pdf#page=3]]` shows the page in the note.
 - PDF files are offered next to notes when you go to something by its name (Ctrl+O).
 - Find works in PDF files too (Ctrl+F, F3). It also finds what goes on in the next line, even a word that is divided there.
-- Text selected in a PDF becomes a quote in the note beside it, with a link to its page (Ctrl+Shift+9, or the button above the text). What notes quote is marked in the file, which itself stays as it is, and a click on a mark leads to the note.
+- Text selected in a PDF becomes a quote in the note beside it, with a link to its page (Ctrl+Shift+9, or the button above the text). What notes quote is marked in the file as if with a highlighter, but the file itself stays as it is. A click on a mark leads to the note.
 - Spelling: dots appear under words that are in none of the Hunspell dictionaries on your computer. F7 goes from one to the next and offers corrections, and a right click does the same. Words you add are kept in `~/.config/flint/words.txt`. Code, links, tags, names such as GitHub and other alphabets are left alone.
 - In a `query` block, the parts of a search are suggested as well: operators with what they do, tags, folders, and properties with their values.
 - Selected text can be dragged to another place, or copied there with Ctrl. On Linux, a click with the middle button inserts what is selected in any program, and text selected in Flint with the keyboard can be inserted elsewhere like this too.
