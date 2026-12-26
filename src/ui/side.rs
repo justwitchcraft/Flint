@@ -1,6 +1,7 @@
 //! The panels at both sides of the window.
 
-use super::{BAR, job, search::Mark};
+use super::search::{Clicked, Mark, Style};
+use super::{BAR, job};
 use crate::app::{App, Cmd, Overlay, Side};
 use crate::edit::{self, Heading};
 use crate::search;
@@ -140,8 +141,9 @@ impl App {
         }
         let Some(v) = &self.vault else { return };
         let list = &mut self.backlinks.2;
-        let picked = ui.push_id("backlinks", |ui| list.show(ui, &self.palette, v, Mark::Link));
-        if let Some(pick) = picked.inner {
+        let style = Style { mark: Mark::Link, replace: None };
+        let clicked = ui.push_id("backlinks", |ui| list.show(ui, &self.palette, v, style)).inner;
+        if let Some(Clicked::Pick(pick)) = clicked {
             self.open_pick(pick);
         }
     }

@@ -244,6 +244,45 @@ fn search_leads_to_every_place_with_the_keyboard() {
 }
 
 #[test]
+fn replacing_in_all_notes_can_be_taken_back() {
+    let files = [("A.md", "red **red**\nred"), ("B.md", "Red"), ("C.md", "blue")];
+    let (d, mut h) = harness("replace", &files, Look::Live);
+    typed(&mut h, "a ");
+    h.state_mut().search_for("red");
+    h.state_mut().search.replacing = true;
+    h.state_mut().search.with = "green".into();
+    h.run_steps(3);
+    // The text that is not saved yet counts as well.
+    assert!(h.state_mut().save_all());
+    h.state_mut().revision += 1;
+    h.run_steps(2);
+    let line = h.get_by_role_and_label(Role::ListItem, "a red red").rect();
+    h.event(Event::PointerMoved(line.center()));
+    h.run_steps(2);
+    h.get_by_label("Replace here").click();
+    h.run_steps(3);
+    assert_eq!(text(&mut h), "a green **green**\nred");
+    h.get_by_label("Replaced 2 places in 1 note");
+    h.get_by_label("Replace all 2").click();
+    h.run_steps(3);
+    assert_eq!(
+        (read(&d, "A.md").as_str(), read(&d, "B.md").as_str()),
+        ("a green **green**\ngreen", "green")
+    );
+    assert_eq!(text(&mut h), "a green **green**\ngreen", "open notes follow");
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert_eq!(
+        (text(&mut h).as_str(), read(&d, "B.md").as_str()),
+        ("a green **green**\nred", "Red")
+    );
+    // Two words would each be replaced, which is hardly ever meant.
+    h.state_mut().search_for("red green");
+    h.run_steps(3);
+    h.get_by_label("Put the words in quotes to replace them");
+}
+
+#[test]
 fn selected_text_stays_when_it_is_linked() {
     let table = "about beds\n\n| a | b |\n|---|---|\n| x | Beds |";
     let (d, mut h) = harness("link", &[("A.md", table), ("Garden beds.md", "")], Look::Live);
@@ -856,6 +895,14 @@ fn every_view_draws() {
     h.state_mut().search_for("note link");
     h.run_steps(2);
     shot(&mut h, "search");
+    h.state_mut().search_for("note");
+    h.state_mut().search.replacing = true;
+    h.state_mut().search.with = "page".into();
+    h.run_steps(2);
+    let row = h.get_all_by_role(Role::ListItem).nth(3).unwrap().rect();
+    h.event(Event::PointerMoved(row.center()));
+    shot(&mut h, "replace");
+    h.state_mut().search.replacing = false;
     h.state_mut().search_for("");
     h.run_steps(2);
     shot(&mut h, "search-help");

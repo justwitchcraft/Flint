@@ -17,6 +17,7 @@ tags: [obsidian, flint, reference]
 | Typeset math and diagrams | Yes | Shown as source |
 | Embedding a single paragraph (`#^id`) | Yes | Shows the whole note |
 | Search operators | Many | Nearly all of them |
+| Replace in all notes | With a plugin | Yes, with a preview and undo |
 | PDF, audio and video | Shown in the note | Opened in another application |
 | Canvas, bases, plugins, mobile | Yes | No |
 

@@ -308,6 +308,8 @@ struct Finder<'a> {
     name: &'a str,
     /// Matches of each word to keep.
     most: usize,
+    /// Leaves out tags and other things that only limit the search.
+    words: bool,
 }
 
 impl Finder<'_> {
@@ -360,7 +362,11 @@ impl Finder<'_> {
                     }
                 }
                 // Tags of the whole note are listed among its properties.
-                part.is_none() || out.text.len() > before
+                let ok = part.is_none() || out.text.len() > before;
+                if self.words {
+                    out.text.truncate(before);
+                }
+                ok
             }
             Node::Property(name, value) => {
                 let Some(yaml) = md::front_matter(text).0.filter(|_| part.is_none()) else {
@@ -530,7 +536,7 @@ impl Query {
     fn check(&self, note: &Note) -> Option<(u8, Found)> {
         let name = note.name();
         let mut m = Matches::default();
-        let finder = Finder { note, name: &name, most: KEPT };
+        let finder = Finder { note, name: &name, most: KEPT, words: false };
         if !finder.check(self.root.as_ref()?, None, &mut m) {
             return None;
         }
@@ -551,14 +557,55 @@ impl Query {
 
     /// Every match in the text of a note.
     pub fn places(&self, note: &Note) -> Vec<Range<usize>> {
+        self.matches(note, false)
+    }
+
+    fn matches(&self, note: &Note, words: bool) -> Vec<Range<usize>> {
         let mut m = Matches::default();
         let name = note.name();
         if let Some(root) = &self.root {
-            Finder { note, name: &name, most: usize::MAX }.check(root, None, &mut m);
+            Finder { note, name: &name, most: usize::MAX, words }.check(root, None, &mut m);
         }
         m.text.retain(|r| !r.is_empty());
         tidy(&mut m.text);
         m.text
+    }
+
+    /// The text to look for, if something else can be put in its place: there has to be exactly
+    /// one, next to names with a colon that limit where it is looked for.
+    pub fn replaceable(&self) -> Result<&Pattern, &'static str> {
+        fn collect<'a>(node: &'a Node, out: &mut Vec<&'a Pattern>) {
+            match node {
+                Node::Find(Field::Any | Field::Text, p) => out.push(p),
+                Node::In(_, Some(inner)) => collect(inner, out),
+                Node::All(nodes) | Node::Any(nodes) => nodes.iter().for_each(|n| collect(n, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        self.root.iter().for_each(|n| collect(n, &mut found));
+        match found[..] {
+            [one] => Ok(one),
+            [] => Err("There is no text to replace"),
+            _ => Err("Put the words in quotes to replace them"),
+        }
+    }
+
+    /// The text of a note after replacing the matches that `only` allows, and how many there were.
+    pub fn replace(
+        &self,
+        note: &Note,
+        with: &str,
+        only: impl Fn(&Range<usize>) -> bool,
+    ) -> Option<(String, usize)> {
+        let pattern = self.replaceable().ok()?;
+        let mut places = self.matches(note, true);
+        places.retain(only);
+        let mut text = note.text.clone();
+        for r in places.iter().rev() {
+            text.replace_range(r.clone(), &pattern.replacement(&note.text, r, with));
+        }
+        (!places.is_empty()).then_some((text, places.len()))
     }
 
     pub fn run(&self, vault: &Vault, sort: Sort) -> Vec<Found> {
@@ -605,6 +652,7 @@ pub fn backlinks(vault: &Vault, path: &Path) -> Vec<Found> {
 #[derive(Debug, Default, PartialEq)]
 pub struct Snippet {
     pub text: String,
+    /// The matches. There is one for each of those in the line, even if it is cut off.
     pub marks: Vec<Range<usize>>,
     /// Whether it is a task, and if so, whether that is done.
     pub task: Option<bool>,
@@ -674,7 +722,6 @@ impl Snippet {
             let plain = Shown::plain(raw[start..].trim_end(), start, 0);
             out = Self { marks: marks(&plain), text: plain.text, task: None, heading: false };
         }
-        out.marks.retain(|m| m.start < m.end);
         out.shorten();
         out
     }
@@ -695,10 +742,7 @@ impl Snippet {
         if let Some((end, _)) = self.text.char_indices().nth(MOST) {
             self.text.truncate(end);
             self.text.push('\u{2026}');
-            self.marks.retain_mut(|m| {
-                m.end = m.end.min(end);
-                m.start < m.end
-            });
+            self.marks.iter_mut().for_each(|m| *m = m.start.min(end)..m.end.min(end));
         }
     }
 }
@@ -819,6 +863,27 @@ mod tests {
         let (text, marks, _) = show("needle", &long);
         assert!(text.starts_with("\u{2026}word") && text.ends_with('\u{2026}'), "{text}");
         assert!(marks == "needle" && text.chars().count() < 210);
+    }
+
+    #[test]
+    fn replacing_changes_only_what_was_searched() {
+        let n = note("A.md", "#red red\n- [ ] Red x\nred\n");
+        let run = |query: &str, with: &str| {
+            let q = Query::parse(query, false).unwrap();
+            q.replaceable().map(|_| q.replace(&n, with, |_| true))
+        };
+        let want = |text: &str, n: usize| Ok(Some((text.to_owned(), n)));
+        assert_eq!(run("red", "blue"), want("#blue blue\n- [ ] blue x\nblue\n", 4));
+        assert_eq!(
+            run("tag:red line:(match-case:Red)", "b"),
+            want("#red red\n- [ ] b x\nred\n", 1)
+        );
+        assert_eq!(run("/(r)ed$/", "$1!"), want("#red r!\n- [ ] Red x\nr!\n", 2));
+        assert_eq!(run("tag:red red", "blue"), want("#blue blue\n- [ ] blue x\nblue\n", 4));
+        assert_eq!(run("tag:blue red", "b"), Ok(None));
+        assert!(run("red x", "").is_err() && run("tag:red", "").is_err());
+        let q = Query::parse("red", false).unwrap();
+        assert_eq!(q.replace(&n, "", |r| r.start > 20).unwrap().0, "#red red\n- [ ] Red x\n\n");
     }
 
     #[test]

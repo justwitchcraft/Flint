@@ -29,13 +29,15 @@ pub enum Change {
         /// Where it is now, below `.trash`.
         kept: PathBuf,
     },
+    /// Texts were changed in several notes.
+    Edit(Vec<Text>),
 }
 
 impl Change {
     /// Notes whose text was changed.
     pub fn texts(&self) -> &[Text] {
         match self {
-            Self::Move { texts, .. } => texts,
+            Self::Move { texts, .. } | Self::Edit(texts) => texts,
             Self::Trash { .. } => &[],
         }
     }
@@ -171,6 +173,14 @@ impl Vault {
         texts.into_iter().filter(written).collect()
     }
 
+    /// Changes several notes at once. Those that are different on disk by now are left alone.
+    pub fn rewrite(&mut self, mut texts: Vec<Text>) -> io::Result<Change> {
+        texts.retain(|t| fs::read_to_string(self.abs(&t.path)).is_ok_and(|now| now == t.before));
+        let texts = self.write_texts(texts);
+        self.refresh()?;
+        Ok(Change::Edit(texts))
+    }
+
     /// Moves a note, file or folder to `.trash` inside the vault. Nothing is deleted for good.
     pub fn trash(&mut self, path: &Path) -> io::Result<Change> {
         safe(path)?;
@@ -212,6 +222,7 @@ impl Vault {
                 fs::rename(self.abs(kept), self.abs(path))?;
                 Vec::new()
             }
+            Change::Edit(texts) => texts.clone(),
         };
         let mut left = 0;
         for t in &texts {
@@ -327,6 +338,16 @@ mod tests {
         v.save(Path::new("C.md"), "[[Z]] and more").unwrap();
         assert_eq!(v.undo(&change).unwrap(), 1);
         assert_eq!((text(&v, "B.md"), text(&v, "C.md")), ("[[A]]".into(), "[[Z]] and more".into()));
+        let edit = |path: &str, before: &str, after: &str| Text {
+            path: path.into(),
+            before: before.into(),
+            after: after.into(),
+        };
+        let change = v.rewrite(vec![edit("A.md", "a", "b"), edit("B.md", "old", "new")]).unwrap();
+        assert_eq!(change, Change::Edit(vec![edit("A.md", "a", "b")]));
+        assert_eq!((text(&v, "A.md"), text(&v, "B.md")), ("b".into(), "[[A]]".into()));
+        assert_eq!(v.undo(&change).unwrap(), 0);
+        assert_eq!(text(&v, "A.md"), "a");
     }
 
     #[test]

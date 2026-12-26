@@ -7,7 +7,7 @@ use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
 use crate::find::fold;
 use crate::graph::Graph;
-use crate::moves::Change;
+use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::system;
@@ -743,6 +743,18 @@ impl App {
         }
     }
 
+    /// Changes several notes at once.
+    pub fn rewrite(&mut self, texts: Vec<Text>, say: impl FnOnce(usize) -> String) {
+        let Some(vault) = self.vault.as_mut().filter(|_| !texts.is_empty()) else { return };
+        let result = vault.rewrite(texts);
+        self.revision += 1;
+        if let Some(change) = self.check("Could not change the notes", result) {
+            let text = say(change.texts().len());
+            self.done(change, &text);
+        }
+        self.reload();
+    }
+
     /// Takes back the last change to files.
     pub fn undo_files(&mut self) {
         if !self.save_all() {
@@ -756,6 +768,7 @@ impl App {
         match &change {
             Change::Move { from, to, .. } => self.moved(to, from),
             Change::Trash { path, .. } => _ = self.open_note(path, To::NewTab),
+            Change::Edit(_) => {}
         }
         self.reload();
         self.remember();

@@ -10,6 +10,7 @@
 - Find and replace in a note (Ctrl+F, Ctrl+H, F3), with whole words, case and regular expressions.
 - Search in all notes understands quotes, `-word`, `OR`, parentheses, regular expressions and the operators of Obsidian: `tag:`, `path:`, `file:`, `line:`, `block:`, `section:`, `task-todo:`, `[property:value]` and others.
 - Results are sorted by how well they match, show the finished text with the matches marked, and can be gone through with the arrow keys. F3 goes on in the note that was opened.
+- Replace in all notes, or in one note or line, with a preview of every change. It can be undone.
 - Searching and choosing notes ignores accents unless you type some: `zolty` finds `żółty`.
 - Notes side by side in up to four panes. Drag a tab or a note to the edge of a page, or press Ctrl+\.
 - Tabs can be reordered, pinned and reopened (Ctrl+Shift+T), and each has its own history.
