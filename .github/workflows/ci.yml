@@ -1,0 +1,48 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # A release needs these checks as well.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Both parts run at the same time, on every system.
+  check:
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        part: [lint, test]
+    steps:
+      # Some tests compare files byte by byte.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      # One test draws a picture, and there is no graphics card.
+      - if: matrix.part == 'test' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part }}
+          cache-on-failure: true
+      - if: matrix.part == 'lint'
+        run: cargo fmt --check
+      - if: matrix.part == 'lint'
+        run: cargo clippy --all-targets -- -D warnings
+      - if: matrix.part == 'test'
+        run: cargo test --no-fail-fast
+        env:
+          RUST_BACKTRACE: 1
