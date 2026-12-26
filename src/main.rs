@@ -45,6 +45,9 @@ mod workspace;
 use eframe::egui::ViewportBuilder;
 use std::path::PathBuf;
 
+/// The smallest size of the window.
+const LEAST: [f32; 2] = [420.0, 380.0];
+
 fn main() -> eframe::Result {
     let arg = std::env::args_os().nth(1);
     if arg.as_ref().is_some_and(|a| a == "--help" || a == "-h") {
@@ -69,8 +72,9 @@ fn main() -> eframe::Result {
         .with_app_id("flint")
         .with_decorations(false)
         .with_transparent(true)
-        .with_inner_size([1200.0, 780.0])
-        .with_min_inner_size([560.0, 380.0]);
+        .with_inner_size(config.window.map(|x| x.clamp(LEAST[1], 10_000.0)))
+        .with_maximized(config.maximized)
+        .with_min_inner_size(LEAST);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "flint",

@@ -1658,6 +1658,30 @@ fn commands_from_the_list_lead_to_where_they_should() {
 }
 
 #[test]
+fn sizes_are_there_again_after_a_restart() {
+    let (d, mut h) = harness("sizes", &[("A.md", "x")], Look::Live);
+    let edge = h.state().config.panels[0] + 8.0;
+    drag(&mut h, pos2(edge, 500.0), pos2(edge + 90.0, 500.0));
+    h.run_steps(3);
+    let widths = h.state().config.panels;
+    assert!((widths[0] - 340.0).abs() < 8.0, "{widths:?}");
+    // The size of the window is kept without the zoom, which comes later.
+    h.state_mut().config.zoom = 1.25;
+    let ctx = h.ctx.clone();
+    h.state_mut().restyle(&ctx);
+    h.run_steps(3);
+    assert_eq!(h.state().config.window, [1200.0, 780.0]);
+    h.set_size(vec2(1000.0, 700.0));
+    h.run_steps(3);
+    let config = h.state().config.clone();
+    assert_eq!(config.window, [1250.0, 875.0]);
+    // After it was drawn, this is the width that a panel has.
+    let mut again = start(&d.0, Config { zoom: 1.0, ..config });
+    again.run_steps(3);
+    assert_eq!(again.state().config.panels, widths);
+}
+
+#[test]
 fn panels_lie_over_the_note_in_a_narrow_window() {
     use super::dock::Edge;
     let files = [("A.md", "# One\ntext [[B]]\n"), ("B.md", "# Two\nsoil\n")];

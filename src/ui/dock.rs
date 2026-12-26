@@ -22,18 +22,12 @@ const MOST: f32 = 480.0;
 /// Seconds until a panel is all the way over the notes.
 const SLIDE: f32 = 0.12;
 
+#[derive(Default)]
 pub struct Dock {
     /// The panel that lies over the notes.
     over: Option<Edge>,
     /// Whether there is no room for the panel at the left and at the right.
     tight: [bool; 2],
-    widths: [f32; 2],
-}
-
-impl Default for Dock {
-    fn default() -> Self {
-        Self { over: None, tight: [false; 2], widths: [250.0, 240.0] }
-    }
 }
 
 impl Dock {
@@ -97,7 +91,10 @@ impl App {
         let n = self.panes.len();
         let least = if n > 1 { EACH * n as f32 } else { ALONE };
         let room = ui.max_rect().width() - least;
-        let [left, right] = self.dock.widths;
+        for (width, least) in self.config.panels.iter_mut().zip(LEAST) {
+            *width = width.clamp(least, MOST);
+        }
+        let [left, right] = self.config.panels;
         self.dock.tight[0] = room < left;
         // The one with the files stays longer.
         let taken = if self.docked(Edge::Left) { left } else { 0.0 };
@@ -113,16 +110,16 @@ impl App {
                 continue;
             }
             let (i, other) = (edge as usize, [Edge::Right, Edge::Left][edge as usize]);
-            let taken = if self.docked(other) { self.dock.widths[other as usize] } else { 0.0 };
+            let taken = if self.docked(other) { self.config.panels[other as usize] } else { 0.0 };
             let most = (room - taken).clamp(LEAST[i], MOST);
             let panel = match edge {
                 Edge::Left => Panel::left("left"),
                 Edge::Right => Panel::right("right"),
             };
             let panel = panel.frame(frame).show_separator_line(false);
-            let panel = panel.default_size(self.dock.widths[i]).size_range(LEAST[i]..=most);
+            let panel = panel.default_size(self.config.panels[i]).size_range(LEAST[i]..=most);
             let shown = panel.show(ui, |ui| self.panel(ui, edge));
-            self.dock.widths[i] = shown.response.rect.width();
+            self.config.panels[i] = shown.response.rect.width();
         }
     }
 
@@ -142,7 +139,7 @@ impl App {
     fn floating_panel(&mut self, ctx: &Context, edge: Edge, id: Id, open: bool, t: f32) {
         let p = self.palette;
         let window = ctx.content_rect();
-        let width = self.dock.widths[edge as usize].min(window.width() - 60.0);
+        let width = self.config.panels[edge as usize].min(window.width() - 60.0);
         let away = (1.0 - t).powi(2) * (width + 20.0);
         let x = match edge {
             Edge::Left => window.left() - away,

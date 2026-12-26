@@ -41,6 +41,11 @@ pub struct Config {
     pub history: bool,
     pub left: bool,
     pub right: bool,
+    /// Widths of the panels at the left and right.
+    pub panels: [f32; 2],
+    /// Size of the window when it was used last, without the zoom, and whether it was maximized.
+    pub window: [f32; 2],
+    pub maximized: bool,
     /// Shows a calendar in the left panel.
     pub calendar: bool,
     /// Shows what the open note is connected with in the right panel.
@@ -93,6 +98,9 @@ impl Default for Config {
             history: true,
             left: true,
             right: true,
+            panels: [250.0, 240.0],
+            window: [1200.0, 780.0],
+            maximized: false,
             calendar: false,
             map: true,
             sunday: None,

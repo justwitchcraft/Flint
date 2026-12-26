@@ -114,6 +114,7 @@ impl App {
             self.shortcuts(&ctx);
         }
         resize_edges(&ctx);
+        self.remember_window(&ctx);
         if self.vault.is_none() {
             self.welcome(ui);
             self.toast(&ctx);
@@ -127,6 +128,15 @@ impl App {
         self.due(&ctx);
         self.overlays(&ctx);
         self.toast(&ctx);
+    }
+
+    /// The window opens in the size it had the last time.
+    fn remember_window(&mut self, ctx: &egui::Context) {
+        let full = ctx.input(|i| i.viewport().fullscreen == Some(true));
+        self.config.maximized = maximized(ctx);
+        if !full && !self.config.maximized {
+            self.config.window = (ctx.content_rect().size() * ctx.zoom_factor()).into();
+        }
     }
 
     fn welcome(&mut self, ui: &mut Ui) {
