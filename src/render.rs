@@ -46,6 +46,16 @@ pub fn is_image(target: &str) -> bool {
     ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].contains(&ext.as_str())
 }
 
+pub fn is_pdf(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+/// The page that a link such as `[[file.pdf#page=3]]` leads to, counted from zero.
+pub fn page_in(heading: Option<&str>) -> usize {
+    let find = |h: &str| h.split('&').find_map(|p| p.trim().strip_prefix("page=")?.parse().ok());
+    heading.and_then(find).map_or(0, |n: usize| n.saturating_sub(1))
+}
+
 /// True when a link target names an attachment rather than a note.
 pub fn is_attachment(target: &str) -> bool {
     let path = Path::new(target);

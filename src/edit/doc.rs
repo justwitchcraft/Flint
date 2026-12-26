@@ -45,7 +45,7 @@ impl Doc {
     pub fn title(&self) -> Option<String> {
         let above = |r| matches!(r, Role::Blank | Role::Front | Role::Property);
         let first = self.model.lines.iter().find(|l| !above(l.role))?;
-        super::heading(self, first).filter(|h| h.level == 1).map(|h| h.text)
+        super::outline::heading(self, first).filter(|h| h.level == 1).map(|h| h.text)
     }
 
     /// The nearest place at or before `pos` where a cursor can be.

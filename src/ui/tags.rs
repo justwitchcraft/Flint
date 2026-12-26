@@ -1,10 +1,11 @@
 //! The tags of all notes as a tree, and new names for them.
 
 use super::files::{Naming, name_field, natural};
+use super::job;
 use super::menu::entry;
-use super::{job, many};
 use crate::app::{App, Side};
-use crate::edit::mix;
+use crate::common::many;
+use crate::common::mix;
 use crate::md;
 use crate::moves::Text;
 use crate::theme;

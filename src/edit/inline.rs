@@ -2,7 +2,7 @@
 
 use super::shown::Style;
 use crate::md::{self, Dest};
-use crate::pdf::{is_pdf, page_in};
+use crate::render::{is_pdf, page_in};
 use crate::tasks::{self, Sign, When};
 use chrono::NaiveDate;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};

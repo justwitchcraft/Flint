@@ -9,6 +9,7 @@ mod capture;
 mod clip;
 mod cmd;
 mod code;
+mod common;
 mod config;
 mod date;
 mod diagram;

@@ -1,9 +1,21 @@
 //! Reads what was set up in Obsidian, so a vault works the same way here.
 //! Nothing is ever written to its folder.
 
-use crate::ui::bookmarks::Bookmark;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+/// Something that is kept at hand above the files.
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bookmark {
+    /// A note or another file.
+    File(PathBuf),
+    /// A heading of a note, or a block in it.
+    Heading(PathBuf, String),
+    Folder(PathBuf),
+    Search(String),
+}
 
 /// Choices that Obsidian keeps with a vault. What was never changed there is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]

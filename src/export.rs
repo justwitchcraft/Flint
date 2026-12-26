@@ -598,7 +598,7 @@ impl<'a> Writer<'a> {
             true => format!("<p><em>{query}</em></p>\n"),
             false => format!("<section class=\"embed\">\n<p class=\"from\">{query}</p>\n"),
         };
-        let more = |n: usize, what: &str| crate::ui::many(n, &format!("more {what}"));
+        let more = |n: usize, what: &str| crate::common::many(n, &format!("more {what}"));
         if answer.hits.is_empty() {
             out.push_str("<p>Nothing found</p>\n");
         } else {

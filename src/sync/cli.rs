@@ -7,7 +7,7 @@ use super::run::claim;
 use super::server::{Server, own_address, own_key};
 use super::shelf::SOON;
 use super::wire::PORT;
-use crate::ui::many;
+use crate::common::many;
 use chrono::Local;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;

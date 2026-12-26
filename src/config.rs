@@ -1,6 +1,7 @@
 //! User settings, stored outside the vault so notes folders stay clean.
 
-use crate::edit::{Look, mix};
+use crate::common::mix;
+use crate::edit::Look;
 use crate::theme::{Palette, Prose, SPACING, Tone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

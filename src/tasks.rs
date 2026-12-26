@@ -2,6 +2,7 @@
 //! write into them.
 
 use crate::date;
+use crate::edit::blocks::list_marker;
 use crate::md;
 use crate::repeat::Rule;
 use crate::vault::{Vault, stem};
@@ -655,6 +656,27 @@ pub fn add(note: &str, task: &str) -> String {
     let text = out[..end.min(out.len())].trim_end_matches('\n').len();
     out.insert_str(text, &format!("\n{space}- [ ] {task}"));
     out
+}
+
+/// Adds something to the end of a note. One line becomes an item of a list, and anything else
+/// stays the way it is.
+pub fn append(note: &str, text: &str) -> String {
+    let marked = |line: &str| {
+        let line = line.trim_start();
+        let block = list_marker(line).is_some() || md::heading_level(line).is_some();
+        block || md::fence(line).is_some() || line.starts_with(['>', '|']) || line.starts_with("$$")
+    };
+    let item = !text.contains('\n') && !marked(text);
+    let text = if item { format!("- {text}") } else { text.to_owned() };
+    let note = note.trim_end();
+    let list = |line: Option<&str>| line.is_some_and(|l| list_marker(l.trim_start()).is_some());
+    let gap = match () {
+        () if note.is_empty() => "",
+        // Lists go on without a gap.
+        () if list(note.lines().last()) && list(text.lines().next()) => "\n",
+        () => "\n\n",
+    };
+    format!("{note}{gap}{text}\n")
 }
 
 #[cfg(test)]

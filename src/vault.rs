@@ -253,7 +253,7 @@ impl Vault {
     fn reindex(&mut self) {
         self.index = Names::new(self.notes.keys().chain(&self.files));
         let paths: Vec<_> = self.notes.keys().chain(&self.files).chain(&self.folders).collect();
-        self.names = crate::edit::mix((paths, self.notes.len(), self.files.len()));
+        self.names = crate::common::mix((paths, self.notes.len(), self.files.len()));
     }
 
     /// The note that a link in the note `from` leads to.

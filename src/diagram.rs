@@ -1,6 +1,6 @@
 //! Diagrams in the language of Mermaid, which are drawn in the background.
 
-use crate::edit::mix;
+use crate::common::mix;
 use crate::math::Formula;
 use crate::svg::{self, Drawing};
 use crate::theme::{Palette, contrast};

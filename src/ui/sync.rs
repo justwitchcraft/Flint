@@ -1,8 +1,9 @@
 //! Syncing in the window: setting it up, and what it has to say.
 
+use super::job;
 use super::settings::{Part, setting, switch};
-use super::{job, many};
 use crate::app::{App, Offer, Overlay};
+use crate::common::many;
 use crate::moves::follow;
 use crate::sync::{
     Link, News, PORT, Question, Reply, Server, State, Status, Syncing, explained, own_key,

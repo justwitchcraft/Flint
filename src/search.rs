@@ -5,19 +5,18 @@
 //! such as `tag:`, `path:` or `line:`, limit where to look. Queries written for Obsidian work too.
 
 use crate::date;
-use crate::edit::shown::{Shown, show};
-use crate::edit::{Look, inline};
+use crate::edit::inline;
+use crate::edit::shown::{Look, Shown, show};
 use crate::find::{Options, Pattern, fold};
-use crate::graph::Web;
 use crate::md;
 use crate::tasks;
-use crate::vault::{Note, Vault, is_note};
+use crate::vault::{Note, Vault};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Matches of each word that are listed of a note. Those after them are not even counted.
 const KEPT: usize = 100;
@@ -646,26 +645,6 @@ pub fn everywhere<T: Send>(vault: &Vault, f: impl Fn(&Note) -> Option<T> + Sync)
             .collect();
         jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
     })
-}
-
-/// Notes that link to `path`, with the lines the links are on.
-pub fn backlinks(vault: &Vault, web: &Web, path: &Path) -> Vec<Found> {
-    // Only notes are part of the web, but other files have links to them as well.
-    let note = is_note(path);
-    let from: Vec<&Note> = if note {
-        web.leading_to(path).filter_map(|p| vault.notes.get(p)).collect()
-    } else {
-        vault.notes.values().collect()
-    };
-    let found = from.into_iter().filter_map(|n| {
-        let mine = |l: &&md::Link| match note {
-            true => vault.resolve(&l.target, &n.path).as_deref() == Some(path),
-            false => vault.leads_to(l, &n.path, path),
-        };
-        let marks: Vec<_> = n.info.links.iter().filter(mine).map(|l| l.range.clone()).collect();
-        (!marks.is_empty()).then(|| Found::new(n, marks))
-    });
-    found.collect()
 }
 
 /// A line as it reads, without Markdown symbols and not longer than needed.

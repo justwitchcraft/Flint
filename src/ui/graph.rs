@@ -3,8 +3,9 @@
 use super::card::Over;
 use super::menu::entry;
 use super::settings::{choice, switch};
-use super::{job, many, pane::FOOT};
+use super::{job, pane::FOOT};
 use crate::app::App;
+use crate::common::many;
 use crate::graph::{Colors, Kind, Options};
 use crate::render::{Action, Dest};
 use crate::theme::Palette;

@@ -4,8 +4,10 @@ use crate::edit::Doc;
 use crate::edit::blocks::{Line, Role};
 use crate::edit::inline::{self, Elem, Kind};
 use crate::find::{Options, Pattern};
+use crate::graph::Web;
+use crate::md;
 use crate::search::{Found, everywhere};
-use crate::vault::{Note, Vault};
+use crate::vault::{Note, Vault, is_note};
 use std::ops::Range;
 use std::path::Path;
 
@@ -107,6 +109,26 @@ pub fn link(
         text.replace_range(r.clone(), &link);
     }
     (!places.is_empty()).then_some((text, places.len()))
+}
+
+/// Notes that link to `path`, with the lines the links are on.
+pub fn backlinks(vault: &Vault, web: &Web, path: &Path) -> Vec<Found> {
+    // Only notes are part of the web, but other files have links to them as well.
+    let note = is_note(path);
+    let from: Vec<&Note> = if note {
+        web.leading_to(path).filter_map(|p| vault.notes.get(p)).collect()
+    } else {
+        vault.notes.values().collect()
+    };
+    let found = from.into_iter().filter_map(|n| {
+        let mine = |l: &&md::Link| match note {
+            true => vault.resolve(&l.target, &n.path).as_deref() == Some(path),
+            false => vault.leads_to(l, &n.path, path),
+        };
+        let marks: Vec<_> = n.info.links.iter().filter(mine).map(|l| l.range.clone()).collect();
+        (!marks.is_empty()).then(|| Found::new(n, marks))
+    });
+    found.collect()
 }
 
 #[cfg(test)]

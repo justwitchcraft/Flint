@@ -1,7 +1,8 @@
 //! A look at what a link leads to, shown next to the link.
 
-use super::{job, many};
+use super::job;
 use crate::app::App;
+use crate::common::many;
 use crate::date;
 use crate::edit::{Env, Inner, Look, Output, file_kind};
 use crate::pdf;

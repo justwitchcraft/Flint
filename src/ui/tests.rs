@@ -364,7 +364,7 @@ fn selected_text_stays_when_it_is_linked() {
     let vault = h.state().vault.as_ref().unwrap();
     let mut web = crate::graph::Web::default();
     web.read(vault, 1);
-    let linked = crate::search::backlinks(vault, &web, Path::new("Garden beds.md"));
+    let linked = crate::mentions::backlinks(vault, &web, Path::new("Garden beds.md"));
     assert_eq!(linked[0].count, 2);
 }
 

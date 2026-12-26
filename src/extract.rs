@@ -274,7 +274,7 @@ mod tests {
         let sel = Sel::new(at[0], at.get(1).map_or(at[0], |i| i - 1));
         let part = find(&Doc::new(text.clone()), sel).expect("something to move");
         // Tests run at the same time, so each text needs a folder of its own.
-        let folder = format!("extract-{}", edit::mix(marked));
+        let folder = format!("extract-{}", crate::common::mix(marked));
         let (_d, mut v) = vault(&folder, &[("Old.md", &text)]);
         let name = if part.name.is_empty() { "-".into() } else { part.name.clone() };
         let part = Part { name, ..part };

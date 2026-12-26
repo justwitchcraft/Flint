@@ -4,7 +4,7 @@ use super::client::{Client, News, Question, Reply, call, device, odd};
 use super::link::Link;
 use super::shelf::SOON;
 use super::wire::{Answer, Ask, End, Line, PATIENCE, PULSE};
-use crate::edit::mix;
+use crate::common::mix;
 use crate::watch::Watch;
 use std::collections::BTreeMap;
 use std::fs::{self, File};

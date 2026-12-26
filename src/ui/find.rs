@@ -3,7 +3,8 @@
 use crate::app::App;
 use crate::buffer::{Change, Edit, Sel};
 use crate::cmd::{Cmd, shortcut_text};
-use crate::edit::{Look, mix};
+use crate::common::mix;
+use crate::edit::Look;
 use crate::find::{Options, Pattern};
 use crate::workspace::Tab;
 use eframe::egui::{

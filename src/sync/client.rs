@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How much is sent in one go: so many files, or so many bytes. A larger file goes alone.
@@ -144,8 +144,14 @@ pub fn try_link(link: &Link) -> io::Result<()> {
     call(link, &device()).map(drop)
 }
 
-/// The name of this computer.
+/// What this device is called, if its system does not say so. A phone does not.
+pub static NAME: OnceLock<String> = OnceLock::new();
+
+/// The name of this device.
 pub fn device() -> String {
+    if let Some(name) = NAME.get() {
+        return name.clone();
+    }
     gethostname::gethostname().to_string_lossy().into_owned()
 }
 

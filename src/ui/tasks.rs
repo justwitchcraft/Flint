@@ -1,14 +1,15 @@
 //! A page with the tasks of all notes.
 
 use super::card::Over;
+use super::job;
 use super::menu::entry;
 use super::pane::title_size;
-use super::{job, many};
 use crate::app::App;
+use crate::common::many;
+use crate::common::mix;
 use crate::date;
-use crate::edit::{Asked, blocks::list_marker, brief, checkbox, mix, side};
+use crate::edit::{Asked, brief, checkbox, side};
 use crate::find::fold;
-use crate::md;
 use crate::moves::Text;
 use crate::render::Dest;
 use crate::tasks::{self, Changes, Group, Part, Said, Task};
@@ -186,27 +187,6 @@ impl Tasks {
     }
 }
 
-/// Adds something to the end of a note. One line becomes an item of a list, and anything else
-/// stays the way it is.
-fn append(note: &str, text: &str) -> String {
-    let marked = |line: &str| {
-        let line = line.trim_start();
-        let block = list_marker(line).is_some() || md::heading_level(line).is_some();
-        block || md::fence(line).is_some() || line.starts_with(['>', '|']) || line.starts_with("$$")
-    };
-    let item = !text.contains('\n') && !marked(text);
-    let text = if item { format!("- {text}") } else { text.to_owned() };
-    let note = note.trim_end();
-    let list = |line: Option<&str>| line.is_some_and(|l| list_marker(l.trim_start()).is_some());
-    let gap = match () {
-        () if note.is_empty() => "",
-        // Lists go on without a gap.
-        () if list(note.lines().last()) && list(text.lines().next()) => "\n",
-        () => "\n\n",
-    };
-    format!("{note}{gap}{text}\n")
-}
-
 impl App {
     /// Collects the tasks again if the notes changed or another day has begun.
     pub fn find_tasks(&mut self) {
@@ -249,7 +229,7 @@ impl App {
     pub fn add_text(&mut self, text: &str) -> bool {
         let text = text.trim_end();
         let path = self.daily_path(Local::now().date_naive());
-        !text.trim().is_empty() && self.write_into(path, |note| append(note, text))
+        !text.trim().is_empty() && self.write_into(path, |note| tasks::append(note, text))
     }
 
     /// Changes a note that may have to be created. The one of today begins with its template.
@@ -805,7 +785,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::append;
+    use crate::tasks::append;
 
     #[test]
     fn lines_are_added_to_the_end() {

@@ -2,27 +2,16 @@
 
 use super::{Drag, menu::entry};
 use crate::app::App;
-use crate::edit::mix;
+use crate::common::mix;
+pub use crate::obsidian::Bookmark;
 use crate::vault::{self, Vault, is_note, stem};
 use crate::workspace::To;
 use eframe::egui::{DragAndDrop, Rect, Response, ScrollArea, Ui, pos2, vec2};
 use egui_phosphor::regular as icon;
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const ROW: f32 = 27.0;
 const STEP: f32 = ROW + 1.0;
-
-#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Bookmark {
-    /// A note or another file.
-    File(PathBuf),
-    /// A heading of a note, or a block in it.
-    Heading(PathBuf, String),
-    Folder(PathBuf),
-    Search(String),
-}
 
 impl Bookmark {
     pub fn path(&self) -> Option<&Path> {

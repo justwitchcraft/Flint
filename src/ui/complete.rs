@@ -3,10 +3,11 @@
 use crate::app::App;
 use crate::buffer::{Change, Edit, Kind as How, Sel};
 use crate::cmd::Cmd;
+use crate::common::mix;
 use crate::date;
 use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Turn};
-use crate::edit::{Doc, Look, headings, mix, table};
+use crate::edit::{Doc, Look, headings, table};
 use crate::emoji;
 use crate::fit::{GUESS, Query};
 use crate::props::{self, Value};

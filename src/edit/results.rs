@@ -4,16 +4,17 @@
 //! always up to date, and tasks in it can be ticked.
 
 use super::embed::INDENT;
-use super::layout::{Env, mix};
+use super::layout::Env;
 use super::paint::checkbox;
 use super::view::{Output, View};
+use crate::common::{many, mix};
 use crate::md::{self, Dest};
 use crate::moves::Text;
 use crate::render::Action;
 use crate::search::{Found, Query, Snippet, Sort};
 use crate::tasks;
 use crate::theme::{self, Palette};
-use crate::ui::{job, many, search};
+use crate::ui::{job, search};
 use crate::vault::{Note, Vault, stem};
 use eframe::egui::{
     self, Align2, CornerRadius, CursorIcon, Id, Pos2, Rect, Response, Sense, Ui, pos2,

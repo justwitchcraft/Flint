@@ -2,8 +2,8 @@
 
 use super::job;
 use crate::app::App;
+use crate::common::mix;
 use crate::diagram::Style;
-use crate::edit::mix;
 use crate::images::is_drawing;
 use crate::render::Sight;
 use crate::system;

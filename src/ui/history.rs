@@ -180,7 +180,7 @@ impl App {
             }
             _ => None,
         };
-        let key = (self.past.chosen, crate::edit::mix(&now));
+        let key = (self.past.chosen, crate::common::mix(&now));
         if self.past.key == Some(key) {
             return;
         }

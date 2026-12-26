@@ -5,7 +5,7 @@ use super::key::Key;
 use super::link;
 use super::shelf::{Entry, SOON, Shelf, Sum, Unclear, draft, settle};
 use super::wire::{Answer, Ask, End, Gift, Line, PATIENCE, PULSE, Refusal};
-use crate::edit::mix;
+use crate::common::mix;
 use crate::vault::is_note;
 use crate::watch::Watch;
 use std::collections::BTreeMap;
@@ -395,7 +395,7 @@ impl Inner {
     ) -> io::Result<()> {
         let changed = results.iter().filter(|r| r.is_ok()).count();
         if changed > 0 {
-            let files = crate::ui::many(changed, "file");
+            let files = crate::common::many(changed, "file");
             (self.tell)(&format!("{device} changed {files}"));
         }
         line.say(&Answer::Done { results })

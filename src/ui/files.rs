@@ -4,7 +4,7 @@ use super::menu::{entry, export_menu};
 use super::{Drag, bookmarks::Bookmark};
 use crate::app::{App, Overlay};
 use crate::cmd::{Cmd, shortcut_text};
-use crate::edit::mix;
+use crate::common::mix;
 use crate::find::fold;
 use crate::names::clean_name;
 use crate::pdf::is_pdf;

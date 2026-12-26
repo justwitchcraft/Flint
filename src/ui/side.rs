@@ -5,15 +5,16 @@ use super::card::Over;
 use super::dock::Edge;
 use super::month::{self, Field, Marks, Month};
 use super::search::{Clicked, List, Mark, Style, within};
-use super::{BAR, job, many};
+use super::{BAR, job};
 use crate::app::{App, Side};
 use crate::cmd::{Cmd, shortcut_text};
+use crate::common::many;
 use crate::edit::{self, Heading};
+use crate::mentions;
 use crate::moves::Text;
 use crate::render::Dest;
 use crate::theme;
 use crate::workspace::{Page, To};
-use crate::{mentions, search};
 use chrono::Local;
 use eframe::egui::{
     Align, Button, CursorIcon, Frame, Label, Layout, Margin, Panel, Rect, RichText, ScrollArea,
@@ -199,7 +200,7 @@ impl App {
         if l.key.as_ref().is_none_or(|k| k.0 != path || k.1 != self.revision) {
             l.key = Some((path.to_owned(), self.revision));
             self.web.read(v, self.revision);
-            l.from.set(search::backlinks(v, &self.web, path));
+            l.from.set(mentions::backlinks(v, &self.web, path));
             l.mentions.set(mentions::mentions(v, path));
         }
         let mut all = false;

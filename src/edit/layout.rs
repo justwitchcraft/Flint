@@ -6,6 +6,7 @@ use super::picture;
 use super::shown::{self, Look, Map, Shown, Style};
 use super::table::cell_text;
 use crate::code::{self, Carry};
+use crate::common::mix;
 use crate::date;
 use crate::diagram::{self, Diagram};
 use crate::images::Images;
@@ -202,14 +203,6 @@ impl Env<'_> {
         let looks = (self.size.to_bits(), p.dark, p.tone, p.accent.to_array(), prose, self.look);
         mix((looks, self.note, self.revision, self.ticking.today))
     }
-}
-
-/// A hash for keys that never leave memory.
-pub fn mix(x: impl std::hash::Hash) -> u64 {
-    use std::hash::{DefaultHasher, Hasher};
-    let mut h = DefaultHasher::new();
-    x.hash(&mut h);
-    h.finish()
 }
 
 pub fn heading_scale(level: u8) -> f32 {

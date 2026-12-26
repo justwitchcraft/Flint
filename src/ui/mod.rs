@@ -117,11 +117,6 @@ impl eframe::App for App {
     }
 }
 
-/// A number of things in words.
-pub fn many(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
-}
-
 pub fn job(text: &str, size: f32, weight: f32, color: egui::Color32) -> egui::text::LayoutJob {
     let mut j = egui::text::LayoutJob::default();
     let mut f = theme::text(size, weight, false, color);

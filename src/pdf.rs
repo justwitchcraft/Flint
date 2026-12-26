@@ -1,6 +1,7 @@
 //! PDF files: what their pages look like, what is written on them and where their links lead.
 
 use crate::find::Pattern;
+pub use crate::render::{is_pdf, page_in};
 use eframe::egui::{ColorImage, Pos2, Rect, Vec2, pos2, vec2};
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::BfString;
@@ -38,10 +39,6 @@ const ENDS: usize = 32;
 /// What lists begin their lines with.
 pub const BULLETS: [char; 7] = ['•', '▪', '◦', '–', '‣', '∙', '●'];
 
-pub fn is_pdf(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-}
-
 /// The name that the picture of a page goes by. It looks like a file inside of the PDF.
 pub fn page(file: &Path, n: usize) -> PathBuf {
     file.join(n.to_string())
@@ -51,12 +48,6 @@ pub fn page(file: &Path, n: usize) -> PathBuf {
 pub fn split(path: &Path) -> Option<(&Path, usize)> {
     let file = path.parent().filter(|f| is_pdf(f))?;
     Some((file, path.file_name()?.to_str()?.parse().ok()?))
-}
-
-/// The page that a link such as `[[file.pdf#page=3]]` leads to, counted from zero.
-pub fn page_in(heading: Option<&str>) -> usize {
-    let find = |h: &str| h.split('&').find_map(|p| p.trim().strip_prefix("page=")?.parse().ok());
-    heading.and_then(find).map_or(0, |n: usize| n.saturating_sub(1))
 }
 
 /// Why a file cannot be shown.

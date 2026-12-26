@@ -2,9 +2,10 @@
 
 use super::blocks::{Model, Role};
 use super::doc::Doc;
-use super::layout::{Embed, Env, Laid, mix};
+use super::layout::{Embed, Env, Laid};
 use super::shown::Look;
 use super::view::{Cx, Output, View};
+use crate::common::mix;
 use crate::moves::Text;
 use crate::render::{Action, is_image, same_heading};
 use crate::theme;
