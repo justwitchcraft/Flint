@@ -2,10 +2,12 @@
 
 use super::{job, many};
 use crate::app::App;
+use crate::date;
 use crate::edit::{Env, Inner, Look, Output, file_kind};
 use crate::render::{Action, Dest, is_image};
 use crate::theme;
 use crate::vault::{Vault, name, stem};
+use chrono::Local;
 use eframe::egui::{
     self, Area, Context, CursorIcon, Event, Frame, Id, Image, Order, Popup, Rect, ScrollArea,
     Sense, TextureHandle, Ui, Vec2, pos2, text::TextWrapping, vec2,
@@ -107,6 +109,10 @@ fn words(vault: &Vault, dest: &Dest, from: &Path) -> (&'static str, String, Stri
             };
             let n = vault.notes.values().filter(|n| n.info.tags.iter().any(has)).count();
             (icon::HASH, tag.clone(), many(n, "note"))
+        }
+        Dest::Day(day) => {
+            let distance = date::distance(*day, Local::now().date_naive()).unwrap_or_default();
+            (icon::CALENDAR_BLANK, date::long(*day), distance)
         }
         Dest::Note { target, .. } => match vault.resolve_file(target, from) {
             Some(file) => {
@@ -228,6 +234,10 @@ impl App {
         let mut out = Output::default();
         if self.draw_card(ctx, &mut card, &mut out) {
             let pane = card.link.pane;
+            if let Some((path, at, rect)) = out.day {
+                self.pick_due(&path, at, rect);
+                return;
+            }
             if out.actions.is_empty() {
                 self.cards.open = Some(card);
             }
@@ -302,6 +312,7 @@ impl App {
                             look: Look::Read,
                             revision: vault.names,
                             depth: 0,
+                            today: Local::now().date_naive(),
                         };
                         let at = ui.cursor().min;
                         let area = Rect::from_min_size(

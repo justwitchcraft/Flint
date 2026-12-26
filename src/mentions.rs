@@ -27,6 +27,7 @@ fn takes_links(line: &Line) -> bool {
 fn closed(elem: &Elem) -> bool {
     use Kind::*;
     match elem.kind {
+        Kind::Day { .. } | Kind::Sign(_) => true,
         Strong | Emph | Strike | Mark | Underline | Sub | Sup | Break | Entity | Escape => false,
         Key
         | Code

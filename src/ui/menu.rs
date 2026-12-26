@@ -159,6 +159,11 @@ impl App {
                     self.act(open(false), ui.ctx());
                 }
             }
+            Dest::Day(_) => {
+                if entry(ui, icon::CALENDAR_BLANK, "Open the note of that day", "").clicked() {
+                    self.act(open(false), ui.ctx());
+                }
+            }
             Dest::Url(url) => {
                 if entry(ui, icon::GLOBE, "Open in browser", "").clicked() {
                     self.act(open(false), ui.ctx());

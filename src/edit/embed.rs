@@ -172,6 +172,7 @@ impl Inner {
             look: Look::Read,
             revision: env.revision,
             depth: env.depth + 1,
+            today: env.today,
         };
         let mut found = Output::default();
         let height = self.view.inset(ui, area, view, &mut self.doc, &mut within, &mut found);
@@ -184,6 +185,10 @@ impl Inner {
         }
         if let Some((dest, link)) = found.hover {
             out.hover = Some((env.vault.rooted(dest, &path), link));
+        }
+        if let Some((from, at, rect)) = found.day {
+            let own = if from == path { self.part.start } else { 0 };
+            out.day = Some((from, at + own, rect));
         }
         out.texts.append(&mut found.texts);
         out.go = found.go.or(out.go.take());

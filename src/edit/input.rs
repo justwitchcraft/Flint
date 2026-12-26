@@ -22,7 +22,7 @@ pub(super) struct Press {
     /// What was pressed first. Dragging always keeps it selected.
     pub origin: Range<usize>,
     at: Pos2,
-    link: Option<Dest>,
+    link: Option<Found>,
     dragged: bool,
     /// Cursors that stay while another one is added.
     others: Vec<Sel>,
@@ -171,7 +171,7 @@ impl View {
             self.clicks = (cx.now, pos, count);
             let hit = self.hit(cx, at);
             let link = self.link_at(cx, at).filter(|l| self.follows(l, read, m));
-            let link = link.filter(|_| count == 1 && !m.shift && !m.alt).map(|l| l.dest);
+            let link = link.filter(|_| count == 1 && !m.shift && !m.alt);
             let mut others = if m.alt && !read { self.sels.clone() } else { Vec::new() };
             let mut origin = self.unit(cx, hit.pos, count);
             if m.shift {
@@ -212,8 +212,13 @@ impl View {
             }
         }
         if !down && let Some(p) = self.press.take() {
-            if let Some(dest) = p.link {
-                out.actions.push(Action::Open { dest, new_tab: m.command });
+            if let Some(l) = p.link {
+                if matches!(l.dest, Dest::Day(_)) && !m.command {
+                    let rect = l.rect.translate(origin.to_vec2());
+                    out.day = Some((cx.env.note.to_owned(), p.origin.start, rect));
+                } else {
+                    out.actions.push(Action::Open { dest: l.dest, new_tab: m.command });
+                }
             } else if self.sels.iter().any(|s| !s.is_empty()) {
                 let text = ops::copy(&cx.doc.note(), &self.sels).0;
                 ui.send_cmd(OutputCommand::TextSelectionSettled(text));

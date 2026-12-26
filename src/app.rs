@@ -3,6 +3,7 @@
 use crate::buffer::{Edit, Sel};
 use crate::config::{Config, Paths};
 use crate::date;
+use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
 use crate::graph::Graph;
@@ -13,8 +14,8 @@ use crate::system;
 use crate::theme::{self, Palette};
 use crate::ui::search::Search;
 use crate::ui::{
-    Links, Outline, card::Cards, complete::Complete, files::Tree, find::Find, history::Past, month,
-    pick::Picks,
+    Links, Outline, card::Cards, complete::Complete, due::Due, files::Tree, find::Find,
+    history::Past, month, pick::Picks,
 };
 use crate::vault::{Vault, is_note, name, stem};
 use crate::watch::Watch;
@@ -103,6 +104,7 @@ pub enum Cmd {
     Bullets,
     Numbers,
     Task,
+    Due,
     Quote,
     CodeBlock,
     Callout,
@@ -130,7 +132,7 @@ impl Cmd {
         use Cmd::*;
         matches!(
             self,
-            Bold | Italic | Strike | Highlight | Code | Link | Text | Heading(_) | Bullets
+            Bold | Italic | Strike | Highlight | Code | Link | Text | Heading(_) | Bullets | Due
         ) || matches!(self, Underline | Math | Comment | Callout | Attach)
             || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
             || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
@@ -206,6 +208,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Heading(5), "Heading 5", Some((CTRL, Key::Num5))),
     (Cmd::Heading(6), "Heading 6", Some((CTRL, Key::Num6))),
     (Cmd::Task, "Create or check task", Some((CTRL, Key::L))),
+    (Cmd::Due, "Set the date a task is due", Some((ALT, Key::D))),
     (Cmd::Bullets, "Bulleted list", Some((CTRL_SHIFT, Key::Num8))),
     (Cmd::Numbers, "Numbered list", Some((CTRL_SHIFT, Key::Num7))),
     (Cmd::Quote, "Quote", Some((CTRL_SHIFT, Key::Num9))),
@@ -257,6 +260,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::Comment => "hide",
         Cmd::Heading(_) => "title section",
         Cmd::Task => "todo checkbox checklist",
+        Cmd::Due => "deadline calendar schedule",
         Cmd::Bullets => "unordered points",
         Cmd::Numbers => "ordered",
         Cmd::Callout => "box note tip warning",
@@ -356,6 +360,9 @@ pub struct App {
     /// Text that was just turned into a link. It stays visible when another note is chosen.
     pub link_text: Option<String>,
     pub cards: Cards,
+    pub due: Option<Due>,
+    /// Asks for the date of the task at the cursor in the next frame.
+    pub ask_due: bool,
     pub toast: Option<Toast>,
     /// Changes to files that can be taken back, the last one at the end.
     pub changes: Vec<Change>,
@@ -440,6 +447,8 @@ impl App {
             find: Find::default(),
             link_text: None,
             cards: Cards::default(),
+            due: None,
+            ask_due: false,
             toast: None,
             changes: Vec::new(),
             trashed: Vec::new(),
@@ -610,6 +619,7 @@ impl App {
                 }
             }
             Action::Open { dest: Dest::Tag(tag), .. } => self.search_for(format!("#{tag}")),
+            Action::Open { dest: Dest::Day(day), .. } => self.open_daily(day, To::NewTab),
             Action::Open { dest: Dest::Note { target, heading }, new_tab } => {
                 self.follow(&target, heading, if new_tab { To::NewTab } else { To::Here });
             }
@@ -627,6 +637,8 @@ impl App {
                 return self.open_file(&file);
             }
             None if is_attachment(target) => return self.say(format!("There is no {target}")),
+            // The note of a day belongs with the others, wherever the link to it is.
+            None if let Some(day) = self.named_day(target) => return self.open_daily(day, to),
             None => {
                 let path = PathBuf::from(target.trim_start_matches('/'));
                 let dir = match path.parent() {
@@ -767,10 +779,10 @@ impl App {
     }
 
     /// The folder for daily notes and the pattern of their names.
-    fn daily(&self) -> (PathBuf, &str) {
+    pub fn daily(&self) -> (PathBuf, &str) {
         let chosen = &self.config.daily_notes;
         let dir = self.folder(chosen, &self.setup.daily_folder, "Daily", Path::new(""));
-        (dir, self.setup.daily_format.as_deref().unwrap_or("YYYY-MM-DD"))
+        (dir, self.setup.daily_format())
     }
 
     /// Where the daily note of a day is or would be.
@@ -784,6 +796,13 @@ impl App {
         let (dir, format) = self.daily();
         let name = path.strip_prefix(dir).ok()?.to_str()?.strip_suffix(".md")?;
         date::read(&name.replace('\\', "/"), format)
+    }
+
+    /// The day that a link to a daily note means, also if there is no such note yet.
+    fn named_day(&self, target: &str) -> Option<NaiveDate> {
+        let format = self.daily().1;
+        let last = format.rsplit('/').next().unwrap_or(format);
+        self.day_of(&PathBuf::from(format!("{target}.md"))).or_else(|| date::read(target, last))
     }
 
     /// Finds all daily notes again if the names of notes or the settings changed.
@@ -1260,6 +1279,16 @@ impl App {
             Cmd::Numbers => self.edit(|n, s| ops::turn(n, s, Turn::Number)),
             Cmd::Quote => self.edit(|n, s| ops::turn(n, s, Turn::Quote)),
             Cmd::Task => self.edit(ops::toggle_task),
+            Cmd::Due => {
+                self.write();
+                self.edit(|n, s| match s.last().map(|s| n.model.line_of(s.head)) {
+                    Some(i) if !matches!(n.model.lines[i].role, Role::Item(m) if m.task.is_some()) => {
+                        ops::turn(n, s, Turn::Task)
+                    }
+                    _ => Edit::new(Vec::new()),
+                });
+                self.ask_due = self.tab().is_some_and(|t| t.page.note().is_some());
+            }
             Cmd::CodeBlock => self.edit(ops::code_block),
             Cmd::Callout => self.insert_block("> [!note] \n> ", 10),
             Cmd::Table => {

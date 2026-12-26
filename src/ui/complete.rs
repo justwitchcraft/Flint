@@ -2,11 +2,14 @@
 
 use crate::app::{App, Cmd};
 use crate::buffer::{Change, Edit, Kind as How, Sel};
+use crate::date;
 use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Turn};
 use crate::edit::{Doc, Look, headings, mix, table};
 use crate::fit::{GUESS, Query};
+use crate::tasks::{self, When};
 use crate::vault::{Note, Vault};
+use chrono::{Days, Local, NaiveDate};
 use eframe::egui::{
     self, Align2, Event, FontId, Frame, Key, Modifiers, Rect, ScrollArea, Ui, vec2,
 };
@@ -24,6 +27,10 @@ enum Kind {
     /// A heading of the note with this name, or of the same note if it is empty.
     Heading(String),
     Tag,
+    /// A day after `@`. In a task it becomes its due date, elsewhere a link to a daily note.
+    Day {
+        task: bool,
+    },
     /// `/` on an empty line or after a space.
     Slash,
 }
@@ -92,6 +99,14 @@ fn typing(doc: &Doc, at: usize) -> Option<(Kind, usize, &str)> {
             return Some((Kind::Tag, l.start + i + 1, typed));
         }
     }
+    if let Some(i) = before.rfind('@').filter(|i| free(*i) || l.start + i == l.content) {
+        let typed = &before[i + 1..];
+        let fits = |c: char| c.is_alphanumeric() || " .,-".contains(c);
+        if typed.len() < 24 && !typed.starts_with(' ') && typed.chars().all(fits) {
+            let task = matches!(l.role, Role::Item(m) if m.task.is_some());
+            return Some((Kind::Day { task }, l.start + i + 1, typed));
+        }
+    }
     let i = before.rfind('/').filter(|i| free(*i) || l.start + i == l.content)?;
     let typed = &before[i + 1..];
     let word = typed.chars().count() < 18 && typed.chars().all(|c| c.is_alphanumeric() || c == ' ');
@@ -130,13 +145,48 @@ fn blocks() -> Vec<(Item, &'static str)> {
         (item(icon::LINK, "Link to a note", Put::Run(Cmd::Link)), "wikilink"),
         (item(icon::IMAGE, "Picture or file", Put::Run(Cmd::Attach)), "image attachment pdf"),
         (item(icon::FUNCTION, "Math block", Put::Block("$$\n\n$$".into(), 3)), "latex formula"),
+        (item(icon::CALENDAR_CHECK, "Due date", Put::Run(Cmd::Due)), "deadline task"),
         (item(icon::CALENDAR_BLANK, "Today's date", Put::Text(date)), "now"),
         (item(icon::CLOCK, "Current time", Put::Text(time)), "now"),
         (item(icon::FILE_DASHED, "Template", Put::Run(Cmd::Template)), "insert"),
     ]
 }
 
-fn suggest(kind: &Kind, typed: &str, vault: &Vault, note: &Path, doc: &Doc) -> Vec<Item> {
+/// Days that can be meant by a few letters, with their names.
+fn days(typed: &str, today: NaiveDate) -> Vec<(String, NaiveDate)> {
+    let known = |name: &str| Some((name.to_owned(), date::understand(name, today)?));
+    let mut out: Vec<(String, NaiveDate)> = Vec::new();
+    let typed = typed.trim();
+    if let Some(day) = date::understand(typed, today) {
+        out.push((date::short(day, today), day));
+    }
+    let query = Query::new(typed);
+    let near = (2..=7).map(|n| date::format(&date::noon(today + Days::new(n)), "dddd"));
+    let names = ["Today", "Tomorrow"].into_iter().map(str::to_owned).chain(near);
+    let more = ["Next week", "Next month", "In 2 weeks", "Yesterday"].map(str::to_owned);
+    let mut fits: Vec<(usize, (String, NaiveDate))> = Vec::new();
+    for name in names.chain(more) {
+        let score = if typed.is_empty() { Some(0) } else { query.fit(&name).map(|f| f.score) };
+        // Letters from all over a word are not what somebody means by a day.
+        fits.extend(score.filter(|s| *s < 60).and_then(|s| Some((s, known(&name)?))));
+    }
+    fits.sort_by_key(|f| f.0);
+    for (_, (name, day)) in fits {
+        if out.iter().all(|(_, d)| *d != day) {
+            out.push((name, day));
+        }
+    }
+    out
+}
+
+fn suggest(
+    kind: &Kind,
+    typed: &str,
+    vault: &Vault,
+    note: &Path,
+    doc: &Doc,
+    link: impl Fn(NaiveDate) -> String,
+) -> Vec<Item> {
     let mut found: Vec<(usize, Item)> = Vec::new();
     let query = Query::new(typed);
     let fit = |text: &str| query.fit(text).map(|f| f.score);
@@ -208,6 +258,25 @@ fn suggest(kind: &Kind, typed: &str, vault: &Vault, note: &Path, doc: &Doc) -> V
                 found.push((score, Item { icon: icon::HASH, label: tag, detail, put }));
             }
         }
+        Kind::Day { task } => {
+            let today = Local::now().date_naive();
+            for (k, (label, day)) in days(typed, today).into_iter().enumerate() {
+                let detail = date::format(&date::noon(day), "ddd D MMM YYYY");
+                let due = Put::Text(tasks::stamp(When::Due, day));
+                let link = Put::Text(format!("[[{}]]", link(day)));
+                let (icon, put) =
+                    if *task { (icon::CALENDAR_BLANK, due) } else { (icon::LINK, link.clone()) };
+                found.push((
+                    2 * k,
+                    Item { icon, label: label.clone(), detail: detail.clone(), put },
+                ));
+                // The best one can be a link in a task, too.
+                if *task && k == 0 && !typed.is_empty() {
+                    let label = format!("Link to the note of {}", date::short(day, today));
+                    found.push((90, Item { icon: icon::LINK, label, detail, put: link }));
+                }
+            }
+        }
         Kind::Slash => {
             for (k, (item, words)) in blocks().into_iter().enumerate() {
                 let label = fit(&item.label).filter(|s| *s < GUESS);
@@ -231,6 +300,14 @@ impl App {
         let front = pane.tab().and_then(|t| Some((t, t.page.note()?)));
         let Some((tab, path)) = front else { return self.complete.clear() };
         let (Some(file), Some(vault)) = (self.files.get(path), &self.vault) else { return };
+        let (dir, format) = (self.daily().0, self.setup.daily_format());
+        let link = |day: NaiveDate| {
+            let path = dir.join(format!("{}.md", date::format(&date::noon(day), format)));
+            match vault.notes.contains_key(&path) {
+                true => vault.link_to(&path),
+                false => crate::vault::stem(&path),
+            }
+        };
         let active = tab.look != Look::Read
             && self.overlay.is_none()
             && ui.memory(|m| m.has_focus(tab.view.id));
@@ -245,7 +322,7 @@ impl App {
         }
         let key = mix((&kind, from, typed, self.revision));
         if c.key != key {
-            let items = suggest(&kind, typed, vault, path, &file.doc);
+            let items = suggest(&kind, typed, vault, path, &file.doc, link);
             *c = Complete { kind: Some(kind), from, key, items, selected: 0, closed: None };
         }
         if c.items.is_empty() {
@@ -310,9 +387,9 @@ impl App {
                 Edit::new(vec![Change::replace(from..s[0].head + end, new)]).then(vec![at])
             }),
             Put::Text(text) => {
-                let slash = self.complete_from_slash(from);
+                let sign = self.complete_from_sign(from);
                 self.edit(|_, s| {
-                    let start = if slash { from - 1 } else { from };
+                    let start = if sign { from - 1 } else { from };
                     Edit::new(vec![Change::replace(start..s[0].head, text)])
                 });
             }
@@ -331,9 +408,9 @@ impl App {
         }
     }
 
-    /// True if the suggestions were asked for with a slash, which has to go as well.
-    fn complete_from_slash(&mut self, from: usize) -> bool {
-        self.front().is_some_and(|(_, f)| f.doc.text()[..from].ends_with('/'))
+    /// True if the suggestions were asked for with a sign that has to go as well.
+    fn complete_from_sign(&mut self, from: usize) -> bool {
+        self.front().is_some_and(|(_, f)| f.doc.text()[..from].ends_with(['/', '@']))
     }
 
     /// Shows the suggestions below the caret, or above it at the end of the window.
@@ -426,6 +503,10 @@ mod tests {
         assert_eq!(at("[[A|b¦"), None);
         assert_eq!(at("[[A]] b¦"), None);
         assert_eq!(at("text #ta/g¦"), Some((Kind::Tag, "ta/g".into())));
+        let day = |task, typed: &str| Some((Kind::Day { task }, typed.to_owned()));
+        assert_eq!(at("- [ ] call @in 2 w¦"), day(true, "in 2 w"));
+        assert_eq!(at("met @¦"), day(false, ""));
+        assert_eq!((at("me@home¦"), at("a @ b¦")), (None, None));
         assert_eq!(at("#¦"), None, "this may become a heading");
         assert_eq!(at("a#b¦"), None);
         assert_eq!(at("- /hea¦"), Some((Kind::Slash, "hea".into())));
@@ -438,7 +519,8 @@ mod tests {
     fn blocks_are_found_by_other_names_too() {
         let v = Vault::default();
         let labels = |s: &str| -> Vec<String> {
-            let found = suggest(&Kind::Slash, s, &v, Path::new("A.md"), &Doc::default());
+            let found =
+                suggest(&Kind::Slash, s, &v, Path::new("A.md"), &Doc::default(), |_| String::new());
             found.into_iter().map(|i| i.label).collect()
         };
         assert_eq!(labels("todo"), ["Task list"]);

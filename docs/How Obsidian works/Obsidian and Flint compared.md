@@ -13,6 +13,7 @@ tags: [obsidian, flint, reference]
 | Graph, full and local | Yes | Yes |
 | Daily notes and templates | Yes | Yes |
 | Calendar for daily notes | With community plugins | Yes |
+| Due dates for tasks | With community plugins | Yes, in the notation of the Tasks plugin |
 | Formatting while you type | Yes | Yes |
 | Editing tables cell by cell | Yes | Yes |
 | Notes side by side | Rows and columns | Up to four columns |

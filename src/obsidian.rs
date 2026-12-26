@@ -20,6 +20,11 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// The pattern for the names of daily notes.
+    pub fn daily_format(&self) -> &str {
+        self.daily_format.as_deref().unwrap_or("YYYY-MM-DD")
+    }
+
     pub fn read(vault: &Path) -> Self {
         let dir = vault.join(".obsidian");
         let file = |name: &str| -> Value {

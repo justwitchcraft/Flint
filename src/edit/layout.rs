@@ -5,14 +5,18 @@ use super::inline::{self, Elem, Kind};
 use super::shown::{self, Look, Map, Shown, Style};
 use super::table::cell_text;
 use crate::code::{self, Carry};
+use crate::date;
 use crate::math::{self, Formula};
 use crate::md::Dest;
 use crate::render::{Images, is_image};
+use crate::tasks::{Sign, When};
 use crate::theme::{self, Palette};
 use crate::vault::Vault;
+use chrono::NaiveDate;
 use eframe::egui::{
     Color32, Rect, Stroke, TextFormat, TextureHandle, Ui, Vec2, pos2, text::LayoutJob, vec2,
 };
+use egui_phosphor::regular as icon;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
@@ -155,6 +159,7 @@ pub struct Env<'a> {
     pub revision: u64,
     /// How many notes this one is shown in.
     pub depth: u8,
+    pub today: NaiveDate,
 }
 
 impl Env<'_> {
@@ -162,7 +167,7 @@ impl Env<'_> {
     pub fn key(&self) -> u64 {
         let p = self.palette;
         let looks = (self.size.to_bits(), p.dark, p.accent.to_array(), self.look);
-        mix((looks, self.note, self.revision))
+        mix((looks, self.note, self.revision, self.today))
     }
 }
 
@@ -218,6 +223,16 @@ pub fn pads(m: &Model, line: usize) -> (f32, f32) {
     (top, bottom)
 }
 
+fn sign_icon(sign: Sign) -> &'static str {
+    match sign {
+        Sign::Rank(2..) => icon::CARET_DOUBLE_UP,
+        Sign::Rank(1) => icon::CARET_UP,
+        Sign::Rank(..-1) => icon::CARET_DOUBLE_DOWN,
+        Sign::Rank(_) => icon::CARET_DOWN,
+        Sign::Repeats => icon::ARROWS_CLOCKWISE,
+    }
+}
+
 /// Style shared by a whole piece of text.
 #[derive(Clone, Copy)]
 struct Base {
@@ -268,6 +283,9 @@ impl Layouter<'_, '_> {
             _ if has(shown::MISSING) => p.accent.gamma_multiply(0.6),
             _ if has(shown::LINK | shown::TAG) => p.accent,
             _ if b.done => p.faint,
+            _ if has(shown::LATE) => p.red,
+            _ if has(shown::SOON) => p.accent,
+            _ if has(shown::DATE) => p.muted,
             _ => b.color,
         };
         let small = has(shown::SUB | shown::SUP);
@@ -290,7 +308,7 @@ impl Layouter<'_, '_> {
             f.valign = eframe::egui::Align::BOTTOM;
             f.line_height = Some((b.row * 0.8).round());
         }
-        if has(shown::STRIKE) || b.done && !has(shown::FAINT) {
+        if has(shown::STRIKE) || b.done && !has(shown::FAINT | shown::DATE) {
             f.strikethrough = Stroke::new(1.0, color);
         }
         if has(shown::UNDERLINE) {
@@ -329,7 +347,9 @@ impl Layouter<'_, '_> {
                 from = place.end;
                 next = set.next();
             }
-            if from < r.end {
+            if from < r.end && style & shown::DATE != 0 {
+                self.date(&mut job, &s.text[from..r.end], self.format(*style, base));
+            } else if from < r.end {
                 job.append(&s.text[from..r.end], gap, self.format(*style, base));
             }
             for (flag, fill) in [
@@ -358,6 +378,51 @@ impl Layouter<'_, '_> {
         f.formulas = formulas.into_iter().map(|(r, m)| (count(r.start), m)).collect();
         f.feet = feet;
         f
+    }
+
+    /// Adds a date or a sign, whose icon comes from another font.
+    fn date(&self, job: &mut LayoutJob, text: &str, mut f: TextFormat) {
+        let own = |c: &char| ('\u{e000}'..='\u{f8ff}').contains(c);
+        let end = text.chars().next().filter(own).map_or(0, char::len_utf8);
+        if end > 0 {
+            let icon = TextFormat {
+                font_id: theme::icons(f.font_id.size),
+                coords: Default::default(),
+                ..f.clone()
+            };
+            job.append(&text[..end], 0.0, icon);
+            f.font_id.size *= 0.92;
+        }
+        job.append(&text[end..], if end > 0 { 3.0 } else { 0.0 }, f);
+    }
+
+    /// Dates are shown by how near they are, and signs as icons.
+    fn day(&self, e: &mut Elem, done: bool) {
+        if self.env.look == Look::Source {
+            return;
+        }
+        let today = self.env.today;
+        e.shown = match &mut e.kind {
+            Kind::Day { when, day, tone } => {
+                *tone = match (*when, (*day - today).num_days()) {
+                    _ if done => 0,
+                    (When::Due, ..0) => shown::LATE,
+                    (When::Due | When::Planned, 0) => shown::SOON,
+                    _ => 0,
+                };
+                let icon = match when {
+                    When::Due => icon::CALENDAR_BLANK,
+                    When::Planned => icon::HOURGLASS_MEDIUM,
+                    When::Start => icon::FLAG,
+                    When::Added => icon::PLUS,
+                    When::Done => icon::CHECK,
+                    When::Dropped => icon::X,
+                };
+                Some(format!("{icon}{}", date::short(*day, today)))
+            }
+            Kind::Sign(sign) => Some(sign_icon(*sign).to_owned()),
+            _ => return,
+        };
     }
 
     /// Typesets the formulas in a text and finds out how much room the rows need for them.
@@ -457,8 +522,10 @@ impl Layouter<'_, '_> {
     fn paragraph(&self, line: usize) -> (Paragraph, Vec<Elem>) {
         let p = self.model.paragraph(self.text, line);
         let mut elems = inline::parse(&p.text, &self.model.refs);
+        let done = matches!(self.model.lines[line].role, Role::Item(m) if m.done());
         for e in &mut elems {
             self.set(e, &p.text);
+            self.day(e, done);
             let before = p.text[..e.range.start].rsplit('\n').next().unwrap_or_default();
             let after = p.text[e.range.end..].split('\n').next().unwrap_or_default();
             if !(before.trim().is_empty() && after.trim().is_empty()) {
@@ -492,7 +559,7 @@ impl Layouter<'_, '_> {
                     file.is_some() && is_image(target) || note.is_some_and(|n| n != self.env.note);
                 (!visible).then(|| target.clone())
             }
-            Dest::Tag(_) => None,
+            Dest::Tag(_) | Dest::Day(_) => None,
         };
         if let Some(label) = label {
             e.kind = Kind::Link(dest.clone());
@@ -1000,6 +1067,7 @@ impl Layouter<'_, '_> {
         let mut elems = inline::parse(&row[text.clone()], &self.model.refs);
         for e in &mut elems {
             self.set(e, &row[text.clone()]);
+            self.day(e, false);
             self.settle(e);
             // Pictures do not fit the rows of a table, so show their names.
             if let Kind::Image { dest: Dest::Note { target, .. }, .. } = &e.kind {

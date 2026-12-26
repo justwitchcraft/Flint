@@ -1,5 +1,6 @@
 //! Markdown analysis that does not depend on the UI: front matter, links, tags, headings, tasks.
 
+use chrono::NaiveDate;
 use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,9 +16,14 @@ pub struct Link {
 /// Where a link leads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Dest {
-    Note { target: String, heading: Option<String> },
+    Note {
+        target: String,
+        heading: Option<String>,
+    },
     Url(String),
     Tag(String),
+    /// A date in a task.
+    Day(NaiveDate),
 }
 
 /// Reads the destination of a `[[wikilink]]` or of a `[text](address)` link.

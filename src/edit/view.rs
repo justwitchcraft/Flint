@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -205,6 +206,8 @@ pub struct Output {
     /// A link under the pointer.
     pub hover: Option<(Dest, Rect)>,
     pub image: Option<Arc<egui::ColorImage>>,
+    /// A date that was clicked: the note, a position in its line and the place on the screen.
+    pub day: Option<(PathBuf, usize, Rect)>,
     /// Where something that is dragged over the text would go.
     pub landing: Option<(usize, Rect)>,
     /// The cursor was moved up from the first row, to whatever is above the text.

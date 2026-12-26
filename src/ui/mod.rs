@@ -2,6 +2,7 @@
 
 pub mod card;
 pub mod complete;
+pub mod due;
 pub mod files;
 pub mod find;
 pub mod history;
@@ -121,6 +122,7 @@ impl App {
         }
         CentralPanel::default().frame(Frame::new().fill(base)).show(ui, |ui| self.panes(ui));
         self.card(&ctx);
+        self.due(&ctx);
         self.overlays(&ctx);
         self.toast(&ctx);
     }

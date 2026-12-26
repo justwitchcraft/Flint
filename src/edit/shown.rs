@@ -1,6 +1,7 @@
 //! The text of a line as it is shown, its style, and how it maps to the source.
 
 use super::inline::{Elem, Kind};
+use crate::tasks::Sign;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -22,6 +23,11 @@ pub const KEY: Style = 1 << 11;
 pub const FAINT: Style = 1 << 12;
 /// A link to a note that does not exist yet.
 pub const MISSING: Style = 1 << 13;
+/// Dates and signs of tasks, which begin with an icon.
+pub const DATE: Style = 1 << 14;
+/// Something that is late or matters most, and something for today or that matters more.
+pub const LATE: Style = 1 << 15;
+pub const SOON: Style = 1 << 16;
 
 /// A stretch of source and the stretch of shown text it became. Positions are in bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,6 +173,10 @@ fn style(kind: &Kind) -> Style {
         Kind::Link(_) | Kind::Url(_) => LINK,
         Kind::Footnote(_) => LINK | SUP,
         Kind::Tag(_) => TAG,
+        Kind::Day { tone, .. } => DATE | tone,
+        Kind::Sign(Sign::Rank(3)) => DATE | LATE,
+        Kind::Sign(Sign::Rank(2)) => DATE | SOON,
+        Kind::Sign(_) => DATE,
         Kind::Comment | Kind::BlockId | Kind::Html | Kind::Image { .. } => FAINT,
         Kind::Escape | Kind::Entity | Kind::Break => 0,
     }

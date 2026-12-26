@@ -1,6 +1,9 @@
 //! Finds formatting inside a paragraph, with the exact place of every Markdown symbol.
 
+use super::shown::Style;
 use crate::md::{self, Dest};
+use crate::tasks::{self, Sign, When};
+use chrono::NaiveDate;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -26,6 +29,13 @@ pub enum Kind {
     },
     Tag(String),
     Url(String),
+    /// A date in a task. How it is colored depends on today.
+    Day {
+        when: When,
+        day: NaiveDate,
+        tone: Style,
+    },
+    Sign(Sign),
     Footnote(String),
     /// A backslash and the symbol after it.
     Escape,
@@ -59,6 +69,7 @@ impl Elem {
             Kind::Link(d) | Kind::Image { dest: d, .. } => Some(d.clone()),
             Kind::Url(u) => Some(Dest::Url(u.clone())),
             Kind::Tag(t) => Some(Dest::Tag(t.clone())),
+            Kind::Day { day, .. } => Some(Dest::Day(*day)),
             Kind::Footnote(name) => {
                 Some(Dest::Note { target: String::new(), heading: Some(format!("[^{name}]")) })
             }
@@ -84,7 +95,8 @@ fn paired(name: &str) -> Option<Kind> {
 
 /// Parses one paragraph. `text` must not contain line breaks: join its lines with spaces.
 pub fn parse(text: &str, refs: &HashMap<String, String>) -> Vec<Elem> {
-    if !text.bytes().any(|b| b"*_~=`[]<&\\#$%^".contains(&b)) && !text.contains("http") {
+    let plain = !text.bytes().any(|b| b"*_~=`[]<&\\#$%^".contains(&b));
+    if plain && !text.contains("http") && !tasks::signed(text) {
         return Vec::new();
     }
     // The leading dot keeps the parser from seeing headings, lists or tables.
@@ -230,6 +242,7 @@ pub fn parse(text: &str, refs: &HashMap<String, String>) -> Vec<Elem> {
     tags_in_html(text, &html, &mut out);
     highlights(text, &plain, &mut out);
     addresses(text, &plain, &mut out);
+    dates(text, &plain, &mut out);
     comments(text, &plain, &mut out);
     if let Some(at) = block_id(text) {
         out.retain(|e| e.range.end <= at);
@@ -350,6 +363,20 @@ fn addresses(text: &str, plain: &[(Range<usize>, bool)], out: &mut Vec<Elem>) {
             let name = text[r.start + 1..r.end].to_owned();
             out.push(Elem::new(Kind::Tag(name), r.clone(), r));
         }
+    }
+}
+
+/// Finds dates and other signs of tasks.
+fn dates(text: &str, plain: &[(Range<usize>, bool)], out: &mut Vec<Elem>) {
+    let free = |at: usize| inside(plain, at) == Some(false);
+    for s in tasks::stamps(text).into_iter().filter(|s| free(s.range.start)) {
+        // A field in brackets may look like something else.
+        out.retain(|e| !(s.range.start <= e.range.start && e.range.end <= s.range.end));
+        let kind = Kind::Day { when: s.when, day: s.day, tone: 0 };
+        out.push(Elem::new(kind, s.range.clone(), s.range));
+    }
+    for (r, sign) in tasks::signs(text).into_iter().filter(|s| free(s.0.start)) {
+        out.push(Elem::new(Kind::Sign(sign), r.clone(), r));
     }
 }
 

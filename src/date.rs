@@ -1,6 +1,6 @@
 //! Dates in the notation of Moment.js, which Obsidian uses for daily notes and templates.
 
-use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Timelike};
+use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, Timelike};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -252,6 +252,110 @@ pub fn long(day: NaiveDate) -> String {
     format(&noon(day), "dddd, D MMMM YYYY")
 }
 
+/// A day in a few letters, by its name if it is near.
+pub fn short(day: NaiveDate, today: NaiveDate) -> String {
+    let at = noon(day);
+    match (day - today).num_days() {
+        -1..=1 => distance(day, today).unwrap_or_default(),
+        2..=6 => format(&at, "dddd"),
+        -180..=180 => format(&at, "ddd D MMM"),
+        _ => format(&at, "D MMM YYYY"),
+    }
+}
+
+/// The next day of a month and day, from today on. The 29th of February may be years away.
+fn coming(month: u32, day: u32, today: NaiveDate) -> Option<NaiveDate> {
+    let years = today.year()..=today.year() + 8;
+    years.filter_map(|y| NaiveDate::from_ymd_opt(y, month, day)).find(|d| *d >= today)
+}
+
+/// The number in a list of names that begins with this word.
+fn named(word: &str, names: &[&str]) -> Option<u32> {
+    let fits = |n: &&str| word.len() >= 3 && n.to_lowercase().starts_with(word);
+    names.iter().position(fits).map(|i| i as u32)
+}
+
+/// Finds out which day is meant by words such as `friday`, `in 3 weeks`, `5 jan` or `2026-12-26`.
+pub fn understand(text: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let text = text.trim().to_lowercase();
+    let after = |n: u64, unit: &str| match unit {
+        "d" | "day" | "days" => today.checked_add_days(Days::new(n)),
+        "w" | "week" | "weeks" => today.checked_add_days(Days::new(n.checked_mul(7)?)),
+        "m" | "month" | "months" => today.checked_add_months(Months::new(n.try_into().ok()?)),
+        "y" | "year" | "years" => {
+            today.checked_add_months(Months::new(n.checked_mul(12)?.try_into().ok()?))
+        }
+        _ => None,
+    };
+    // The next such day, which is never today.
+    let next = |weekday: u32| {
+        let gap = (weekday + 7 - today.weekday().num_days_from_sunday()) % 7;
+        today + Days::new(u64::from(if gap == 0 { 7 } else { gap }))
+    };
+    let monday = next(1);
+    if let Some(day) = text.get(..10).and_then(|t| read(t, "YYYY-MM-DD")) {
+        return (text.len() == 10).then_some(day);
+    }
+    let words: Vec<&str> = text.split([' ', ',']).filter(|w| !w.is_empty()).collect();
+    let number = |w: &str| -> Option<u32> {
+        let w = ["st", "nd", "rd", "th", "."].iter().find_map(|e| w.strip_suffix(e)).unwrap_or(w);
+        w.parse().ok()
+    };
+    match words[..] {
+        ["today" | "now"] => Some(today),
+        ["tomorrow" | "tmr"] => today.succ_opt(),
+        ["yesterday"] => today.pred_opt(),
+        ["weekend"] | ["this", "weekend"] => Some(next(6)),
+        ["next", "week"] => Some(monday),
+        ["next", "month"] => after(1, "month").map(|d| d.with_day(1).unwrap_or(d)),
+        ["next", "year"] => NaiveDate::from_ymd_opt(today.year() + 1, 1, 1),
+        ["next", unit] => {
+            let day = named(unit, &WEEKDAYS)?;
+            Some(monday + Days::new(u64::from((day + 6) % 7)))
+        }
+        ["in", n, unit] | [n, unit] if after(1, unit).is_some() => {
+            let n = if matches!(n, "a" | "an" | "one") { 1 } else { n.parse().ok()? };
+            after(n, unit)
+        }
+        [word] => {
+            if let Some(day) = named(word, &WEEKDAYS) {
+                return Some(next(day));
+            }
+            // Such as 3d or 2w.
+            let end = word.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            if let Ok(n) = end.trim_start_matches('+').parse::<u64>()
+                && let Some(day) = after(n, &word[end.len()..])
+            {
+                return Some(day);
+            }
+            // Such as 5.1. or 5.1.2027.
+            let parts: Vec<&str> = word.trim_end_matches('.').split('.').collect();
+            match parts[..] {
+                [d, m] => coming(m.parse().ok()?, d.parse().ok()?, today),
+                [d, m, y] if y.len() == 4 => {
+                    NaiveDate::from_ymd_opt(y.parse().ok()?, m.parse().ok()?, d.parse().ok()?)
+                }
+                _ => None,
+            }
+        }
+        [a, b] | [a, b, _] => {
+            let (day, month) = match (number(a), number(b)) {
+                (Some(day), None) => (day, named(b, &MONTHS)?),
+                (None, Some(day)) => (day, named(a, &MONTHS)?),
+                _ => return None,
+            };
+            match words.get(2) {
+                Some(year) if year.len() == 4 => {
+                    NaiveDate::from_ymd_opt(year.parse().ok()?, month + 1, day)
+                }
+                Some(_) => None,
+                None => coming(month + 1, day, today),
+            }
+        }
+        _ => None,
+    }
+}
+
 /// How far a day is away, if it is near.
 pub fn distance(day: NaiveDate, today: NaiveDate) -> Option<String> {
     Some(match (day - today).num_days() {
@@ -368,6 +472,57 @@ mod tests {
         let near = |d: u32| distance(NaiveDate::from_ymd_opt(2026, 3, d).unwrap(), day);
         assert_eq!([1, 2, 4].map(|d| near(d).unwrap()), ["Yesterday", "Today", "In 2 days"]);
         assert_eq!(long(day), "Monday, 2 March 2026");
+    }
+
+    #[test]
+    fn words_become_days() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // A Saturday.
+        let today = day(2026, 12, 26);
+        for (text, want) in [
+            ("today", (2026, 12, 26)),
+            ("Tomorrow", (2026, 12, 27)),
+            ("fri", (2027, 1, 1)),
+            ("saturday", (2027, 1, 2)),
+            ("sunday", (2026, 12, 27)),
+            ("next week", (2026, 12, 28)),
+            ("next friday", (2027, 1, 1)),
+            ("next sunday", (2027, 1, 3)),
+            ("next month", (2027, 1, 1)),
+            ("weekend", (2027, 1, 2)),
+            ("in 3 days", (2026, 12, 29)),
+            ("in a week", (2027, 1, 2)),
+            ("2 weeks", (2027, 1, 9)),
+            ("2w", (2027, 1, 9)),
+            ("in 2 months", (2027, 2, 26)),
+            ("5 jan", (2027, 1, 5)),
+            ("January 5th", (2027, 1, 5)),
+            ("jan 5, 2028", (2028, 1, 5)),
+            ("29 feb", (2028, 2, 29)),
+            ("30.12.", (2026, 12, 30)),
+            ("5.1.2029", (2029, 1, 5)),
+            ("2027-03-04", (2027, 3, 4)),
+        ] {
+            assert_eq!(understand(text, today), Some(day(want.0, want.1, want.2)), "{text}");
+        }
+        for text in [
+            "",
+            "john",
+            "to",
+            "in 3",
+            "31 feb",
+            "x 5",
+            "5",
+            "\u{17c}\u{f3}\u{142}\u{107}wieta \u{17c}\u{f3}",
+        ] {
+            assert_eq!(understand(text, today), None, "{text}");
+        }
+        let short = |y, m, d| short(day(y, m, d), today);
+        assert_eq!(short(2026, 12, 26), "Today");
+        assert_eq!(short(2027, 1, 1), "Friday");
+        assert_eq!(short(2027, 1, 2), "Sat 2 Jan");
+        assert_eq!(short(2026, 12, 20), "Sun 20 Dec");
+        assert_eq!(short(2028, 1, 2), "2 Jan 2028");
     }
 
     #[test]

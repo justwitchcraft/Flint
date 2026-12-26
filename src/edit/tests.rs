@@ -48,6 +48,7 @@ fn draw(ui: &mut Ui, pad: &mut Pad) {
         look: pad.look,
         revision: 0,
         depth: 0,
+        today: chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap(),
     };
     let out = pad.view.show(ui, &mut pad.doc, &mut env, |ui| _ = ui.label("Title"));
     pad.actions.extend(out.actions);

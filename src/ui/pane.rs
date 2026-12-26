@@ -544,6 +544,7 @@ impl App {
             look: tab.look,
             revision: vault.names,
             depth: 0,
+            today: Local::now().date_naive(),
         };
         // A first heading that says the same as the title makes the title superfluous.
         let twice = file.doc.title().is_some_and(|t| same_heading(&t, &stem(path)));
@@ -620,6 +621,15 @@ impl App {
         }
         if front && let Some(caret) = out.caret {
             self.suggestions(ui, caret);
+            if std::mem::take(&mut self.ask_due)
+                && let Some(at) = self.tab().and_then(|t| Some(t.view.sels.last()?.head))
+            {
+                self.pick_due(path, at, caret);
+            }
+        }
+        if let Some((from, at, rect)) = out.day {
+            self.focus = pane;
+            self.pick_due(&from, at, rect);
         }
         if front && let Some(r) = out.selection.filter(|_| self.config.format_bar) {
             self.format_bar(ui.ctx(), body, r.intersect(body));

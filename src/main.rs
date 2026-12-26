@@ -22,6 +22,7 @@ mod obsidian;
 mod render;
 mod search;
 mod system;
+mod tasks;
 mod theme;
 mod ui;
 mod vault;

@@ -1216,6 +1216,71 @@ fn daily_notes_follow_the_folders_set_in_obsidian() {
 }
 
 #[test]
+fn tasks_get_due_dates() {
+    use chrono::{Days, Local, NaiveDate};
+    let today = Local::now().date_naive();
+    let day = |n: u64| (today + Days::new(n)).format("%Y-%m-%d").to_string();
+    let other = format!("- [ ] read \u{1f4c5} {}", day(0));
+    let files = [("A.md", "- [ ] call\n\n![[B]]\n"), ("B.md", other.as_str())];
+    let (d, mut h) = harness("due", &files, Look::Live);
+    let end = |h: &mut Ui, at: usize| {
+        h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(at)];
+    };
+    // Words after an at sign become a date, also with only a few letters.
+    end(&mut h, 10);
+    typed(&mut h, " @tom");
+    assert_eq!(h.state().complete.labels()[0], "Tomorrow");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    let first = |h: &mut Ui| text(h).lines().next().unwrap_or_default().to_owned();
+    assert_eq!(first(&mut h), format!("- [ ] call \u{1f4c5} {}", day(1)));
+    // A click on it opens a calendar, where a day can be typed as well.
+    end(&mut h, 2);
+    h.run_steps(3);
+    let at = spot(&mut h, 11);
+    click(&mut h, at, PointerButton::Primary, 1);
+    h.run_steps(3);
+    typed(&mut h, "in 3 days");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(first(&mut h), format!("- [ ] call \u{1f4c5} {}", day(3)));
+    key(&mut h, CTRL, Key::Z);
+    assert_eq!(first(&mut h), format!("- [ ] call \u{1f4c5} {}", day(1)), "it can be undone");
+    // It can be removed, and a command sets it again with the arrow keys.
+    end(&mut h, 2);
+    h.run_steps(3);
+    let at = spot(&mut h, 11);
+    click(&mut h, at, PointerButton::Primary, 1);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Remove").click();
+    h.run_steps(3);
+    assert_eq!(first(&mut h), "- [ ] call");
+    key(&mut h, Modifiers::ALT, Key::D);
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    key(&mut h, Modifiers::NONE, Key::ArrowRight);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(first(&mut h), format!("- [ ] call \u{1f4c5} {}", day(8)));
+    // The date in a note that is not open is changed in its file.
+    let place = eframe::egui::Rect::from_min_size(pos2(500.0, 300.0), vec2(60.0, 20.0));
+    h.state_mut().pick_due(Path::new("B.md"), 3, place);
+    h.run_steps(3);
+    typed(&mut h, "tomorrow");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(read(&d, "B.md"), format!("- [ ] read \u{1f4c5} {}", day(1)));
+    // Outside of a task, a day is a link to its note, which goes to the folder for daily notes.
+    let all = text(&mut h).len();
+    end(&mut h, all);
+    typed(&mut h, "see @5 jan 2031");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(text(&mut h).ends_with("see [[2031-01-05]]"), "{}", text(&mut h));
+    h.state_mut().follow("2031-01-05", None, To::Reuse);
+    assert_eq!(current(&h), "Daily/2031-01-05.md");
+    assert_eq!(
+        h.state().day_of(Path::new("Daily/2031-01-05.md")),
+        NaiveDate::from_ymd_opt(2031, 1, 5)
+    );
+}
+
+#[test]
 fn the_calendar_leads_to_daily_notes() {
     use chrono::{Days, Local};
     let today = Local::now().date_naive();
@@ -1427,6 +1492,28 @@ fn every_view_draws() {
     h.event(Event::PointerMoved(day.center()));
     h.run_steps(60);
     shot(&mut h, "calendar");
+    let at = |n: i64| (today + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+    let tasks = format!(
+        "- [ ] Pay the rent \u{1f4c5} {}\n- [ ] Call Ann \u{23eb} \u{1f4c5} {}\n\
+         - [ ] Order seeds \u{1f4c5} {}\n- [x] Water the beds \u{1f4c5} {}\n\
+         - [ ] Clean the shed \u{1f501} every month [due:: {}]\n",
+        at(-3),
+        at(0),
+        at(4),
+        at(-1),
+        at(40)
+    );
+    fs::write(d.0.join("Notes/Tasks.md"), tasks).unwrap();
+    h.state_mut().rescan();
+    h.state_mut().open_note(Path::new("Tasks.md"), To::NewTab);
+    h.run_steps(3);
+    let end = text(&mut h).len();
+    h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(end)];
+    h.run_steps(3);
+    let place = spot(&mut h, 19);
+    click(&mut h, place, PointerButton::Primary, 1);
+    shot(&mut h, "due");
+    h.state_mut().due = None;
     h.state_mut().set_theme(&ctx, false);
     h.state_mut().run(Cmd::Calendar, &ctx);
     h.state_mut().run(Cmd::NewTab, &ctx);
