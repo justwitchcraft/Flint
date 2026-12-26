@@ -5,7 +5,7 @@ use crate::theme::{self, Palette};
 use eframe::egui::{Color32, text::LayoutJob};
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Token {
     Plain,
     Comment,
@@ -331,6 +331,17 @@ pub fn tokens(line: &str, lang: &str, carry: &mut Carry) -> Vec<(Range<usize>, T
         i += len;
     }
     out
+}
+
+/// Finds out what a line leaves open, without looking at the rest of it.
+pub fn follow(line: &str, lang: &str, carry: &mut Carry) {
+    let relevant = match carry {
+        Some((close, _)) => line.contains(*close),
+        None => find(lang).is_some_and(|l| l.long.iter().any(|p| line.contains(p.0))),
+    };
+    if relevant {
+        tokens(line, lang, carry);
+    }
 }
 
 /// Styles a whole block of code.

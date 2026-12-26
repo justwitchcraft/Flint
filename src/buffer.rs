@@ -525,7 +525,7 @@ pub fn word_at(text: &str, at: usize) -> Range<usize> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn type_in(b: &mut Buffer, sels: &mut Vec<Sel>, text: &str, now: f64) {

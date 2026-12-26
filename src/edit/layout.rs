@@ -1,0 +1,881 @@
+//! Works out how one line looks: its pieces of text, their styles, sizes and places.
+
+use super::blocks::{Align, BlockKind, Line, Model, Paragraph, Role, cells};
+use super::inline::{self, Elem, Kind};
+use super::shown::{self, Look, Map, Shown, Style};
+use super::table::cell_text;
+use crate::code::{self, Carry};
+use crate::md::Dest;
+use crate::render::{Images, is_image};
+use crate::theme::{self, Palette};
+use crate::vault::Vault;
+use eframe::egui::{
+    Color32, Rect, Stroke, TextFormat, TextureHandle, Ui, Vec2, pos2, text::LayoutJob, vec2,
+};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Indentation of one list level.
+pub const STEP: f32 = 26.0;
+/// Room for the bar of a quote, and inside the edges of callouts and code.
+pub const QUOTE: f32 = 18.0;
+pub const PAD: f32 = 14.0;
+/// Room above the title and below the text of a callout.
+pub const CALLOUT: f32 = 9.0;
+/// Column in which the values of properties start.
+const VALUES: f32 = 130.0;
+/// Space around the text of a table cell.
+const CELL: Vec2 = vec2(12.0, 7.0);
+
+/// What is painted behind a stretch of text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    Code,
+    Mark,
+    Tag,
+    Key,
+}
+
+/// A piece of text laid out on its own: a line, its raw markers, or one table cell.
+#[derive(Debug)]
+pub struct Frag {
+    pub job: LayoutJob,
+    /// Positions are relative to the start of the line.
+    pub map: Map,
+    pub pos: Vec2,
+    pub size: Vec2,
+    pub fills: Vec<(Range<usize>, Fill)>,
+}
+
+#[derive(Debug)]
+pub struct Link {
+    pub frag: usize,
+    /// Bytes of the shown text.
+    pub range: Range<usize>,
+    pub dest: Dest,
+    /// The cursor is in this link, so clicking places the cursor instead of following it.
+    pub open: bool,
+}
+
+pub struct Picture {
+    pub texture: TextureHandle,
+    pub rect: Rect,
+}
+
+#[derive(Default)]
+pub struct Laid {
+    pub frags: Vec<Frag>,
+    pub links: Vec<Link>,
+    pub pictures: Vec<Picture>,
+    /// Notes shown inside this one, below the text.
+    pub embeds: Vec<(Dest, String)>,
+    pub height: f32,
+    /// Left edge of the text.
+    pub inset: f32,
+    /// Middle of the first row, where bullets go.
+    pub middle: f32,
+    /// The markers are shown as text, so they must not be drawn as well.
+    pub raw: bool,
+    /// Edges of the columns, for table rows.
+    pub columns: Option<Arc<Vec<f32>>>,
+    /// Name of a property, shown beside the first of its values.
+    pub label: Option<String>,
+}
+
+/// Everything outside the note that its looks depend on.
+pub struct Env<'a> {
+    pub vault: &'a Vault,
+    pub images: &'a mut Images,
+    pub palette: &'a Palette,
+    pub size: f32,
+    /// Widest the text may get.
+    pub line_width: f32,
+    pub note: &'a Path,
+    pub look: Look,
+    /// Changes whenever a link may lead somewhere else or an image has changed.
+    pub revision: u64,
+}
+
+impl Env<'_> {
+    /// Hash of everything here that affects how lines look.
+    pub fn key(&self) -> u64 {
+        let p = self.palette;
+        let looks = (self.size.to_bits(), p.dark, p.accent.to_array(), self.look);
+        mix((looks, self.note, self.revision))
+    }
+}
+
+/// A hash for keys that never leave memory.
+pub fn mix(x: impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    x.hash(&mut h);
+    h.finish()
+}
+
+/// Length of the name in a `name: value` line of the front matter.
+pub fn property(s: &str) -> Option<usize> {
+    let plain = !s.starts_with([' ', '\t', '-', '#']);
+    s.find(':').filter(|k| plain && (s.len() == k + 1 || s[k + 1..].starts_with(' ')))
+}
+
+pub fn heading_scale(level: u8) -> f32 {
+    [1.75, 1.45, 1.25, 1.12, 1.05, 1.0][(level.clamp(1, 6) - 1) as usize]
+}
+
+/// Height of a row of ordinary text.
+pub fn row_height(size: f32) -> f32 {
+    (size * 1.55).round()
+}
+
+/// Left and right edge of a line's text, from the quotes and lists around it.
+pub fn edges(m: &Model, line: usize, width: f32) -> (f32, f32) {
+    let (mut x, mut right) = (0.0, width);
+    for q in m.quotes_of(line) {
+        let q = &m.quotes[q];
+        x += q.base as f32 * STEP;
+        if q.callout.is_some() {
+            x += PAD;
+            right -= PAD;
+        } else {
+            x += QUOTE;
+        }
+    }
+    (x + m.lines[line].depth as f32 * STEP, right)
+}
+
+/// Extra room above the first and below the last line of callouts.
+pub fn pads(m: &Model, line: usize) -> (f32, f32) {
+    let (mut top, mut bottom) = (0.0, 0.0);
+    for q in m.quotes_of(line) {
+        let q = &m.quotes[q];
+        if q.callout.is_some() {
+            top += if q.lines.start == line { CALLOUT } else { 0.0 };
+            bottom += if q.lines.end == line + 1 { CALLOUT } else { 0.0 };
+        }
+    }
+    (top, bottom)
+}
+
+/// Style shared by a whole piece of text.
+#[derive(Clone, Copy)]
+struct Base {
+    size: f32,
+    weight: f32,
+    color: Color32,
+    row: f32,
+    mono: bool,
+    done: bool,
+}
+
+pub struct Layouter<'a, 'b> {
+    pub ui: &'a Ui,
+    pub text: &'a str,
+    pub model: &'a Model,
+    pub env: &'a mut Env<'b>,
+    pub width: f32,
+    /// Places in the note where symbols are shown.
+    pub points: &'a [usize],
+    pub tables: &'a mut HashMap<u64, Arc<Vec<f32>>>,
+    /// What the code above leaves open.
+    pub carry: Carry,
+    pub key: u64,
+}
+
+impl Layouter<'_, '_> {
+    fn base(&self) -> Base {
+        let (size, color) = (self.env.size, self.env.palette.text);
+        Base { size, weight: 400.0, color, row: row_height(size), mono: false, done: false }
+    }
+
+    fn mono(&self) -> Base {
+        let b = self.base();
+        Base { size: b.size * 0.88, mono: true, row: (b.size * 1.45).round(), ..b }
+    }
+
+    fn src(&self, r: Range<usize>) -> &str {
+        &self.text[r]
+    }
+
+    fn format(&self, s: Style, b: &Base) -> TextFormat {
+        let p = self.env.palette;
+        let has = |x: Style| s & x != 0;
+        let color = match () {
+            _ if has(shown::FAINT) => p.faint,
+            _ if has(shown::MISSING) => p.accent.gamma_multiply(0.6),
+            _ if has(shown::LINK | shown::TAG) => p.accent,
+            _ if b.done => p.faint,
+            _ => b.color,
+        };
+        let small = has(shown::SUB | shown::SUP);
+        let size = if small { b.size * 0.72 } else { b.size };
+        let mut f = if b.mono {
+            theme::mono(size, color)
+        } else if has(shown::CODE | shown::MATH | shown::KEY) {
+            theme::mono(size * 0.88, color)
+        } else {
+            let weight = if has(shown::BOLD) { b.weight.max(700.0) } else { b.weight };
+            theme::text(size, weight, has(shown::ITALIC), color)
+        };
+        f.italics = has(shown::MATH);
+        f.line_height = Some(b.row);
+        if has(shown::SUP) {
+            f.valign = eframe::egui::Align::TOP;
+            f.line_height = Some((b.row * 0.8).round());
+        }
+        if has(shown::SUB) {
+            f.valign = eframe::egui::Align::BOTTOM;
+            f.line_height = Some((b.row * 0.8).round());
+        }
+        if has(shown::STRIKE) || b.done && !has(shown::FAINT) {
+            f.strikethrough = Stroke::new(1.0, color);
+        }
+        if has(shown::UNDERLINE) {
+            f.underline = Stroke::new(1.0, color);
+        }
+        f
+    }
+
+    fn frag(&self, s: Shown, base: &Base, pos: Vec2, wrap: f32) -> Frag {
+        let mut job = LayoutJob::default();
+        let mut fills: Vec<(Range<usize>, Fill)> = Vec::new();
+        let boxed = |s: Style| s & (shown::CODE | shown::TAG | shown::KEY);
+        let mut last = 0;
+        for (r, style) in &s.runs {
+            // Text in a box needs some room on both sides.
+            let gap = if boxed(*style) != boxed(last) && r.start > 0 { 4.0 } else { 0.0 };
+            last = *style;
+            job.append(&s.text[r.clone()], gap, self.format(*style, base));
+            for (flag, fill) in [
+                (shown::CODE, Fill::Code),
+                (shown::MARK, Fill::Mark),
+                (shown::TAG, Fill::Tag),
+                (shown::KEY, Fill::Key),
+            ] {
+                if style & flag == 0 {
+                    continue;
+                }
+                match fills.iter_mut().rev().find(|f| f.1 == fill) {
+                    Some(f) if f.0.end == r.start => f.0.end = r.end,
+                    _ => fills.push((r.clone(), fill)),
+                }
+            }
+        }
+        if s.runs.is_empty() {
+            job.append("", 0.0, self.format(0, base));
+        }
+        self.place(job, s.map, fills, pos, wrap)
+    }
+
+    fn place(
+        &self,
+        mut job: LayoutJob,
+        map: Map,
+        fills: Vec<(Range<usize>, Fill)>,
+        pos: Vec2,
+        wrap: f32,
+    ) -> Frag {
+        job.wrap.max_width = wrap.max(40.0);
+        let size = self.ui.fonts_mut(|f| f.layout_job(job.clone())).size();
+        Frag { job, map, pos, size, fills }
+    }
+
+    /// True when a point is within the given part of the note, or at its edges.
+    fn at(&self, r: Range<usize>) -> bool {
+        self.points.iter().any(|p| r.start <= *p && *p <= r.end)
+    }
+
+    pub fn line(&mut self, i: usize) -> Laid {
+        if self.env.look == Look::Source {
+            return self.source(i);
+        }
+        let l = &self.model.lines[i];
+        let (inset, right) = edges(self.model, i, self.width);
+        let (top, bottom) = pads(self.model, i);
+        let mut laid = match l.role {
+            Role::Text | Role::Heading(_) | Role::Item(_) | Role::Callout | Role::Footnote => {
+                self.inline(i, inset, right, top)
+            }
+            Role::Blank => self.blank(l, inset, right, top),
+            Role::Fence | Role::Code => self.code(i, inset, right, top),
+            Role::TableHead | Role::TableRule | Role::TableRow => self.row(i, inset, right, top),
+            Role::Front | Role::Property => self.property(i, right),
+            _ => self.raw(i, inset, right, top),
+        };
+        laid.height += bottom;
+        laid
+    }
+
+    /// Markdown as it was written, with colors only.
+    fn source(&mut self, i: usize) -> Laid {
+        let l = &self.model.lines[i];
+        let at = l.content - l.start;
+        let mut base = self.base();
+        let shown = if l.inline() {
+            if let Role::Heading(n) = l.role {
+                base = heading(&base, n);
+            }
+            let start = Shown::plain(self.src(l.start..l.content), 0, shown::FAINT);
+            let (p, elems) = self.paragraph(i);
+            shown::show(start, &p.text, &elems, p.part(i), at, Look::Source, |_| true)
+        } else {
+            let faint = !matches!(l.role, Role::Code | Role::Math | Role::Blank) && !l.table();
+            if l.role != Role::Blank {
+                base = self.mono();
+            }
+            Shown::plain(self.src(l.range()), 0, if faint { shown::FAINT } else { 0 })
+        };
+        let frag = self.frag(shown, &base, Vec2::ZERO, self.width);
+        Laid {
+            height: frag.size.y,
+            middle: base.row / 2.0,
+            frags: vec![frag],
+            ..Default::default()
+        }
+    }
+
+    fn paragraph(&self, line: usize) -> (Paragraph, Vec<Elem>) {
+        let p = self.model.paragraph(self.text, line);
+        let mut elems = inline::parse(&p.text, &self.model.refs);
+        for e in &mut elems {
+            self.settle(e);
+        }
+        (p, elems)
+    }
+
+    /// Attachments that cannot be shown inside the note become links.
+    fn settle(&self, e: &mut Elem) {
+        let Kind::Image { dest, alt } = &e.kind else { return };
+        let label = match dest {
+            // Showing it would need the network, which opening a note must never use.
+            Dest::Url(url) => Some(if alt.is_empty() { url.clone() } else { alt.clone() }),
+            Dest::Note { target, .. } => {
+                let file = self.env.vault.resolve_file(target, self.env.note);
+                let note = self.env.vault.resolve(target, self.env.note);
+                let visible =
+                    file.is_some() && is_image(target) || note.is_some_and(|n| n != self.env.note);
+                (!visible).then(|| target.clone())
+            }
+            Dest::Tag(_) => None,
+        };
+        if let Some(label) = label {
+            e.kind = Kind::Link(dest.clone());
+            e.inner = e.range.clone();
+            e.shown = Some(label);
+        }
+    }
+
+    fn missing(&self, dest: &Dest) -> bool {
+        let Dest::Note { target, .. } = dest else { return false };
+        self.env.vault.resolve(target, self.env.note).is_none()
+            && self.env.vault.resolve_file(target, self.env.note).is_none()
+    }
+
+    /// Collects the links of a piece of text and dims the ones that lead nowhere yet.
+    fn links(
+        &self,
+        s: &mut Shown,
+        elems: &[Elem],
+        frag: usize,
+        out: &mut Vec<Link>,
+        open: &[bool],
+    ) {
+        for (range, i) in &s.links {
+            let Some(dest) = elems[*i].dest() else { continue };
+            if self.missing(&dest) {
+                for run in s.runs.iter_mut().filter(|r| r.1 & shown::LINK != 0) {
+                    if range.start <= run.0.start && run.0.end <= range.end {
+                        run.1 |= shown::MISSING;
+                    }
+                }
+            }
+            out.push(Link { frag, range: range.clone(), dest, open: open[*i] });
+        }
+    }
+
+    fn inline(&mut self, i: usize, mut inset: f32, right: f32, top: f32) -> Laid {
+        let p = *self.env.palette;
+        let l = &self.model.lines[i];
+        let live = self.env.look == Look::Live;
+        let mut base = self.base();
+        let (mut above, mut below) = (0.0, 0.0);
+        // Heading marks show up whenever the cursor is on the line, others only when it is in them.
+        let mut raw = live && self.points.iter().any(|x| l.start <= *x && *x < l.content);
+        let mut prefix = l.start..l.content;
+        match l.role {
+            Role::Heading(n) => {
+                base = heading(&base, n);
+                if i > 0 {
+                    above =
+                        (self.env.size * [0.9, 0.8, 0.6, 0.5, 0.4, 0.4][n as usize - 1]).round();
+                }
+                below = (self.env.size * 0.2).round();
+                if live && self.at(l.range()) && !raw {
+                    raw = true;
+                    prefix.start = l.marker;
+                }
+            }
+            Role::Item(m) => {
+                base.done = m.done();
+                (above, below) = (1.0, 2.0);
+                if m.number.is_some() && m.task.is_some() {
+                    inset += STEP - 4.0;
+                }
+            }
+            Role::Callout => {
+                base.weight = 650.0;
+                base.color = self.model.callout(i).map_or(p.text, |c| p.callout(&c.kind));
+                inset += 24.0;
+            }
+            Role::Footnote => {
+                base.size *= 0.92;
+                base.color = p.muted;
+                inset += STEP;
+            }
+            _ if l.quote != 0 && self.model.quotes[l.quote].callout.is_none() => {
+                base.color = p.muted;
+            }
+            Role::Text => {
+                // The rest of a finished item is finished as well.
+                let first = &self.model.lines[self.model.blocks[l.block].lines.start];
+                base.done = matches!(first.role, Role::Item(m) if m.done());
+            }
+            _ => {}
+        }
+        let (para, elems) = self.paragraph(i);
+        let open: Vec<bool> = elems
+            .iter()
+            .map(|e| {
+                let touched = |x: &usize| {
+                    para.locate(*x).is_some_and(|x| e.range.start <= x && x <= e.range.end)
+                };
+                live && self.points.iter().any(touched)
+            })
+            .collect();
+        let is_open =
+            |e: &Elem| elems.iter().position(|x| std::ptr::eq(x, e)).is_some_and(|i| open[i]);
+        let part = para.part(i);
+        let at = l.content - l.start;
+        let mut text =
+            shown::show(Shown::default(), &para.text, &elems, part, at, self.env.look, is_open);
+        let mut laid = Laid { inset, raw, ..Default::default() };
+        self.links(&mut text, &elems, 0, &mut laid.links, &open);
+        let images: Vec<&Elem> = text.images.iter().map(|i| &elems[*i]).collect();
+        let bare = !images.is_empty() && text.text.trim().is_empty();
+        let y = top + above;
+        let frag = self.frag(text, &base, vec2(inset, y), right - inset);
+        laid.middle = y + base.row / 2.0;
+        let mut bottom = y + if bare { 0.0 } else { frag.size.y };
+        laid.frags.push(frag);
+        if raw && !prefix.is_empty() {
+            // Raw markers end where the text starts, so showing them never moves the text.
+            let mut b = Base { size: base.size * 0.72, weight: 400.0, color: p.faint, ..base };
+            b.done = false;
+            let s = Shown::plain(self.src(prefix.clone()), prefix.start - l.start, shown::FAINT);
+            let mut f = self.frag(s, &b, vec2(0.0, y), f32::INFINITY);
+            f.pos.x = inset - f.size.x;
+            f.pos.y += self.baseline(&laid.frags[0].job) - self.baseline(&f.job);
+            laid.frags.insert(0, f);
+            for link in &mut laid.links {
+                link.frag += 1;
+            }
+        }
+        self.pictures(&images, &mut laid, &mut bottom, inset, right);
+        laid.height = bottom + below;
+        laid
+    }
+
+    /// Places images side by side, and remembers notes that are shown inside this one.
+    fn pictures(&mut self, images: &[&Elem], laid: &mut Laid, y: &mut f32, left: f32, right: f32) {
+        let (mut x, mut row) = (left, 0.0f32);
+        for e in images {
+            let Kind::Image { dest, alt } = &e.kind else { continue };
+            let Dest::Note { target, .. } = dest else { continue };
+            let file = self.env.vault.resolve_file(target, self.env.note);
+            let texture = file.filter(|_| is_image(target)).and_then(|f| {
+                let path = self.env.vault.abs(&f);
+                self.env.images.get(self.ui.ctx(), &path)
+            });
+            let Some(texture) = texture else {
+                laid.embeds.push((dest.clone(), alt.clone()));
+                continue;
+            };
+            let full = texture.resolution_vec2();
+            let wanted =
+                alt.rsplit('|').next().and_then(|a| a.split('x').next()?.trim().parse().ok());
+            let fit = (640.0 / full.y.max(1.0)).min(1.0) * full.x;
+            let width = wanted.unwrap_or(fit).clamp(1.0, (right - left).max(1.0));
+            let size = vec2(width, (full.y * width / full.x.max(1.0)).round());
+            if x > left && x + size.x > right {
+                *y += row;
+                (x, row) = (left, 0.0);
+            }
+            laid.pictures
+                .push(Picture { texture, rect: Rect::from_min_size(pos2(x, *y + 6.0), size) });
+            x += size.x + 8.0;
+            row = row.max(size.y + 12.0);
+        }
+        *y += row;
+    }
+
+    /// Distance from the top of a piece of text to the baseline of its first row.
+    fn baseline(&self, job: &LayoutJob) -> f32 {
+        let galley = self.ui.fonts_mut(|f| f.layout_job(job.clone()));
+        let row = galley.rows.first();
+        match row.and_then(|r| r.glyphs.first()) {
+            Some(g) => g.pos.y,
+            None => {
+                // An empty line still has a style. Measure a letter in it.
+                let mut probe = LayoutJob::default();
+                if let Some(s) = job.sections.first() {
+                    probe.append("x", 0.0, s.format.clone());
+                }
+                let galley = self.ui.fonts_mut(|f| f.layout_job(probe));
+                galley.rows.first().and_then(|r| r.glyphs.first()).map_or(0.0, |g| g.pos.y)
+            }
+        }
+    }
+
+    fn blank(&self, l: &Line, inset: f32, right: f32, top: f32) -> Laid {
+        let base = self.base();
+        let height = (base.row * 0.6).round();
+        let y = top + ((height - base.row) / 2.0).round();
+        let raw = self.env.look == Look::Live
+            && self.points.iter().any(|x| l.start <= *x && *x < l.content);
+        let size = l.content - l.start;
+        let s = if raw {
+            Shown::plain(self.src(l.start..l.content), 0, shown::FAINT)
+        } else {
+            Shown::hidden(0, size)
+        };
+        let mut frag = self.frag(s, &base, vec2(inset, y), right - inset);
+        if raw {
+            frag.pos.x = inset - frag.size.x;
+        }
+        Laid {
+            frags: vec![frag],
+            height: top + height,
+            inset,
+            middle: top + height / 2.0,
+            raw,
+            ..Default::default()
+        }
+    }
+
+    fn code(&self, i: usize, inset: f32, right: f32, top: f32) -> Laid {
+        let l = &self.model.lines[i];
+        let lines = &self.model.blocks[l.block].lines;
+        let base = self.mono();
+        let (start, wrap) = (inset + PAD, right - inset - 2.0 * PAD);
+        let at = l.content - l.start;
+        let body = self.src(l.content..l.end);
+        if l.role == Role::Fence {
+            let last = self.model.lines[lines.end - 1].end;
+            let open =
+                self.env.look == Look::Live && self.at(self.model.lines[lines.start].start..last);
+            let s = if open {
+                Shown::plain(body, at, shown::FAINT)
+            } else {
+                Shown::hidden(at, body.len())
+            };
+            let scale = if i == lines.start { 1.35 } else { 0.85 };
+            let height = (self.env.size * scale).round();
+            let base = Base { size: self.env.size * 0.72, row: height, ..base };
+            let frag = self.frag(s, &base, vec2(start, top), wrap);
+            let middle = top + height / 2.0;
+            return Laid {
+                frags: vec![frag],
+                height: top + height,
+                inset,
+                middle,
+                ..Default::default()
+            };
+        }
+        let mut job = LayoutJob::default();
+        let mut carry = self.carry;
+        let lang = match &self.model.blocks[l.block].kind {
+            BlockKind::Code { lang } => lang.as_str(),
+            _ => "",
+        };
+        for (r, t) in code::tokens(body, lang, &mut carry) {
+            let mut f = theme::mono(base.size, t.color(self.env.palette));
+            f.line_height = Some(base.row);
+            job.append(&body[r], 0.0, f);
+        }
+        if body.is_empty() {
+            job.append("", 0.0, self.format(0, &base));
+        }
+        // Fences give code its room above and below. Without them it needs some of its own.
+        let above = if lines.start == i { 8.0 } else { 0.0 };
+        let below = if lines.end == i + 1 { 8.0 } else { 0.0 };
+        let map = Shown::plain(body, at, 0).map;
+        let y = top + above;
+        let frag = self.place(job, map, Vec::new(), vec2(start, y), wrap);
+        let height = y + frag.size.y + below;
+        Laid { frags: vec![frag], height, inset, middle: y + base.row / 2.0, ..Default::default() }
+    }
+
+    /// Lines that are shown as they are written, in the background.
+    fn raw(&self, i: usize, inset: f32, right: f32, top: f32) -> Laid {
+        let l = &self.model.lines[i];
+        let read = self.env.look == Look::Read;
+        if read && matches!(l.role, Role::Comment | Role::Definition)
+            || l.role == Role::Underline && read
+        {
+            return Laid { height: top, inset, ..Default::default() };
+        }
+        let mut base = Base { color: self.env.palette.muted, ..self.mono() };
+        if l.role == Role::Math {
+            base.color = self.env.palette.text;
+        }
+        let at = l.marker - l.start;
+        let body = self.src(l.marker..l.end);
+        let faint =
+            matches!(l.role, Role::Comment | Role::Definition | Role::Underline | Role::Rule);
+        let hide = l.role == Role::Rule && !self.at(l.range());
+        let s = if hide {
+            Shown::hidden(at, body.len())
+        } else {
+            Shown::plain(body, at, if faint { shown::FAINT } else { 0 })
+        };
+        let frag = self.frag(s, &base, vec2(inset, top), right - inset);
+        let height = top + if l.role == Role::Rule { base.row } else { frag.size.y };
+        Laid {
+            frags: vec![frag],
+            height,
+            inset,
+            middle: top + base.row / 2.0,
+            raw: !hide,
+            ..Default::default()
+        }
+    }
+
+    fn property(&self, i: usize, right: f32) -> Laid {
+        let size = self.env.size * 0.92;
+        let base = Base { size, row: (size * 1.6).round(), ..self.base() };
+        let line = |x: usize| self.src(self.model.lines[x].range());
+        let l = &self.model.lines[i];
+        let block = self.model.blocks[l.block].lines.clone();
+        let all = self.model.lines[block.start].start..self.model.lines[block.end - 1].end;
+        let live = self.env.look == Look::Live && self.at(all);
+        let body = line(i);
+        if l.role == Role::Front {
+            let height = (self.env.size * 0.7).round();
+            let s = if live {
+                Shown::plain(body, 0, shown::FAINT)
+            } else {
+                Shown::hidden(0, body.len())
+            };
+            let b = Base { size: self.env.size * 0.72, row: height, mono: true, ..base };
+            let frag = self.frag(s, &b, Vec2::ZERO, right);
+            return Laid { frags: vec![frag], height, ..Default::default() };
+        }
+        let mut laid = Laid { middle: base.row / 2.0, ..Default::default() };
+        let blank = |x: usize, k: usize| line(x)[k + 1..].trim().is_empty();
+        let owner = (block.start + 1..=i).rev().find_map(|x| Some((x, property(line(x))?)));
+        let name = owner.map_or("", |(x, k)| &line(x)[..k]);
+        let tags = matches!(name, "tags" | "tag");
+        let mut from = 0;
+        if let Some(k) = property(body) {
+            // A list shows its name beside the first item instead of above it.
+            let list = i + 1 < block.end && line(i + 1).trim_start().starts_with("- ");
+            if !live && list && blank(i, k) {
+                return Laid::default();
+            }
+            let muted = Base { color: self.env.palette.muted, ..base };
+            let name = Shown::plain(&body[..k], 0, 0);
+            laid.frags.push(self.frag(name, &muted, Vec2::ZERO, VALUES - 10.0));
+            from = k + 1 + (body.len() - k - 1 - body[k + 1..].trim_start().len());
+        } else if let Some(rest) = body.trim_start().strip_prefix("- ") {
+            // The dash of a list stays out of the way until the cursor is at it.
+            let at = body.len() - rest.len();
+            if !self.points.iter().any(|x| l.start <= *x && *x < l.start + at) {
+                from = at;
+            }
+            if !live && owner.is_some_and(|(x, k)| x + 1 == i && blank(x, k)) {
+                laid.label = Some(name.to_owned());
+            }
+        }
+        let value = &body[from..];
+        let mut s = Shown::default();
+        if from > 0 && laid.frags.is_empty() {
+            s = Shown::hidden(0, from);
+        }
+        if value.contains("[[") {
+            let elems = inline::parse(value, &self.model.refs);
+            let base = l.start + from;
+            let open: Vec<bool> =
+                elems.iter().map(|e| self.at(base + e.range.start..base + e.range.end)).collect();
+            let is = |e: &Elem| elems.iter().position(|x| x == e).is_some_and(|i| open[i]);
+            s = shown::show(s, value, &elems, 0..value.len(), from, self.env.look, is);
+            self.links(&mut s, &elems, laid.frags.len(), &mut laid.links, &open);
+        } else {
+            let mut at = from;
+            let list = value.trim_start().starts_with('[');
+            let sign = |c: char| c == ',' || list && matches!(c, '[' | ']');
+            for part in value.split_inclusive(sign) {
+                let word = part.strip_suffix(sign).unwrap_or(part);
+                let lead = word.len() - word.trim_start().len();
+                s.add(&word[..lead], at, lead, 0);
+                let style = if tags && !word.trim().is_empty() { shown::TAG } else { 0 };
+                let start = s.text.len();
+                s.add(&word[lead..], at + lead, word.len() - lead, style);
+                if style != 0 {
+                    let name = word.trim().trim_matches(['"', '\'', '#']).to_owned();
+                    let range = start..s.text.len();
+                    let frag = laid.frags.len();
+                    laid.links.push(Link { frag, range, dest: Dest::Tag(name), open: live });
+                }
+                let end = &part[word.len()..];
+                let shown = match end {
+                    // Between tags, the space is enough.
+                    "," if tags && !live => " ",
+                    "[" | "]" if !live => "",
+                    _ => end,
+                };
+                s.add(shown, at + word.len(), end.len(), if live { shown::FAINT } else { 0 });
+                at += part.len();
+            }
+            if value.is_empty() {
+                s.add("", from, 0, 0);
+            }
+        }
+        let frag = self.frag(s, &base, vec2(VALUES, 0.0), right - VALUES);
+        laid.height = frag.size.y.max(base.row);
+        laid.frags.push(frag);
+        laid
+    }
+
+    /// The text of a table cell with formatting, and whether it is a heading.
+    fn cell(&self, line: usize, cell: Range<usize>) -> (Shown, Vec<Elem>, Vec<bool>) {
+        let l = &self.model.lines[line];
+        let row = self.src(l.content..l.end);
+        let mut text = cell_text(row, cell.clone());
+        // A space just typed at the end belongs to the text while the cursor is there.
+        for p in self.points.iter().filter(|p| **p >= l.content) {
+            let p = p - l.content;
+            if cell.contains(&p) || p == cell.end {
+                text.end = text.end.max(p);
+                text.start = text.start.min(p);
+            }
+        }
+        let mut elems = inline::parse(&row[text.clone()], &self.model.refs);
+        for e in &mut elems {
+            self.settle(e);
+            // Pictures do not fit the rows of a table, so show their names.
+            if let Kind::Image { dest: Dest::Note { target, .. }, .. } = &e.kind {
+                e.shown = Some(target.clone());
+                e.kind = Kind::Link(Dest::Note { target: target.clone(), heading: None });
+                e.inner = e.range.clone();
+            }
+        }
+        let live = self.env.look == Look::Live;
+        let start = l.content + text.start;
+        let open: Vec<bool> = elems
+            .iter()
+            .map(|e| live && self.at(start + e.range.start..start + e.range.end))
+            .collect();
+        let is = |e: &Elem| elems.iter().position(|x| x == e).is_some_and(|i| open[i]);
+        let body = &row[text.clone()];
+        let s = shown::show(
+            Shown::default(),
+            body,
+            &elems,
+            0..body.len(),
+            l.content - l.start + text.start,
+            self.env.look,
+            is,
+        );
+        (s, elems, open)
+    }
+
+    fn row(&mut self, i: usize, inset: f32, right: f32, top: f32) -> Laid {
+        let l = &self.model.lines[i];
+        let block = &self.model.blocks[l.block];
+        let BlockKind::Table(align) = &block.kind else { return Laid::default() };
+        if l.role == Role::TableRule {
+            return Laid { inset, ..Default::default() };
+        }
+        let columns = self.columns(l.block, align.len(), right - inset);
+        let mut base = Base { size: self.env.size * 0.95, ..self.base() };
+        if l.role == Role::TableHead {
+            base.weight = 650.0;
+        }
+        let first = if block.lines.start == i { 4.0 } else { 0.0 };
+        let mut laid =
+            Laid { inset, middle: top + first + CELL.y + base.row / 2.0, ..Default::default() };
+        let mut height = base.row;
+        let row = self.src(l.content..l.end);
+        for (c, cell) in cells(row).into_iter().enumerate().take(align.len()) {
+            let (mut s, elems, open) = self.cell(i, cell);
+            self.links(&mut s, &elems, laid.frags.len(), &mut laid.links, &open);
+            let (a, b) = (columns[c], columns[c + 1]);
+            let wide = b - a - 2.0 * CELL.x;
+            let mut f = self.frag(s, &base, vec2(inset + a + CELL.x, top + first + CELL.y), wide);
+            let spare = (wide - f.size.x).max(0.0);
+            f.pos.x += match align[c] {
+                Align::Left => 0.0,
+                Align::Center => (spare / 2.0).round(),
+                Align::Right => spare.round(),
+            };
+            height = height.max(f.size.y);
+            laid.frags.push(f);
+        }
+        let last = if block.lines.end == i + 1 { 4.0 } else { 0.0 };
+        laid.height = top + first + height + 2.0 * CELL.y + last;
+        laid.columns = Some(columns);
+        laid
+    }
+
+    /// Edges of the columns: as wide as their text, or shared out fairly when that is too much.
+    fn columns(&mut self, block: usize, count: usize, room: f32) -> Arc<Vec<f32>> {
+        if let Some(c) = self.tables.get(&self.key) {
+            return c.clone();
+        }
+        let (mut full, mut least) = (vec![44.0f32; count], vec![44.0f32; count]);
+        for i in self.model.blocks[block].lines.clone() {
+            let l = &self.model.lines[i];
+            if l.role == Role::TableRule {
+                continue;
+            }
+            let mut base = Base { size: self.env.size * 0.95, ..self.base() };
+            if l.role == Role::TableHead {
+                base.weight = 650.0;
+            }
+            let row = self.src(l.content..l.end);
+            for (c, cell) in cells(row).into_iter().enumerate().take(count) {
+                let (s, ..) = self.cell(i, cell);
+                let longest =
+                    s.text.split_whitespace().map(|w| w.chars().count()).max().unwrap_or(0);
+                let f = self.frag(s, &base, Vec2::ZERO, f32::INFINITY);
+                let chars = f.job.text.chars().count().max(1) as f32;
+                let word = f.size.x * longest as f32 / chars * 1.1;
+                full[c] = full[c].max(f.size.x + 2.0 * CELL.x + 1.0);
+                least[c] = least[c].max(word.min(180.0) + 2.0 * CELL.x + 1.0);
+            }
+        }
+        let (want, need): (f32, f32) = (full.iter().sum(), least.iter().sum());
+        let widths: Vec<f32> = if want <= room {
+            full
+        } else if need >= room {
+            least.iter().map(|w| w * room / need).collect()
+        } else {
+            let share = (room - need) / (want - need);
+            full.iter().zip(&least).map(|(f, l)| l + (f - l) * share).collect()
+        };
+        let mut edges = vec![0.0];
+        for w in widths {
+            edges.push(edges[edges.len() - 1] + w.floor());
+        }
+        let edges = Arc::new(edges);
+        self.tables.insert(self.key, edges.clone());
+        edges
+    }
+}
+
+fn heading(b: &Base, level: u8) -> Base {
+    let size = b.size * heading_scale(level);
+    Base { size, weight: 680.0, row: (size * 1.35).round().max(b.row), ..*b }
+}

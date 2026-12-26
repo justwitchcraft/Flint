@@ -509,7 +509,7 @@ fn paragraph(spans: Vec<Span>, out: &mut Vec<Block>) {
 pub struct Images(HashMap<PathBuf, Option<TextureHandle>>);
 
 impl Images {
-    fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
+    pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
         if let Some(t) = self.0.get(path) {
             return t.clone();
         }
@@ -558,7 +558,7 @@ pub fn same_heading(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
-fn is_image(target: &str) -> bool {
+pub fn is_image(target: &str) -> bool {
     let ext = target.rsplit('.').next().unwrap_or("").to_lowercase();
     ["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str())
 }
@@ -817,7 +817,7 @@ impl View<'_> {
         });
     }
 
-    fn embed(&mut self, ui: &mut Ui, dest: &Dest, alt: &str) {
+    pub fn embed(&mut self, ui: &mut Ui, dest: &Dest, alt: &str) {
         let p = *self.palette;
         let Dest::Note { target, heading } = dest else {
             // Remote images are shown as links: opening a note never contacts the network.
