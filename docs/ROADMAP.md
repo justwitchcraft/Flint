@@ -75,7 +75,7 @@ Items are checked off in the commit that finishes them.
 - [ ] Pages of a PDF in the note
 - [ ] Canvas files, in the open format that Obsidian uses for them
 - [ ] A table of notes by their properties
-- [ ] Spelling
+- [x] Spelling, with the dictionaries of the system
 
 ## Rules that do not change
 

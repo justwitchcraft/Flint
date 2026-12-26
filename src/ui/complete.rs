@@ -45,6 +45,8 @@ enum Kind {
     Value(String),
     /// A part of a search, in a block that shows its results.
     Search(Wanted),
+    /// A misspelled word.
+    Typo,
     /// The name of an emoji after `:`.
     Emoji,
     /// `/` on an empty line or after a space.
@@ -89,6 +91,10 @@ enum Put {
     Repeat(String),
     /// Begins a part of a search.
     Operator(String),
+    /// Takes the place of a misspelled word.
+    Correct(String),
+    /// Adds a word to the dictionary.
+    Learn(String),
     /// Begins a property, whose values can be a list.
     Property {
         name: String,
@@ -112,6 +118,8 @@ pub struct Complete {
     /// Hash of everything the suggestions depend on.
     key: u64,
     items: Vec<Item>,
+    /// A misspelled word that is selected to be corrected.
+    pub typo: Option<Range<usize>>,
     /// What Enter puts into the text. Without it, Enter does what it always does.
     selected: Option<usize>,
     /// Suggestions for this place were turned down with Escape.
@@ -507,6 +515,18 @@ fn wanted(wanted: &Wanted, typed: &str, vault: &Vault) -> Vec<(usize, Item)> {
     }
 }
 
+/// What can be done about a misspelled word.
+fn corrections(ideas: Vec<String>, word: &str) -> Vec<Item> {
+    let item = |icon, label: &str, put| {
+        let (label, detail) = (label.to_owned(), String::new());
+        Item { icon, label, detail, put }
+    };
+    let mut out: Vec<_> =
+        ideas.into_iter().map(|i| item(icon::CHECK, &i, Put::Correct(i.clone()))).collect();
+    out.push(item(icon::PLUS, "Add to the dictionary", Put::Learn(word.to_owned())));
+    out
+}
+
 fn suggest(
     kind: &Kind,
     typed: &str,
@@ -596,6 +616,7 @@ fn suggest(
             found = names(typed, vault, doc);
             sure = !typed.is_empty();
         }
+        Kind::Typo => {}
         Kind::Search(part) => {
             found = wanted(part, typed, vault);
             sure = !typed.is_empty();
@@ -682,6 +703,11 @@ impl App {
                 false => crate::vault::stem(&path),
             }
         };
+        if self.focus_editor && (self.complete.typo.is_some() || self.complete.asked.is_some()) {
+            // The text is about to get the keys back, for example from the list of commands.
+            self.complete.seen = last;
+            return;
+        }
         let active = tab.look != Look::Read
             && self.overlay.is_none()
             && ui.memory(|m| m.has_focus(tab.view.id));
@@ -690,14 +716,16 @@ impl App {
             _ => None,
         };
         let c = &mut self.complete;
-        let Some((kind, from, typed)) = found else { return c.clear() };
+        let typo = c.typo.clone().filter(|r| active && tab.view.sels == [Sel::new(r.start, r.end)]);
+        let typo = typo.map(|r| (Kind::Typo, r.start, &file.doc.text()[r]));
+        let Some((kind, from, typed)) = typo.or(found) else { return c.clear() };
         if c.closed == Some(from) {
             return;
         }
         let asked = c.asked.filter(|a| *a == from);
         // A cursor that only comes by does not want to have its keys taken away.
         let goes_on = c.kind.is_some() && c.from == from;
-        if !wrote && !goes_on && asked.is_none() {
+        if !wrote && !goes_on && asked.is_none() && kind != Kind::Typo {
             return c.clear();
         }
         // A search is made of words first of all.
@@ -708,12 +736,27 @@ impl App {
         if kind == Kind::Emoji && asked.is_none() && typed.chars().count() < 2 {
             return c.clear();
         }
+        let ideas = if kind == Kind::Typo {
+            let ctx = ui.ctx().clone();
+            let Some(ideas) = self.spelling.ideas(typed, move || ctx.request_repaint()) else {
+                return c.items.clear();
+            };
+            Some(ideas)
+        } else {
+            None
+        };
         let key = mix((&kind, from, typed, self.revision));
-        if c.key != key {
+        if c.key != key || c.items.is_empty() && ideas.is_some() {
             let used = &self.config.emoji;
-            let (items, sure) = suggest(&kind, typed, vault, path, &file.doc, link, used);
-            let (kind, selected) = (Some(kind), sure.then_some(0));
-            *c = Complete { kind, from, key, items, selected, closed: None, asked, seen };
+            let (items, sure) = match ideas {
+                Some(ideas) => {
+                    let sure = !ideas.is_empty();
+                    (corrections(ideas, typed), sure)
+                }
+                None => suggest(&kind, typed, vault, path, &file.doc, link, used),
+            };
+            let (kind, selected, typo) = (Some(kind), sure.then_some(0), c.typo.take());
+            *c = Complete { kind, from, key, items, typo, selected, closed: None, asked, seen };
         }
         if c.items.is_empty() {
             return;
@@ -800,6 +843,18 @@ impl App {
                     let at = Sel::at(start + text.len());
                     Edit::new(vec![Change::replace(start..end, text)]).then(vec![at])
                 });
+            }
+            Put::Correct(word) => {
+                if let Some(tab) = self.tab() {
+                    let at = tab.view.sels[0].range();
+                    self.correct(at, &word);
+                }
+            }
+            Put::Learn(word) => {
+                self.learn(&word, true);
+                if let Some(tab) = self.tab_mut() {
+                    tab.view.sels = vec![Sel::at(from + word.len())];
+                }
             }
             Put::Operator(text) => {
                 let asked = from + text.len();

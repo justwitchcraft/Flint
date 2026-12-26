@@ -26,6 +26,7 @@ tags: [obsidian, flint, reference]
 | Bookmarks | Yes, in groups | Yes, above the file tree |
 | Search operators | Many | Nearly all of them |
 | Older versions of a note | Snapshots, kept for a week by default | Kept longer, with the changes marked |
+| Spelling | Yes, languages are chosen in the settings | Yes, with the dictionaries of the system and a key that goes from word to word |
 | Fonts, accent color, text size | Yes | Yes |
 | Translucent window | On macOS only | On Linux, with adjustable opacity and blur |
 | Themes made by others, CSS | Yes | No |

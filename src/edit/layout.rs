@@ -13,6 +13,7 @@ use crate::math::{self, Formula};
 use crate::md::Dest;
 use crate::props;
 use crate::render::is_image;
+use crate::spell::Spelling;
 use crate::tasks::{Sign, Ticking, When};
 use crate::theme::{self, Palette};
 use crate::vault::Vault;
@@ -189,6 +190,8 @@ pub struct Env<'a> {
     /// How many notes this one is shown in.
     pub depth: u8,
     pub ticking: Ticking,
+    /// Knows which words are misspelled, where text is written.
+    pub spelling: Option<&'a Spelling>,
 }
 
 impl Env<'_> {

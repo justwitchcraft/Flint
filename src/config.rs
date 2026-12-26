@@ -37,6 +37,10 @@ pub struct Config {
     pub format_bar: bool,
     /// Shows what a link leads to when the pointer rests on it.
     pub previews: bool,
+    /// Points out misspelled words.
+    pub spelling: bool,
+    /// The dictionaries for that, by their codes. `None` uses one for every language there is.
+    pub dictionaries: Option<Vec<String>>,
     /// Keeps older versions of notes, outside of the vault.
     pub history: bool,
     pub left: bool,
@@ -95,6 +99,8 @@ impl Default for Config {
             look: Look::Live,
             format_bar: true,
             previews: true,
+            spelling: true,
+            dictionaries: None,
             history: true,
             left: true,
             right: true,
@@ -177,6 +183,8 @@ pub struct Paths {
     pub config: Option<PathBuf>,
     /// Things worth keeping between runs, such as open tabs.
     pub state: Option<PathBuf>,
+    /// Folders where dictionaries can be. The first one belongs to Flint.
+    pub dictionaries: Vec<PathBuf>,
 }
 
 impl Paths {
@@ -187,8 +195,10 @@ impl Paths {
                 .filter(|p| p.is_absolute())
                 .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(home)))
         };
+        let config = base("XDG_CONFIG_HOME", ".config").map(|p| p.join("flint"));
         Self {
-            config: base("XDG_CONFIG_HOME", ".config").map(|p| p.join("flint/config.json")),
+            dictionaries: crate::spell::folders(config.as_ref().map(|c| c.join("dictionaries"))),
+            config: config.map(|c| c.join("config.json")),
             state: base("XDG_STATE_HOME", ".local/state").map(|p| p.join("flint")),
         }
     }

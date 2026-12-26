@@ -41,7 +41,7 @@ fn harness(name: &str, files: &[(&str, &str)], look: Look) -> (Dir, Ui) {
 
 /// Starts the application as if it was opened by the user.
 fn start(dir: &Path, config: Config) -> Ui {
-    let paths = Paths { config: None, state: Some(dir.join("state")) };
+    let paths = Paths { config: None, state: Some(dir.join("state")), dictionaries: vec![] };
     begin(config, paths, Start::default())
 }
 
@@ -988,7 +988,7 @@ fn one_note_opens_without_its_folder_becoming_a_vault() {
     let (d, _) = harness("alone", &files, Look::Live);
     let notes = d.0.canonicalize().unwrap().join("Notes");
     let config = Config { vault: Some("/somewhere/else".into()), ..Default::default() };
-    let paths = Paths { config: None, state: Some(d.0.join("state")) };
+    let paths = Paths { config: None, state: Some(d.0.join("state")), dictionaries: vec![] };
     let mut h = begin(config, paths, home(&notes.join("loose/README.md"), &[]));
     let known =
         |h: &Ui| h.state().vault.as_ref().unwrap().notes.keys().cloned().collect::<Vec<_>>();
@@ -1014,7 +1014,7 @@ fn one_note_opens_without_its_folder_becoming_a_vault() {
     assert!(app.config.recent.is_empty());
     assert!(!app.state_dir().unwrap().join("session.json").exists());
     // A note that is not there yet is created.
-    let paths = Paths { config: None, state: None };
+    let paths = Paths::default();
     let h =
         begin(Config::default(), paths, home(&notes.join("New.md"), std::slice::from_ref(&notes)));
     assert_eq!((current(&h).as_str(), h.state().config.vault.as_ref()), ("New.md", Some(&notes)));
@@ -1225,6 +1225,70 @@ fn properties_are_written_with_suggestions() {
     typed(&mut h, "x");
     let now = text(&mut h);
     assert!(now.contains("title: Gard\nx\n---\n") && now.ends_with("#work\nMore Text"), "{now}");
+}
+
+#[test]
+fn misspelled_words_are_corrected() {
+    let dir = crate::spell::tests::folder("ui");
+    let words = ["water", "the", "garden", "tomatoes", "every", "day"];
+    crate::spell::tests::write(&dir, "en_US", "UTF-8", &words);
+    let note = "Watr the gardn every day\n\nFlintish tomatos";
+    let (_d, mut h) = harness("spelling", &[("A.md", note)], Look::Live);
+    let app = h.state_mut();
+    app.paths.dictionaries = vec![dir.clone()];
+    app.spelling = crate::spell::Spelling::new(Some(dir.join("words.txt")));
+    app.read_dictionaries(&Context::default());
+    h.state_mut().spelling.wait();
+    h.run_steps(3);
+    let labels = |h: &mut Ui| {
+        // Corrections are looked for in the background.
+        for _ in 0..200 {
+            if !h.state().complete.labels().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.run_steps(1);
+        }
+        h.state().complete.labels().join("|")
+    };
+    let press = |h: &mut Ui, k: Key| key(h, Modifiers::NONE, k);
+    press(&mut h, Key::F7);
+    assert_eq!(labels(&mut h), "Water|Add to the dictionary");
+    press(&mut h, Key::Enter);
+    assert_eq!(text(&mut h), "Water the gardn every day\n\nFlintish tomatos");
+    // The same key goes on, and leaves what it passes.
+    press(&mut h, Key::F7);
+    assert_eq!(labels(&mut h), "garden|Add to the dictionary");
+    press(&mut h, Key::F7);
+    assert_eq!(labels(&mut h), "Add to the dictionary");
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::Enter);
+    assert!(h.state().spelling.right("Flintish"));
+    let list = || fs::read_to_string(dir.join("words.txt")).unwrap();
+    assert_eq!(list(), "Flintish\n");
+    h.run_steps(2);
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert_eq!((h.state().spelling.right("Flintish"), list()), (false, String::new()));
+    // The menu offers the same for the word under the pointer.
+    let at = spot(&mut h, 12);
+    click(&mut h, at, PointerButton::Secondary, 1);
+    for _ in 0..200 {
+        if h.query_by_label_contains("garden").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    h.query_all_by_label_contains("garden").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(text(&mut h), "Water the garden every day\n\nFlintish tomatos");
+    h.state_mut().config.spelling = false;
+    let ctx = h.ctx.clone();
+    h.state_mut().read_dictionaries(&ctx);
+    press(&mut h, Key::F7);
+    assert!(h.state().toast.as_ref().unwrap().text.contains("turned off"));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

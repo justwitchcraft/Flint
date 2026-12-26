@@ -36,6 +36,7 @@ mod repeat;
 mod scheme;
 mod search;
 mod share;
+mod spell;
 mod start;
 mod svg;
 mod system;
@@ -145,7 +146,11 @@ fn capture(config: Config, paths: Paths) -> eframe::Result {
 /// Changes notes without opening a window, and says what came out of it.
 fn quietly(config: Config, paths: Paths, change: impl FnOnce(&mut App) -> bool) -> ! {
     // Nothing about the window is different after this, so the settings are left alone.
-    let mut app = App::new(&Context::default(), config, Paths { config: None, ..paths });
+    let mut app = App::new(
+        &Context::default(),
+        config,
+        Paths { config: None, dictionaries: Vec::new(), ..paths },
+    );
     app.begin(Start::default());
     let done = change(&mut app);
     match app.toast.map(|t| t.text) {

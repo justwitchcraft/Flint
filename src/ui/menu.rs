@@ -108,6 +108,11 @@ impl App {
             self.link_menu(ui, &dest);
             ui.separator();
         }
+        if sels.len() == 1
+            && let Some((at, word)) = self.doubtful()
+        {
+            self.typo_menu(ui, at, &word);
+        }
         if !read && entry(ui, icon::SCISSORS, "Cut", "Ctrl+X").clicked() {
             let now = self.now;
             if let Some((tab, file)) = self.front() {

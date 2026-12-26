@@ -18,6 +18,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Instant;
 
 const HEIGHT: f32 = 470.0;
 
@@ -66,6 +67,8 @@ pub struct Settings {
     /// What changing the last shortcut did, and how all of them were before.
     said: Option<(String, Option<BTreeMap<String, String>>)>,
     fonts: FontList,
+    /// When dictionaries were looked for.
+    pub(super) looked: Option<Instant>,
     sample: Option<Box<Inner>>,
 }
 
@@ -80,7 +83,13 @@ struct FontList {
 }
 
 /// A line with a name, what it is about and something to change it with.
-fn setting(ui: &mut Ui, p: &Palette, name: &str, about: &str, control: impl FnOnce(&mut Ui)) {
+pub(super) fn setting(
+    ui: &mut Ui,
+    p: &Palette,
+    name: &str,
+    about: &str,
+    control: impl FnOnce(&mut Ui),
+) {
     let width = ui.available_width();
     let mut title = job(name, 13.5, 500.0, p.text);
     if !about.is_empty() {
@@ -357,6 +366,7 @@ impl App {
             notes: 0,
             depth: 0,
             ticking,
+            spelling: None,
         };
         let id = egui::Id::unique("sample");
         let inner = self.settings.sample.get_or_insert_with(|| Inner::loose(id, SAMPLE).into());
@@ -513,6 +523,7 @@ impl App {
         setting(ui, &p, "Previews", about, |ui| {
             switch(ui, &p, &mut c.previews, "Previews");
         });
+        self.spelling_part(ui);
     }
 
     fn notes_part(&mut self, ui: &mut Ui) {

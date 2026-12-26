@@ -529,6 +529,7 @@ impl App {
             notes: self.revision,
             depth: 0,
             ticking,
+            spelling: Some(&self.spelling).filter(|s| s.ready()),
         };
         // A first heading that says the same as the title makes the title superfluous.
         let twice = file.doc.title().is_some_and(|t| same_heading(&t, &stem(path)));

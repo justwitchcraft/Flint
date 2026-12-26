@@ -9,7 +9,7 @@ use super::ops::{self, Note};
 use super::picture::Sizing;
 use super::results::Kept;
 use super::shown::Look;
-use super::table;
+use super::{table, typos};
 use crate::buffer::{self, Edit, Sel};
 use crate::code::{self, Carry};
 use crate::math::Formula;
@@ -17,6 +17,7 @@ use crate::md::Dest;
 use crate::moves::Text;
 use crate::props;
 use crate::render::Action;
+use crate::spell::Spelling;
 use eframe::egui::{
     self, Galley, Id, Pos2, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2,
     scroll_area::State as Scrolled,
@@ -204,6 +205,8 @@ pub struct View {
     visible: Range<usize>,
     /// Where the text began on the screen in the last frame.
     pub(super) origin: Pos2,
+    /// Misspelled words in lines, by what these look like.
+    pub(super) misspelled: HashMap<u64, Rc<[Range<usize>]>>,
     /// A position whose place on the screen is wanted, such as the start of a word.
     pub anchor: Option<usize>,
     /// Lets tests find a position on the screen.
@@ -364,6 +367,7 @@ impl View {
             header: 0.0,
             visible: 0..0,
             origin: Pos2::ZERO,
+            misspelled: HashMap::new(),
             anchor: None,
             #[cfg(test)]
             probe: (0, Rect::NOTHING),
@@ -803,6 +807,20 @@ impl View {
     }
 
     /// The finished layout of a line.
+    /// Misspelled words in a line, from where it starts.
+    pub(super) fn typos(&mut self, cx: &Cx, i: usize, spelling: &Spelling) -> Rc<[Range<usize>]> {
+        if self.misspelled.len() > 5000 {
+            self.misspelled.clear();
+        }
+        let key = mix((self.geo.slots[i].key, spelling.version));
+        let start = cx.line(i).start;
+        let find = || {
+            let found = typos::find(&cx.doc.note(), i, spelling).into_iter();
+            found.map(|r| r.start - start..r.end - start).collect()
+        };
+        self.misspelled.entry(key).or_insert_with(find).clone()
+    }
+
     pub(super) fn laid(&mut self, cx: &mut Cx, i: usize) -> Rc<Laid> {
         let reveal = self.reveal(cx, i);
         let base = self.geo.slots[i].key;

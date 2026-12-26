@@ -12,6 +12,7 @@ eframe = "0.38"
 egui-phosphor = "0.15"
 egui_system_font_provider = "0.38"
 emojis = "0.9.1"
+encoding_rs = "0.8.44"
 fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
 htmd = "0.8.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
@@ -25,6 +26,7 @@ rfd = "0.18"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 similar = { version = "3", features = ["inline"] }
+spellbook = "0.4.2"
 tiny-skia = "0.11"
 ttf-parser = "0.25"
 unicode-segmentation = "1.14.0"

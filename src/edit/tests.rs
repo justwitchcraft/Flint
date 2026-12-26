@@ -5,6 +5,7 @@ use super::*;
 use crate::buffer::Sel;
 use crate::images::Images;
 use crate::render::{Action, Dest};
+use crate::spell::Spelling;
 use crate::theme::{self, Palette};
 use crate::vault::Vault;
 use eframe::egui::accesskit::Role;
@@ -23,6 +24,7 @@ struct Pad {
     palette: Palette,
     actions: Vec<Action>,
     ready: bool,
+    spelling: Option<Spelling>,
     dir: PathBuf,
 }
 
@@ -54,6 +56,7 @@ fn draw(ui: &mut Ui, pad: &mut Pad) {
             today: chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap(),
             dated: false,
         },
+        spelling: pad.spelling.as_ref(),
     };
     let out = pad.view.show(ui, &mut pad.doc, &mut env, |ui| _ = ui.label("Title"));
     pad.actions.extend(out.actions);
@@ -91,6 +94,7 @@ fn pad_with(
         palette: Palette::new(dark, theme::ACCENTS[0].1, 1.0, Default::default()),
         actions: Vec::new(),
         ready: false,
+        spelling: None,
         dir,
     };
     let mut h =

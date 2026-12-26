@@ -12,6 +12,7 @@ pub mod picture;
 mod results;
 pub mod shown;
 pub mod table;
+pub mod typos;
 mod view;
 
 pub use {

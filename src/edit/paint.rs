@@ -112,6 +112,7 @@ impl View {
             let y = ((row * 0.6).round() - row) / 2.0;
             painter.galley(origin + vec2(0.0, y.round()), cx.galley(&job), p.faint);
         }
+        self.underline(cx, &painter, origin, lines, focused);
         if focused && cx.env.look != Look::Read {
             self.carets(cx, &painter, origin, view, out);
             self.draft(cx, origin, view, lines);
@@ -478,6 +479,50 @@ impl View {
             }
         }
         out
+    }
+
+    /// Puts dots under words that are in none of the dictionaries.
+    fn underline(
+        &mut self,
+        cx: &Cx,
+        painter: &Painter,
+        origin: Pos2,
+        lines: &Lines,
+        focused: bool,
+    ) {
+        let Some(spelling) = cx.env.spelling.filter(|_| cx.env.look != Look::Read) else { return };
+        let color = cx.env.palette.red.gamma_multiply(0.85);
+        for (i, laid) in lines.iter().filter(|(_, l)| l.height > 0.0) {
+            let start = cx.line(*i).start;
+            let at = origin + vec2(0.0, self.top_of(*i));
+            for r in self.typos(cx, *i, spelling).iter() {
+                // A word that is still being written cannot be wrong yet.
+                if focused && self.sels.iter().any(|s| s.head == start + r.end) {
+                    continue;
+                }
+                for f in &laid.frags {
+                    let s = f.map.source();
+                    let (from, to) = (r.start.max(s.start), r.end.min(s.end));
+                    if from >= to {
+                        continue;
+                    }
+                    let text = &f.job.text;
+                    let shown = chars(text, f.map.to_shown(from))..chars(text, f.map.to_shown(to));
+                    let size =
+                        f.job.sections.first().map_or(cx.env.size, |s| s.format.font_id.size);
+                    for row in spans(&cx.galley(&f.job), shown, true) {
+                        let feet = match f.formulas.is_empty() {
+                            true => row.center().y + size * 0.36,
+                            false => f.feet.level(row.top(), row.bottom()),
+                        };
+                        let y = feet + (size * 0.2).round();
+                        let from = at + f.pos + vec2(row.left() + 1.0, y);
+                        let ends = [from, from + vec2(row.width() - 1.0, 0.0)];
+                        painter.extend(Drawing::dotted_line(&ends, color, 3.0, 0.8));
+                    }
+                }
+            }
+        }
     }
 
     fn highlights(&self, cx: &Cx, painter: &Painter, origin: Pos2, lines: &Lines) {

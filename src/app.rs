@@ -17,6 +17,7 @@ use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, is_attachment};
 use crate::scheme::Scheme;
+use crate::spell::{Found, Spelling};
 use crate::start::{Start, home, straight};
 use crate::system;
 use crate::tasks::Ticking;
@@ -128,6 +129,9 @@ pub struct App {
     /// Starts editing the title. All of it is selected if this holds true.
     pub focus_title: Option<bool>,
     pub complete: Complete,
+    pub spelling: Spelling,
+    /// The dictionaries on this computer.
+    pub dictionaries: Vec<Found>,
     pub settings: Settings,
     scheme: Option<Scheme>,
     pub find: Find,
@@ -186,6 +190,8 @@ pub struct Toast {
 pub enum Offer {
     /// Takes back the last change to files.
     Undo,
+    /// Takes a word out of the dictionary again.
+    Unlearn(String),
     /// Opens a page in the browser.
     Open(PathBuf),
 }
@@ -216,7 +222,10 @@ impl App {
         ctx.set_zoom_factor(config.zoom.clamp(0.6, 2.0));
         cmd::set_keys(&config.keys);
         date::start_on_sunday(config.sunday);
+        let words = paths.config.as_ref().map(|p| p.with_file_name("words.txt"));
         let mut app = Self {
+            spelling: Spelling::new(words),
+            dictionaries: Vec::new(),
             config,
             paths,
             palette,
@@ -279,6 +288,7 @@ impl App {
             jobs: Vec::new(),
         };
         app.clear_workspace();
+        app.read_dictionaries(ctx);
         app
     }
 
@@ -373,6 +383,7 @@ impl App {
     /// Picks up changes made by other programs and saves edits once typing pauses.
     pub fn tick(&mut self, ctx: &egui::Context) {
         self.follow_scheme(ctx);
+        self.spelling.update();
         self.now = ctx.input(|i| i.time);
         if let Some(wait) = self.save_due() {
             ctx.request_repaint_after(wait);
@@ -1327,6 +1338,7 @@ impl App {
                 let at = self.tab().and_then(|t| t.view.sels.last()).map(|s| s.head);
                 self.complete.ask(at);
             }
+            Cmd::Spelling => self.next_typo(),
             Cmd::DeleteLine => self.edit(ops::delete_lines),
             Cmd::SelectNext => {
                 if let Some((tab, file)) = self.front() {

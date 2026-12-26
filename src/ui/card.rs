@@ -327,6 +327,7 @@ impl App {
                             notes: self.revision,
                             depth: 0,
                             ticking,
+                            spelling: None,
                         };
                         let at = ui.cursor().min;
                         let area = Rect::from_min_size(

@@ -183,6 +183,7 @@ impl Inner {
             notes: env.notes,
             depth: env.depth + 1,
             ticking: env.ticking,
+            spelling: None,
         };
         let mut found = Output::default();
         let height = self.view.inset(ui, area, view, &mut self.doc, &mut within, &mut found);

@@ -17,6 +17,7 @@ pub mod pick;
 pub mod search;
 pub mod settings;
 mod side;
+mod spelling;
 pub mod tags;
 pub mod tasks;
 #[cfg(test)]
@@ -286,7 +287,8 @@ impl App {
                         ui.label(RichText::new(&toast.text).color(p.text));
                         if let Some(offer) = &toast.offer {
                             ui.add_space(6.0);
-                            let label = if *offer == Offer::Undo { "Undo" } else { "Open" };
+                            let page = matches!(offer, Offer::Open(_));
+                            let label = if page { "Open" } else { "Undo" };
                             let text = RichText::new(label).color(p.accent).strong();
                             if ui.add(Button::new(text).frame_when_inactive(false)).clicked() {
                                 taken = Some(offer.clone());
@@ -298,6 +300,10 @@ impl App {
         ctx.request_repaint_after(Duration::from_millis(500));
         match taken {
             Some(Offer::Undo) => self.undo_files(),
+            Some(Offer::Unlearn(word)) => {
+                self.toast = None;
+                self.learn(&word, false);
+            }
             Some(Offer::Open(page)) => {
                 self.toast = None;
                 self.check("Could not open the page", system::browse(&page));

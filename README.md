@@ -63,6 +63,10 @@ A new daily note begins with its template, as in the app.
 Mod+N { spawn-sh "~/.local/bin/flint capture"; }
 ```
 
+## Spelling
+
+Flint uses the Hunspell dictionaries of your system, all languages at once. If there are none yet, install the packages for yours: `hunspell-pl` and `hunspell-en_us` on Arch Linux, for example. The two files of a dictionary (`.aff` and `.dic`) can also be put into `~/.config/flint/dictionaries`.
+
 ## Shortcuts
 
 All of them can be changed in the settings (Ctrl+,).
@@ -95,6 +99,7 @@ All of them can be changed in the settings (Ctrl+,).
 | Ctrl+=, Ctrl+- | Make everything larger or smaller |
 | Ctrl+Shift+B | Bookmark the note |
 | F2 | Rename |
+| F7 | Correct the next misspelled word |
 | Alt+Left, Alt+Right | Back, forward |
 
 Click a link to follow it. Ctrl+click opens it in a new tab.
@@ -142,6 +147,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/names.rs`, `src/moves.rs` | Where links lead, and changes to files that can be undone |
 | `src/obsidian.rs`, `src/date.rs` | Folders and date formats set in Obsidian |
 | `src/find.rs` | Matching text, loosely or by regular expression |
+| `src/spell.rs` | Dictionaries, and corrections for misspelled words |
 | `src/graph/` | What is in the graph, how it finds its shape, and drawing it |
 | `src/workspace.rs` | Open notes, tabs, panes and saving |
 | `src/app.rs`, `src/ui/` | Commands and interface |
