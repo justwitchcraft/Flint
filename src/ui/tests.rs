@@ -1193,6 +1193,31 @@ fn shortcuts_can_be_changed() {
 }
 
 #[test]
+fn colors_follow_the_desktop_until_they_are_chosen() {
+    let (_d, mut h) = harness("scheme", &[("A.md", "word")], Look::Live);
+    let desktop = |h: &mut Ui, theme| {
+        h.input_mut().system_theme = Some(theme);
+        h.run_steps(3);
+        h.state().palette.dark
+    };
+    use eframe::egui::Theme;
+    assert!(!desktop(&mut h, Theme::Light));
+    assert!(desktop(&mut h, Theme::Dark));
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Theme, &ctx);
+    assert!(!desktop(&mut h, Theme::Dark));
+    // The settings bring it back.
+    h.state_mut().run(Cmd::Settings, &ctx);
+    h.run_steps(3);
+    h.get_by_label("Same as the desktop").click();
+    h.run_steps(3);
+    assert!(h.state().palette.dark);
+    h.get_by_label("Light").click();
+    h.run_steps(3);
+    assert!(!desktop(&mut h, Theme::Dark));
+}
+
+#[test]
 fn everything_can_be_larger() {
     let (_d, mut h) = harness("zoom", &[("A.md", "word")], Look::Live);
     key(&mut h, CTRL | Modifiers::SHIFT, Key::Plus);
@@ -1798,7 +1823,8 @@ fn every_view_draws() {
     h.state_mut().run(Cmd::Graph, &ctx);
     shot(&mut h, "graph");
     h.state_mut().run(Cmd::Graph, &ctx);
-    h.state_mut().set_theme(&ctx, false);
+    h.state_mut().config.dark = false;
+    h.state_mut().restyle(&ctx);
     shot(&mut h, "light");
     h.state_mut().run(Cmd::Calendar, &ctx);
     let today = chrono::Local::now().date_naive();
@@ -1812,7 +1838,8 @@ fn every_view_draws() {
     h.state_mut().rescan();
     h.state_mut().open_daily(today - chrono::Days::new(1), To::Reuse);
     shot(&mut h, "calendar-light");
-    h.state_mut().set_theme(&ctx, true);
+    h.state_mut().config.dark = true;
+    h.state_mut().restyle(&ctx);
     let day = crate::date::long(today - chrono::Days::new(5));
     let day = h.get_all_by_role_and_label(Role::Button, &day).last().unwrap().rect();
     h.event(Event::PointerMoved(day.center()));
@@ -1880,7 +1907,8 @@ fn every_view_draws() {
     h.run_steps(10);
     shot(&mut h, "tasks-by-note");
     h.state_mut().due = None;
-    h.state_mut().set_theme(&ctx, false);
+    h.state_mut().config.dark = false;
+    h.state_mut().restyle(&ctx);
     h.state_mut().run(Cmd::Calendar, &ctx);
     h.state_mut().run(Cmd::NewTab, &ctx);
     shot(&mut h, "start");

@@ -37,6 +37,7 @@
 - Several cursors: Ctrl+D selects the next occurrence, Alt+click adds a cursor.
 - Commands to move, duplicate and delete lines, and to turn lines into headings, lists, tasks and quotes.
 - Settings are arranged in parts, and every shortcut can be changed there: click a command and press the new keys. Keys that something else had are taken from it, which can be undone.
+- Colors can be the same as those of the desktop, and change along with it. This is how new installations start.
 - Make everything larger or smaller with Ctrl+= and Ctrl+-. The size is remembered.
 - Changed shortcuts: today's note is now Ctrl+Shift+D, Ctrl+\ opens the note to the side, and Ctrl+Shift+\ goes to the next pane.
 - Text copied from web pages and office programs is pasted as Markdown: headings, links, lists, tasks, tables, code with its language, and formulas as LaTeX. Ctrl+Shift+V pastes only the text.

@@ -13,6 +13,7 @@ use crate::html;
 use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment};
+use crate::scheme::Scheme;
 use crate::system;
 use crate::tasks::Ticking;
 use crate::theme::{self, Palette};
@@ -103,6 +104,7 @@ pub struct App {
     pub focus_title: Option<bool>,
     pub complete: Complete,
     pub settings: Settings,
+    scheme: Option<Scheme>,
     pub find: Find,
     /// Text that was just turned into a link. It stays visible when another note is chosen.
     pub link_text: Option<String>,
@@ -202,6 +204,7 @@ impl App {
             focus_title: None,
             complete: Complete::default(),
             settings: Settings::default(),
+            scheme: None,
             find: Find::default(),
             link_text: None,
             cards: Cards::default(),
@@ -292,6 +295,7 @@ impl App {
 
     /// Picks up changes made by other programs and saves edits once typing pauses.
     pub fn tick(&mut self, ctx: &egui::Context) {
+        self.follow_scheme(ctx);
         self.now = ctx.input(|i| i.time);
         if let Some(wait) = self.save_due() {
             ctx.request_repaint_after(wait);
@@ -821,9 +825,16 @@ impl App {
         self.overlay = Some(overlay);
     }
 
-    pub fn set_theme(&mut self, ctx: &egui::Context, dark: bool) {
-        self.config.dark = dark;
-        self.restyle(ctx);
+    /// Follows the desktop to dark or light colors.
+    fn follow_scheme(&mut self, ctx: &egui::Context) {
+        if !self.config.follow {
+            return;
+        }
+        let dark = self.scheme.get_or_insert_with(|| Scheme::watch(ctx)).dark(ctx);
+        if let Some(dark) = dark.filter(|d| *d != self.config.dark) {
+            self.config.dark = dark;
+            self.restyle(ctx);
+        }
     }
 
     /// Applies the appearance settings.
@@ -1165,7 +1176,10 @@ impl App {
             }),
             Cmd::LeftPanel => self.config.left = !self.config.left,
             Cmd::RightPanel => self.config.right = !self.config.right,
-            Cmd::Theme => self.set_theme(ctx, !self.config.dark),
+            Cmd::Theme => {
+                (self.config.follow, self.config.dark) = (false, !self.config.dark);
+                self.restyle(ctx);
+            }
             Cmd::OpenVault => self.pick_folder(ctx),
         }
     }

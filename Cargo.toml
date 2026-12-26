@@ -46,3 +46,5 @@ raw-window-handle = "0.6"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# Already used for screen readers; needed directly to ask whether the desktop is dark.
+zbus = "5"

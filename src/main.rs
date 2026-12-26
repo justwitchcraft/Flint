@@ -26,6 +26,7 @@ mod names;
 mod obsidian;
 mod render;
 mod repeat;
+mod scheme;
 mod search;
 mod system;
 mod tasks;

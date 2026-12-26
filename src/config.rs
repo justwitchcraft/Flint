@@ -12,6 +12,8 @@ use std::{fs, io};
 pub struct Config {
     pub vault: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
+    /// Dark or light, as the desktop prefers.
+    pub follow: bool,
     pub dark: bool,
     pub accent: [u8; 3],
     /// Opacity of the window background, from 0.3 to 1.
@@ -64,6 +66,7 @@ impl Default for Config {
         Self {
             vault: None,
             recent: Vec::new(),
+            follow: true,
             dark: true,
             accent: crate::theme::ACCENTS[0].1,
             opacity: 1.0,
@@ -100,6 +103,8 @@ impl Config {
         let mut config = Self::default();
         let saved = fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok());
         let saved: Map<String, Value> = saved.unwrap_or_default();
+        // Older versions had no choice but dark or light, and that was made by hand.
+        config.follow = !saved.contains_key("dark");
         let Ok(Value::Object(mut all)) = serde_json::to_value(&config) else { return config };
         for (key, value) in saved {
             let old = all.insert(key.clone(), value);
@@ -171,6 +176,8 @@ mod tests {
         assert_eq!((c.dark, c.opacity, c.font_size), (false, 0.5, 15.5));
         assert_eq!((c.look, c.open), (Look::Live, vec![PathBuf::from("A.md")]));
         assert_eq!((c.daily_notes, c.templates), (String::new(), "Forms".into()));
-        assert_eq!(Config::load(Path::new("/nowhere")).opacity, 1.0);
+        assert!(!c.follow);
+        let new = Config::load(Path::new("/nowhere"));
+        assert_eq!((new.opacity, new.follow), (1.0, true));
     }
 }

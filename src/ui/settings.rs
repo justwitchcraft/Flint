@@ -182,7 +182,12 @@ impl App {
         let p = self.palette;
         let c = &mut self.config;
         setting(ui, &p, "Theme", "", |ui| {
-            choice(ui, &mut c.dark, &[(true, "Dark"), (false, "Light")]);
+            let mut now = (!c.follow).then_some(c.dark);
+            let all = [(None, "Same as the desktop"), (Some(false), "Light"), (Some(true), "Dark")];
+            if choice(ui, &mut now, &all) {
+                c.follow = now.is_none();
+                c.dark = now.unwrap_or(c.dark);
+            }
         });
         setting(ui, &p, "Accent color", "Links, the cursor and whatever is chosen", |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
