@@ -1130,6 +1130,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "walkdir",
  "wayland-backend",
  "wayland-client",

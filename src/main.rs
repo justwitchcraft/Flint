@@ -4,6 +4,8 @@
 mod app;
 #[cfg(target_os = "linux")]
 mod blur;
+#[allow(dead_code)] // The live editor will use all of it.
+mod buffer;
 mod config;
 mod editor;
 mod graph;

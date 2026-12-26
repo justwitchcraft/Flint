@@ -7,7 +7,7 @@ Items are checked off in the commit that finishes them.
 
 ## 1. Editor
 
-- [ ] Text buffer with undo by word and several cursors
+- [x] Text buffer with undo by word and several cursors
 - [ ] Live editor: formatting is shown while you type, and Markdown symbols appear only next to the cursor
 - [ ] Text never jumps sideways: heading marks hang in the margin, list marks are drawn as bullets
 - [ ] Reading is the same view with editing locked, so switching keeps your place
