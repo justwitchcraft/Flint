@@ -3,7 +3,7 @@
 use crate::diagram::Diagrams;
 use crate::math::Formulas;
 use crate::svg::{self, Drawing};
-use crate::theme::Palette;
+use crate::theme::{Palette, contrast};
 use eframe::egui::{
     Color32, ColorImage, Context, Image, Rect, TextureHandle, TextureOptions, Ui, Vec2, vec2,
 };
@@ -24,6 +24,8 @@ const ROOM: usize = 256 << 20;
 const FADE: f64 = 0.12;
 /// How many copies of a picture in different sizes are kept.
 const SIZES: usize = 3;
+/// What is put behind pictures that cannot be read on the page.
+const PAPER: [Color32; 2] = [Color32::from_gray(0x22), Color32::from_gray(0xf6)];
 /// The most pixels of a drawing.
 const PIXELS: f32 = 30e6;
 
@@ -54,9 +56,8 @@ impl Images {
         self.diagrams.news(ctx) + self.files.borrow().changes
     }
 
-    /// The picture as it is shown with a width in pixels, and how much of it has appeared yet.
-    /// `None` until it was read.
-    pub fn show(&self, ctx: &Context, path: &Path, width: f32) -> Option<(TextureHandle, f32)> {
+    /// The picture as it is shown with a width in pixels. `None` until it was read.
+    pub fn show(&self, ctx: &Context, path: &Path, width: f32) -> Option<Shown> {
         let size = self.size(path)?;
         self.files.borrow_mut().show(ctx, path, size, width)
     }
@@ -64,15 +65,19 @@ impl Images {
     /// Paints a picture, or the space for it while it is being read.
     pub fn paint(&self, ui: &Ui, path: &Path, rect: Rect, p: &Palette) {
         let found = self.show(ui.ctx(), path, rect.width() * ui.pixels_per_point());
-        let shown = found.as_ref().map_or(0.0, |f| f.1);
+        let shown = found.as_ref().map_or(0.0, |f| f.appeared);
         if shown < 1.0 {
             ui.painter().rect_filled(rect, 6, p.inset.gamma_multiply(1.0 - shown));
         }
-        if let Some((texture, _)) = found {
-            let tint = Color32::WHITE.gamma_multiply(shown);
-            let image = Image::new((texture.id(), rect.size())).tint(tint);
-            image.corner_radius(6).paint_at(ui, rect);
+        let Some(found) = found else { return };
+        let mut area = rect;
+        if let Some(paper) = found.reads.paper(p.dark) {
+            ui.painter().rect_filled(rect, 6, paper.gamma_multiply(shown));
+            area = rect.scale_from_center(1.0 - 2.0 * (10.0 / rect.size().max_elem()).min(0.04));
         }
+        let image = Image::new((found.texture.id(), area.size()));
+        let image = image.tint(Color32::WHITE.gamma_multiply(shown));
+        image.corner_radius(6).paint_at(ui, area);
     }
 
     pub fn clear(&mut self) {
@@ -88,6 +93,47 @@ impl Images {
     }
 }
 
+pub struct Shown {
+    pub texture: TextureHandle,
+    /// How much of it can be seen yet, from 0 to 1.
+    pub appeared: f32,
+    pub reads: Reads,
+}
+
+/// Where a picture can be read that lets the page shine through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reads {
+    on_dark: bool,
+    on_light: bool,
+}
+
+impl Reads {
+    fn new(picture: &ColorImage) -> Self {
+        let step = (picture.pixels().len() / 40_000).max(1);
+        let (mut all, mut clear, mut solid, mut dark, mut light) = (0, 0, 0, 0, 0);
+        for c in picture.pixels().iter().step_by(step) {
+            all += 1;
+            clear += usize::from(c.a() < 30);
+            if c.a() > 200 {
+                solid += 1;
+                dark += usize::from(contrast(*c, PAPER[0]) < 2.2);
+                light += usize::from(contrast(*c, PAPER[1]) < 1.6);
+            }
+        }
+        let seen = |lost: usize| clear * 50 < all || lost * 3 < solid;
+        Self { on_dark: seen(dark), on_light: seen(light) }
+    }
+
+    /// What has to be behind the picture, unless it can be read on the page.
+    pub fn paper(self, dark: bool) -> Option<Color32> {
+        match dark {
+            true if !self.on_dark => Some(PAPER[1]),
+            false if !self.on_light => Some(PAPER[0]),
+            _ => None,
+        }
+    }
+}
+
 struct File {
     size: Option<Vec2>,
     /// Tells the pictures of a file apart that was changed.
@@ -98,7 +144,7 @@ struct File {
 
 enum Sheet {
     Asked,
-    Ready { texture: TextureHandle, since: f64, used: u64 },
+    Ready { texture: TextureHandle, reads: Reads, since: f64, used: u64 },
 }
 
 impl Sheet {
@@ -121,13 +167,7 @@ struct Files {
 }
 
 impl Files {
-    fn show(
-        &mut self,
-        ctx: &Context,
-        path: &Path,
-        size: Vec2,
-        width: f32,
-    ) -> Option<(TextureHandle, f32)> {
+    fn show(&mut self, ctx: &Context, path: &Path, size: Vec2, width: f32) -> Option<Shown> {
         let (now, side) = ctx.input(|i| (i.time, i.max_texture_side));
         let frame = ctx.cumulative_pass_nr();
         self.listen(ctx, Duration::ZERO, now);
@@ -150,15 +190,15 @@ impl Files {
         let sheets = &mut self.all.get_mut(path)?.sheets;
         let near = sheets.iter().filter(|s| s.1.used().is_some());
         let near = near.map(|s| *s.0).min_by_key(|w| w.abs_diff(width))?;
-        let Some(Sheet::Ready { texture, since, used }) = sheets.get_mut(&near) else {
+        let Some(Sheet::Ready { texture, reads, since, used }) = sheets.get_mut(&near) else {
             return None;
         };
         *used = frame;
-        let shown = ((now - *since) / FADE).clamp(0.0, 1.0) as f32;
-        if shown < 1.0 {
+        let appeared = ((now - *since) / FADE).clamp(0.0, 1.0) as f32;
+        if appeared < 1.0 {
             ctx.request_repaint();
         }
-        Some((texture.clone(), shown))
+        Some(Shown { texture: texture.clone(), appeared, reads: *reads })
     }
 
     /// Takes over what was read in the meantime, and waits a while for the first of it.
@@ -188,7 +228,8 @@ impl Files {
                 file.sheets.remove(&oldest);
             }
             let used = ctx.cumulative_pass_nr();
-            file.sheets.insert(job.width, Sheet::Ready { texture, since, used });
+            let sheet = Sheet::Ready { texture, reads: picture.reads, since, used };
+            file.sheets.insert(job.width, sheet);
         }
     }
 
@@ -242,6 +283,7 @@ struct Job {
 
 struct Picture {
     image: ColorImage,
+    reads: Reads,
     /// The size of the original.
     size: Vec2,
 }
@@ -341,7 +383,8 @@ fn read(path: &Path, width: u32) -> Option<Picture> {
     if is_drawing(path) {
         let drawing = Drawing::new(&std::fs::read_to_string(path).ok()?, false).ok()?;
         let scale = drawing.scale(width as f32 / drawing.size.x);
-        return Some(Picture { image: drawing.paint(scale)?, size: drawing.size });
+        let image = drawing.paint(scale)?;
+        return Some(Picture { reads: Reads::new(&image), image, size: drawing.size });
     }
     let (decoder, turned) = open(path)?;
     let mut picture = DynamicImage::from_decoder(decoder).ok()?;
@@ -356,7 +399,8 @@ fn read(path: &Path, width: u32) -> Option<Picture> {
     picture.apply_orientation(turned);
     let rgba = picture.into_rgba8();
     let pixels = [rgba.width() as usize, rgba.height() as usize];
-    Some(Picture { image: ColorImage::from_rgba_unmultiplied(pixels, &rgba), size })
+    let image = ColorImage::from_rgba_unmultiplied(pixels, &rgba);
+    Some(Picture { reads: Reads::new(&image), image, size })
 }
 
 #[cfg(test)]
@@ -383,7 +427,7 @@ mod tests {
         encoder.write_image(&pixels, 32, 16, ExtendedColorType::L8).unwrap();
         assert_eq!(measure(&path), Some(vec2(16.0, 32.0)));
         for width in [16, 8] {
-            let Picture { image: picture, size } = read(&path, width).unwrap();
+            let Picture { image: picture, size, .. } = read(&path, width).unwrap();
             let [w, h] = picture.resolution();
             assert_eq!(([w, h], size), ([width as usize, width as usize * 2], vec2(16.0, 32.0)));
             assert!(picture[(w / 2, h / 8)].r() < 40 && picture[(w / 2, h - 2)].r() > 200);
@@ -406,9 +450,9 @@ mod tests {
         let (ctx, mut images) = (Context::default(), Images::default());
         assert_eq!(images.size(&path), Some(vec2(1000.0, 500.0)));
         let wide = |width: f32| {
-            let (texture, shown) = images.show(&ctx, &path, width).unwrap();
-            assert_eq!(shown, 1.0);
-            texture.resolution()[0]
+            let shown = images.show(&ctx, &path, width).unwrap();
+            assert_eq!(shown.appeared, 1.0);
+            shown.texture.resolution()[0]
         };
         assert_eq!([wide(200.0), wide(900.0), wide(200.0)], [250, 1000, 250]);
         assert_eq!(images.size(&dir.join("none.png")), None);
@@ -438,8 +482,8 @@ mod tests {
         let (ctx, mut images) = (Context::default(), Images::default());
         assert_eq!(images.size(&path), Some(vec2(20.0, 10.0)));
         for width in [20, 333, 1000, 40, 50] {
-            let (texture, _) = images.show(&ctx, &path, width as f32).unwrap();
-            assert_eq!(texture.resolution()[0], width);
+            let shown = images.show(&ctx, &path, width as f32).unwrap();
+            assert_eq!(shown.texture.resolution()[0], width);
         }
         assert_eq!(images.files.borrow().all[&path].sheets.len(), SIZES);
         // Its size is only known after it was painted.
@@ -453,13 +497,30 @@ mod tests {
     }
 
     #[test]
+    fn some_pictures_need_paper() {
+        let paper = |page: Color32, ink: Color32| {
+            let pixels = (0..100).map(|i| if i % 5 == 0 { ink } else { page }).collect();
+            let reads = Reads::new(&ColorImage::new([10, 10], pixels));
+            [reads.paper(true), reads.paper(false)]
+        };
+        let (none, black, white) = (Color32::TRANSPARENT, Color32::BLACK, Color32::WHITE);
+        assert_eq!(paper(none, black), [Some(PAPER[1]), None]);
+        assert_eq!(paper(none, Color32::from_rgb(0, 0, 0x60)), [Some(PAPER[1]), None]);
+        assert_eq!(paper(none, white), [None, Some(PAPER[0])]);
+        assert_eq!(paper(none, Color32::from_rgb(0xd0, 0x50, 0x50)), [None; 2]);
+        assert_eq!(paper(white, black), [None; 2]);
+        assert_eq!(paper(black, white), [None; 2]);
+    }
+
+    #[test]
     fn what_is_out_of_sight_makes_room() {
         let ctx = Context::default();
         let mut files = Files::default();
         for i in 0..4u32 {
             let picture = ColorImage::filled([16, 16], Color32::BLACK);
             let texture = ctx.load_texture("x", picture, TextureOptions::LINEAR);
-            let sheet = Sheet::Ready { texture, since: 0.0, used: u64::from(i) };
+            let reads = Reads { on_dark: true, on_light: true };
+            let sheet = Sheet::Ready { texture, reads, since: 0.0, used: u64::from(i) };
             let file = File { size: None, version: 0, sheets: [(0, sheet)].into() };
             files.all.insert(PathBuf::from(i.to_string()), file);
         }

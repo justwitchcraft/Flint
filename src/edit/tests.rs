@@ -717,6 +717,27 @@ fn moving_through_a_diagram() {
 }
 
 #[test]
+fn drawings_can_be_read_on_every_page() {
+    let house = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" fill="none"
+        stroke="black" stroke-width="3"><path d="M20 40L60 10L100 40M30 34V70H90V34M52 70V50H68V70"/>
+        <text x="60" y="44" font-size="9" stroke="none" fill="black" text-anchor="middle">Home</text>
+        </svg>"##;
+    let sun = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">
+        <circle cx="40" cy="40" r="30" fill="#e0a030"/></svg>"##;
+    for dark in [true, false] {
+        let text = "![[house.svg]]\n\n![[sun.svg]] ![[house.svg|300]]\n";
+        let name = format!("drawings-{}", if dark { "dark" } else { "light" });
+        let mut h = pad_with(&name, text, Look::Read, dark, vec2(900.0, 400.0));
+        std::fs::write(h.state().dir.join("house.svg"), house).unwrap();
+        std::fs::write(h.state().dir.join("sun.svg"), sun).unwrap();
+        h.state_mut().vault.refresh().unwrap();
+        h.state_mut().view = View::new(Id::unique("again"), &h.state().doc);
+        h.run_steps(4);
+        shot(&mut h, &name);
+    }
+}
+
+#[test]
 fn pictures_take_the_space_they_need() {
     let text = "![[photo.png]]\n\nText with ![[photo.png|80]] in it.\n\n![[broken.png]]\n\nEnd";
     let mut h = pad("pictures", text, Look::Read);
