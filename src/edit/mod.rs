@@ -3,3 +3,4 @@
 pub mod blocks;
 pub mod inline;
 pub mod shown;
+pub mod ops;

@@ -63,6 +63,8 @@ pub enum Kind {
     Type,
     Delete,
     Other,
+    /// Tidies up after the previous edit and is always undone together with it.
+    Follow,
 }
 
 /// A set of changes and, optionally, where the selections go afterwards.
@@ -244,6 +246,9 @@ impl Buffer {
         }
         self.index();
         self.version += 1;
+        for s in sels.iter_mut() {
+            *s = Sel::new(self.floor(s.anchor), self.floor(s.head));
+        }
         normalize(sels, self.text.len());
         self.redo.clear();
 
@@ -255,17 +260,21 @@ impl Buffer {
                     .edits
                     .last()
                     .is_some_and(|e| e.iter().all(|a| a.inserted.ends_with(char::is_whitespace)));
-            kind != Kind::Other
-                && last.kind == kind
-                && last.after == before
-                && now - last.time < PAUSE
-                && !new_word
+            kind == Kind::Follow
+                || kind != Kind::Other
+                    && last.kind == kind
+                    && last.after == before
+                    && now - last.time < PAUSE
+                    && !new_word
         };
         match self.undo.last_mut().filter(|l| joins(l)) {
             Some(last) => {
                 last.edits.push(applied);
                 last.after = sels.clone();
                 last.time = now;
+                if kind == Kind::Follow {
+                    last.kind = Kind::Other; // Typing on starts a new step.
+                }
             }
             None => {
                 let after = sels.clone();
@@ -510,6 +519,17 @@ mod tests {
         type_in(&mut b, &mut s, "cd", 5.0);
         b.undo(&mut s);
         assert_eq!(b.text(), "ab");
+    }
+
+    #[test]
+    fn follow_up_edits_are_undone_together() {
+        let (mut b, mut s) = (Buffer::new("1. a\n2. b".into()), vec![Sel::at(4)]);
+        b.apply(Edit::new(vec![Change::insert(4, "\n2. ")]), &mut s, 0.0);
+        let fix = Edit::new(vec![Change::replace(9..10, "3")]).kind(Kind::Follow);
+        b.apply(fix, &mut s, 9.0);
+        assert_eq!((b.text(), s[0]), ("1. a\n2. \n3. b", Sel::at(8)));
+        b.undo(&mut s);
+        assert_eq!((b.text(), s[0]), ("1. a\n2. b", Sel::at(4)));
     }
 
     #[test]

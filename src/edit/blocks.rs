@@ -64,6 +64,8 @@ pub struct Line {
     pub quote: usize,
     /// How many lists the line is nested in, counted inside its quote.
     pub depth: u8,
+    /// Where the indentation begins, after quote signs.
+    pub lead: usize,
     /// Where the marker begins, after quote signs and indentation.
     pub marker: usize,
     /// Where the text begins, after quote signs, indentation and markers.
@@ -166,6 +168,19 @@ impl Model {
         out
     }
 
+    pub fn paragraph(&self, text: &str, block: usize) -> Paragraph {
+        let mut p = Paragraph::default();
+        for i in self.blocks[block].lines.clone() {
+            let l = &self.lines[i];
+            if !p.parts.is_empty() {
+                p.text.push(' ');
+            }
+            p.parts.push((i, p.text.len(), l.content, l.end - l.content));
+            p.text.push_str(&text[l.content..l.end]);
+        }
+        p
+    }
+
     /// The callout whose title is on `line`.
     pub fn callout(&self, line: usize) -> Option<&Callout> {
         self.quotes[self.lines[line].quote].callout.as_ref()
@@ -211,6 +226,33 @@ impl Model {
             q = self.quotes[q].parent;
         }
         false
+    }
+}
+
+/// The text of a block with its lines joined by spaces, so formatting may continue over lines.
+#[derive(Clone, Debug, Default)]
+pub struct Paragraph {
+    pub text: String,
+    /// For every line: its index, where it starts in `text` and in the note, and its length.
+    parts: Vec<(usize, usize, usize, usize)>,
+}
+
+impl Paragraph {
+    /// Where a line is within `text`.
+    pub fn part(&self, line: usize) -> Range<usize> {
+        let found = self.parts.iter().find(|p| p.0 == line);
+        found.map_or(0..0, |(_, at, _, len)| *at..at + len)
+    }
+
+    pub fn to_note(&self, at: usize) -> usize {
+        let i = self.parts.partition_point(|p| p.1 <= at).saturating_sub(1);
+        self.parts.get(i).map_or(0, |(_, start, src, len)| src + (at - start).min(*len))
+    }
+
+    /// Position in `text`, for positions within the text of the paragraph.
+    pub fn locate(&self, pos: usize) -> Option<usize> {
+        let inside = |p: &&(usize, usize, usize, usize)| (p.2..=p.2 + p.3).contains(&pos);
+        self.parts.iter().find(inside).map(|p| p.1 + pos - p.2)
     }
 }
 
@@ -367,6 +409,8 @@ struct Scan<'a> {
     model: Model,
     frames: Vec<Frame>,
     open: Open,
+    /// End of the quote signs on the current line.
+    lead: usize,
 }
 
 pub fn scan(text: &str, starts: &[usize]) -> Model {
@@ -375,6 +419,7 @@ pub fn scan(text: &str, starts: &[usize]) -> Model {
         model: Model { quotes: vec![Quote::default()], ..Default::default() },
         frames: vec![Frame { quote: 0, lists: Vec::new() }],
         open: Open::Nothing,
+        lead: 0,
     };
     s.model.lines.reserve(starts.len());
     let (_, body) = md::front_matter(text);
@@ -434,6 +479,7 @@ impl Scan<'_> {
             block,
             quote: frame.quote,
             depth: frame.lists.len().min(255) as u8,
+            lead: start + self.lead,
             marker: start + mark,
             content: start + text,
         });
@@ -500,6 +546,7 @@ impl Scan<'_> {
             Open::Code { block, mark, indent: cols, level } => {
                 let (n, pos) = quote_signs(line, level, true);
                 if n == level {
+                    self.lead = pos;
                     self.set_level(level, line, "", i);
                     let body = line[pos..].trim_start();
                     let closes = md::fence(body).is_some_and(|(c, n)| {
@@ -519,6 +566,7 @@ impl Scan<'_> {
             Open::Math { block, level } => {
                 let (n, pos) = quote_signs(line, level, true);
                 if n == level {
+                    self.lead = pos;
                     self.set_level(level, line, "", i);
                     let block = self.extend(block, i);
                     self.push(start, end, Role::Math, block, pos, pos);
@@ -530,6 +578,7 @@ impl Scan<'_> {
                 self.open = Open::Nothing;
             }
             Open::Comment(block) => {
+                self.lead = 0;
                 let block = self.extend(block, i);
                 self.push(start, end, Role::Comment, block, 0, 0);
                 if line.contains("%%") {
@@ -542,6 +591,7 @@ impl Scan<'_> {
 
         let in_list = !self.frames[0].lists.is_empty();
         let (level, pos) = quote_signs(line, usize::MAX, in_list);
+        self.lead = pos;
         let (cols, len) = indent(&line[pos..]);
         let at = pos + len;
         let body = &line[at..];
@@ -837,6 +887,10 @@ mod tests {
         assert_eq!(m.lines[1].block, m.lines[2].block);
         assert_eq!(m.lines[5].block, m.lines[6].block);
         assert_ne!(m.lines[4].block, m.lines[5].block);
+        let p = m.paragraph(text, m.lines[5].block);
+        assert_eq!((p.text.as_str(), p.part(6)), ("b rest", 2..6));
+        let rest = text.find("rest").unwrap();
+        assert_eq!((p.to_note(2), p.locate(rest + 1), p.locate(0)), (rest, Some(3), None));
     }
 
     #[test]
@@ -1023,10 +1077,8 @@ mod tests {
             let m = model(&text);
             assert_eq!(m.lines.len(), text.matches('\n').count() + 1);
             for (i, l) in m.lines.iter().enumerate() {
-                assert!(
-                    l.start <= l.marker && l.marker <= l.content && l.content <= l.end,
-                    "{text:?} {l:?}"
-                );
+                let order = [l.start, l.lead, l.marker, l.content, l.end];
+                assert!(order.is_sorted(), "{text:?} {l:?}");
                 assert!(text.is_char_boundary(l.content));
                 assert!(m.blocks[l.block].lines.contains(&i), "{text:?} {i}");
                 assert!(l.quote == 0 || m.quotes[l.quote].lines.contains(&i));
