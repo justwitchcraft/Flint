@@ -103,6 +103,7 @@
 - Move text to a note of its own (Ctrl+Shift+N): what is selected, or the section, paragraph or list item around the cursor. A link takes its place, the date of a task stays with it, and links to headings that moved lead to the new note. This can be undone.
 - Tags are shown as a tree, by name or by the number of notes. A right click, in the tree or on a tag in a note, gives one another name in all notes, along with everything below it. This can be undone.
 - Links to a heading of the same note, such as `[up](#top)`, are no longer counted as tags.
+- Renaming `note` to `Note` no longer replaces another note that has this name already.
 - Footnotes are links: a click leads to the note, and its number leads back.
 - Code blocks are colored by language, for about 60 language names.
 - Custom title bar that holds the tabs, view buttons and window buttons.

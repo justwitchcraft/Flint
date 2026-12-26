@@ -5,7 +5,7 @@
 use super::wire::Refusal;
 use crate::history;
 use crate::moves::trash_place;
-use crate::vault::{alone, is_note, write_atomic};
+use crate::vault::{alone, is_note, occupied, write_atomic};
 use blake2::digest::consts::{U20, U32};
 use blake2::{Blake2b, Digest};
 use chrono::{DateTime, Utc};
@@ -582,21 +582,20 @@ impl Shelf {
     pub fn rename(&mut self, from: &str, to: &str, was: &Sum) -> Result<(), Refusal> {
         let (old, new) = (allowed(from)?, allowed(to)?);
         let (stamp, entry) = self.expect(from, was)?;
-        let full = self.room(new)?;
-        // Some systems do not tell capital letters apart, and then the name seems to be taken.
-        if from.to_lowercase() != to.to_lowercase() && fs::symlink_metadata(&full).is_ok() {
-            return Err(Refusal::Changed);
-        }
+        let (place, full) = (self.root.join(old), self.room(new)?);
         {
             let mut renamed = alone();
             self.still(old, Some(stamp))?;
-            fs::rename(self.root.join(old), &full)?;
+            if occupied(&place, &full) {
+                return Err(Refusal::Changed);
+            }
+            fs::rename(&place, &full)?;
             // Whoever has this note open should not write it to the old place. Without a window
             // nobody asks for this, so it must not grow forever.
             if renamed.len() >= 5000 {
                 renamed.remove(0);
             }
-            renamed.push((self.root.join(old), full.clone()));
+            renamed.push((place, full.clone()));
         }
         if let Some(state) = &self.state {
             let _ = history::moved(state, old, new);
@@ -766,6 +765,20 @@ pub mod tests {
         let found = shelf.scan().unwrap();
         assert!(found.unclear.covers("a.png") && found.unclear.busy());
         assert!(!found.files.contains_key("a.png"));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn names_with_other_capital_letters_belong_to_other_files() {
+        let d = Place::new("capitals");
+        d.write("note.md", "a");
+        d.write("Note.md", "b");
+        let (mut shelf, sum) = (d.shelf(), Sum::of(b"a"));
+        assert!(matches!(shelf.rename("note.md", "Note.md", &sum), Err(Refusal::Changed)));
+        let read = |name: &str| fs::read_to_string(d.join(name)).unwrap();
+        assert_eq!((read("note.md"), read("Note.md")), ("a".into(), "b".into()));
+        assert!(shelf.rename("note.md", "NOTE.md", &sum).is_ok());
+        assert_eq!((read("NOTE.md"), d.join("note.md").exists()), ("a".into(), false));
     }
 
     #[test]

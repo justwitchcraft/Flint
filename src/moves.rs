@@ -2,7 +2,7 @@
 
 use crate::md::Link;
 use crate::names::{Names, is_relative, relative};
-use crate::vault::{Vault, alone, safe, stem, write_atomic};
+use crate::vault::{Vault, alone, occupied, safe, stem, write_atomic};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -135,9 +135,7 @@ impl Vault {
         if inside {
             return Err(io::Error::other("A folder cannot be moved into itself"));
         }
-        // Where case does not matter, a name that only changes in case is its own.
-        let lower = |p: &Path| p.to_string_lossy().to_lowercase();
-        if self.abs(to).exists() && lower(from) != lower(to) {
+        if occupied(&self.abs(from), &self.abs(to)) {
             return Err(taken());
         }
         let goes = |p: &Path| follow(p, from, to);
@@ -225,8 +223,7 @@ impl Vault {
         let _alone = alone();
         let texts: Vec<Text> = match change {
             Change::Move { from, to, texts, made } => {
-                let lower = |p: &Path| p.to_string_lossy().to_lowercase();
-                if self.abs(from).exists() && lower(from) != lower(to) {
+                if occupied(&self.abs(to), &self.abs(from)) {
                     return Err(taken());
                 }
                 self.make_room(from)?;
@@ -237,7 +234,7 @@ impl Vault {
                 texts.iter().map(back).collect()
             }
             Change::Trash { path, kept } => {
-                if self.abs(path).exists() {
+                if occupied(&self.abs(kept), &self.abs(path)) {
                     return Err(taken());
                 }
                 self.make_room(path)?;
@@ -315,6 +312,23 @@ mod tests {
         );
         v.relocate(Path::new("Old.md"), Path::new("x/y/New.md")).unwrap();
         assert!(v.undo(&change).is_err(), "it is no longer where it was moved to");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn names_with_other_capital_letters_belong_to_other_notes() {
+        let (_d, mut v) = vault("capitals", &[("note.md", "a"), ("Note.md", "b")]);
+        let [low, high, top] = ["note.md", "Note.md", "NOTE.md"].map(Path::new);
+        assert!(v.relocate(low, high).is_err());
+        assert_eq!((text(&v, "note.md"), text(&v, "Note.md")), ("a".into(), "b".into()));
+        // This one is free, but its old name is not for long.
+        let change = v.relocate(low, top).unwrap();
+        fs::write(v.abs(low), "c").unwrap();
+        assert!(v.undo(&change).is_err());
+        assert_eq!((text(&v, "note.md"), text(&v, "NOTE.md")), ("c".into(), "a".into()));
+        fs::remove_file(v.abs(low)).unwrap();
+        v.undo(&change).unwrap();
+        assert_eq!((text(&v, "note.md"), v.abs(top).exists()), ("a".into(), false));
     }
 
     #[test]

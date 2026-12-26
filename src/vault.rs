@@ -76,6 +76,27 @@ pub fn alone() -> MutexGuard<'static, Renamed> {
     WRITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether a file cannot get another name because something has it already. Some systems do not
+/// tell capital letters apart, and there it must not be in its own way.
+pub fn occupied(from: &Path, to: &Path) -> bool {
+    let Ok(there) = fs::symlink_metadata(to) else { return false };
+    let lower = |p: &Path| p.to_string_lossy().to_lowercase();
+    let itself = |own: fs::Metadata| same_file(&own, &there);
+    lower(from) != lower(to) || !fs::symlink_metadata(from).is_ok_and(itself)
+}
+
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+/// Other systems do not tell, but capital letters make no difference there.
+#[cfg(not(unix))]
+fn same_file(_: &fs::Metadata, _: &fs::Metadata) -> bool {
+    true
+}
+
 /// Writes through a temporary file so a crash cannot leave a half-written note.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     // Follow symlinks so that saving updates the target instead of replacing the link.
