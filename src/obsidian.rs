@@ -17,6 +17,8 @@ pub struct Setup {
     /// Where new notes go: `root`, `current` or `folder`.
     pub new_notes: Option<String>,
     pub new_notes_folder: Option<String>,
+    /// The Tasks plugin writes the day into tasks that are done.
+    pub dated_tasks: bool,
 }
 
 impl Setup {
@@ -35,6 +37,12 @@ impl Setup {
             let s = v.get(key)?.as_str()?.trim();
             (!s.is_empty()).then(|| s.to_owned())
         };
+        let on = |id: &str| {
+            let list = file("community-plugins.json");
+            list.as_array().is_some_and(|l| l.iter().any(|p| p.as_str() == Some(id)))
+        };
+        let plugin = "obsidian-tasks-plugin";
+        let chosen = || file(&format!("plugins/{plugin}/data.json")).get("setDoneDate")?.as_bool();
         let (app, daily, templates) =
             (file("app.json"), file("daily-notes.json"), file("templates.json"));
         Self {
@@ -47,6 +55,7 @@ impl Setup {
             attachments: text(&app, "attachmentFolderPath"),
             new_notes: text(&app, "newFileLocation"),
             new_notes_folder: text(&app, "newFileFolderPath"),
+            dated_tasks: on(plugin) && chosen().unwrap_or(true),
         }
     }
 }
@@ -80,11 +89,17 @@ mod tests {
         );
         write("app.json", r#"{"attachmentFolderPath": "./files"}"#);
         write("templates.json", "not json");
+        assert!(!Setup::read(&dir).dated_tasks);
+        write("community-plugins.json", r#"["dataview", "obsidian-tasks-plugin"]"#);
+        assert!(Setup::read(&dir).dated_tasks, "this is what the plugin does by default");
+        std::fs::create_dir_all(dir.join(".obsidian/plugins/obsidian-tasks-plugin")).unwrap();
+        write("plugins/obsidian-tasks-plugin/data.json", r#"{"setDoneDate": false}"#);
         let s = Setup::read(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(s.daily_folder.as_deref(), Some("Journal"));
         assert_eq!((s.daily_template, s.templates), (None, None));
         assert_eq!(s.attachments.as_deref(), Some("./files"));
+        assert!(!s.dated_tasks);
         assert_eq!(Setup::read(Path::new("/nowhere")), Setup::default());
     }
 

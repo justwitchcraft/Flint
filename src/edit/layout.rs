@@ -9,10 +9,9 @@ use crate::date;
 use crate::math::{self, Formula};
 use crate::md::Dest;
 use crate::render::{Images, is_image};
-use crate::tasks::{Sign, When};
+use crate::tasks::{Sign, Ticking, When};
 use crate::theme::{self, Palette};
 use crate::vault::Vault;
-use chrono::NaiveDate;
 use eframe::egui::{
     Color32, Rect, Stroke, TextFormat, TextureHandle, Ui, Vec2, pos2, text::LayoutJob, vec2,
 };
@@ -159,7 +158,7 @@ pub struct Env<'a> {
     pub revision: u64,
     /// How many notes this one is shown in.
     pub depth: u8,
-    pub today: NaiveDate,
+    pub ticking: Ticking,
 }
 
 impl Env<'_> {
@@ -167,7 +166,7 @@ impl Env<'_> {
     pub fn key(&self) -> u64 {
         let p = self.palette;
         let looks = (self.size.to_bits(), p.dark, p.accent.to_array(), self.look);
-        mix((looks, self.note, self.revision, self.today))
+        mix((looks, self.note, self.revision, self.ticking.today))
     }
 }
 
@@ -239,9 +238,11 @@ pub fn brief(text: &str, size: f32, color: Color32, done: bool, p: &Palette) -> 
     let base = Base { size, weight: 400.0, color, row, mono: false, done };
     let mut elems = inline::parse(text, &HashMap::new());
     for e in &mut elems {
-        if let Kind::Sign(sign) = e.kind {
-            e.shown = Some(sign_icon(sign).to_owned());
-        }
+        e.shown = match &e.kind {
+            Kind::Sign(sign) => Some(sign_icon(*sign).to_owned()),
+            Kind::Rule { text, .. } => Some(format!("{}{text}", icon::ARROWS_CLOCKWISE)),
+            _ => e.shown.take(),
+        };
     }
     let all = 0..text.len();
     let s = shown::show(Shown::default(), text, &elems, all, 0, Look::Read, |_| false);
@@ -428,7 +429,7 @@ impl Layouter<'_, '_> {
         if self.env.look == Look::Source {
             return;
         }
-        let today = self.env.today;
+        let today = self.env.ticking.today;
         e.shown = match &mut e.kind {
             Kind::Day { when, day, tone } => {
                 *tone = match (*when, (*day - today).num_days()) {
@@ -448,6 +449,7 @@ impl Layouter<'_, '_> {
                 Some(format!("{icon}{}", date::short(*day, today)))
             }
             Kind::Sign(sign) => Some(sign_icon(*sign).to_owned()),
+            Kind::Rule { text, .. } => Some(format!("{}{text}", icon::ARROWS_CLOCKWISE)),
             _ => return,
         };
     }
@@ -586,7 +588,7 @@ impl Layouter<'_, '_> {
                     file.is_some() && is_image(target) || note.is_some_and(|n| n != self.env.note);
                 (!visible).then(|| target.clone())
             }
-            Dest::Tag(_) | Dest::Day(_) => None,
+            Dest::Tag(_) | Dest::Day(_) | Dest::Rule { .. } => None,
         };
         if let Some(label) = label {
             e.kind = Kind::Link(dest.clone());

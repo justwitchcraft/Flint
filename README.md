@@ -22,7 +22,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **At home in a vault:** daily notes, templates and attachments use the folders and date formats set in Obsidian
 - **Appearance:** light and dark themes, any accent color, adjustable window opacity and blur
 - **Writing:** type `/` for a menu of blocks, plus several cursors, folding, autosave and templates
-- **Tasks:** one page with the tasks of all notes, by date or by note, and `@friday` for a due date that the Tasks plugin for Obsidian understands
+- **Tasks:** one page with the tasks of all notes, by date or by note, with due dates (`@friday`) and tasks that come back (`@every 2 weeks`), in the notation of the Tasks plugin for Obsidian
 - **Days:** daily notes with a calendar that shows previews, and arrows from one day to the next
 
 ## Install
@@ -95,7 +95,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/edit/` | The editor: blocks, inline formatting, layout, commands and input |
 | `src/render.rs` | Images, and what clicks on links ask for |
 | `src/math.rs` | Typeset formulas |
-| `src/tasks.rs` | Tasks of all notes and their dates |
+| `src/tasks.rs`, `src/repeat.rs` | Tasks of all notes, their dates, and how often they come back |
 | `src/search.rs` | Search in all notes, its query language and snippets |
 | `src/system.rs` | Opening files with other applications |
 | `src/names.rs`, `src/moves.rs` | Where links lead, and changes to files that can be undone |

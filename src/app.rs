@@ -11,6 +11,7 @@ use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment};
 use crate::system;
+use crate::tasks::Ticking;
 use crate::theme::{self, Palette};
 use crate::ui::search::Search;
 use crate::ui::{
@@ -106,6 +107,7 @@ pub enum Cmd {
     Numbers,
     Task,
     Due,
+    Repeat,
     Quote,
     CodeBlock,
     Callout,
@@ -133,7 +135,16 @@ impl Cmd {
         use Cmd::*;
         matches!(
             self,
-            Bold | Italic | Strike | Highlight | Code | Link | Text | Heading(_) | Bullets | Due
+            Bold | Italic
+                | Strike
+                | Highlight
+                | Code
+                | Link
+                | Text
+                | Heading(_)
+                | Bullets
+                | Due
+                | Repeat
         ) || matches!(self, Underline | Math | Comment | Callout | Attach)
             || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
             || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
@@ -211,6 +222,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Heading(6), "Heading 6", Some((CTRL, Key::Num6))),
     (Cmd::Task, "Create or check task", Some((CTRL, Key::L))),
     (Cmd::Due, "Set the date a task is due", Some((ALT, Key::D))),
+    (Cmd::Repeat, "Set how often a task comes back", None),
     (Cmd::Bullets, "Bulleted list", Some((CTRL_SHIFT, Key::Num8))),
     (Cmd::Numbers, "Numbered list", Some((CTRL_SHIFT, Key::Num7))),
     (Cmd::Quote, "Quote", Some((CTRL_SHIFT, Key::Num9))),
@@ -264,6 +276,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::Heading(_) => "title section",
         Cmd::Task => "todo checkbox checklist",
         Cmd::Due => "deadline calendar schedule",
+        Cmd::Repeat => "repeat recurring every week month",
         Cmd::Bullets => "unordered points",
         Cmd::Numbers => "ordered",
         Cmd::Callout => "box note tip warning",
@@ -367,6 +380,8 @@ pub struct App {
     pub tasks: Tasks,
     /// Asks for the date of the task at the cursor in the next frame.
     pub ask_due: bool,
+    /// The question is how often it comes back.
+    pub ask_rule: bool,
     pub toast: Option<Toast>,
     /// Changes to files that can be taken back, the last one at the end.
     pub changes: Vec<Change>,
@@ -454,6 +469,7 @@ impl App {
             due: None,
             tasks: Tasks::default(),
             ask_due: false,
+            ask_rule: false,
             toast: None,
             changes: Vec::new(),
             trashed: Vec::new(),
@@ -626,6 +642,7 @@ impl App {
             }
             Action::Open { dest: Dest::Tag(tag), .. } => self.search_for(format!("#{tag}")),
             Action::Open { dest: Dest::Day(day), .. } => self.open_daily(day, To::NewTab),
+            Action::Open { dest: Dest::Rule { .. }, .. } => {}
             Action::Open { dest: Dest::Note { target, heading }, new_tab } => {
                 self.follow(&target, heading, if new_tab { To::NewTab } else { To::Here });
             }
@@ -782,6 +799,11 @@ impl App {
     pub fn template_folder(&self) -> PathBuf {
         let chosen = &self.config.templates;
         self.folder(chosen, &self.setup.templates, "Templates", Path::new(""))
+    }
+
+    pub fn ticking(&self) -> Ticking {
+        let dated = self.config.dated_tasks.unwrap_or(self.setup.dated_tasks);
+        Ticking { today: Local::now().date_naive(), dated }
     }
 
     /// The folder for daily notes and the pattern of their names.
@@ -1294,8 +1316,12 @@ impl App {
             Cmd::Bullets => self.edit(|n, s| ops::turn(n, s, Turn::Bullet)),
             Cmd::Numbers => self.edit(|n, s| ops::turn(n, s, Turn::Number)),
             Cmd::Quote => self.edit(|n, s| ops::turn(n, s, Turn::Quote)),
-            Cmd::Task => self.edit(ops::toggle_task),
-            Cmd::Due => {
+            Cmd::Task => {
+                let how = self.ticking();
+                self.edit(|n, s| ops::toggle_task(n, s, how));
+            }
+            Cmd::Due | Cmd::Repeat => {
+                self.ask_rule = cmd == Cmd::Repeat;
                 if current.is_some() {
                     self.write();
                 }

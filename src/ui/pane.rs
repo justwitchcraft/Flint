@@ -6,7 +6,7 @@ use super::{BAR, Drag, job, menu::entry};
 use crate::app::{App, COMMANDS, Cmd, shortcut_text};
 use crate::buffer::Sel;
 use crate::date;
-use crate::edit::{Env, Look};
+use crate::edit::{Asked, Env, Look};
 use crate::graph::Kind;
 use crate::render::{Dest, same_heading};
 use crate::theme;
@@ -522,6 +522,7 @@ impl App {
         }
         let mut strip = day.map(|day| (day, self.days_around(day)));
         let mut go = None;
+        let ticking = self.ticking();
         let Some(vault) = &self.vault else { return };
         let Some(file) = self.files.get_mut(path) else { return };
         let view = &mut self.panes[pane];
@@ -546,7 +547,7 @@ impl App {
             look: tab.look,
             revision: vault.names,
             depth: 0,
-            today: Local::now().date_naive(),
+            ticking,
         };
         // A first heading that says the same as the title makes the title superfluous.
         let twice = file.doc.title().is_some_and(|t| same_heading(&t, &stem(path)));
@@ -626,12 +627,13 @@ impl App {
             if std::mem::take(&mut self.ask_due)
                 && let Some(at) = self.tab().and_then(|t| Some(t.view.sels.last()?.head))
             {
-                self.pick_due(path, at, caret);
+                let rule = std::mem::take(&mut self.ask_rule);
+                self.pick_due(&Asked { path: path.to_owned(), at, rect: caret, rule });
             }
         }
-        if let Some((from, at, rect)) = out.day {
+        if let Some(asked) = out.asked {
             self.focus = pane;
-            self.pick_due(&from, at, rect);
+            self.pick_due(&asked);
         }
         if front && let Some(r) = out.selection.filter(|_| self.config.format_bar) {
             self.format_bar(ui.ctx(), body, r.intersect(body));

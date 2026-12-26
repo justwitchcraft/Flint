@@ -174,9 +174,10 @@ fn style(kind: &Kind) -> Style {
         Kind::Footnote(_) => LINK | SUP,
         Kind::Tag(_) => TAG,
         Kind::Day { tone, .. } => DATE | tone,
-        Kind::Sign(Sign::Rank(3)) => DATE | LATE,
+        // Rules that make no sense look like a mistake.
+        Kind::Rule { next: None, .. } | Kind::Sign(Sign::Rank(3)) => DATE | LATE,
         Kind::Sign(Sign::Rank(2)) => DATE | SOON,
-        Kind::Sign(_) => DATE,
+        Kind::Rule { .. } | Kind::Sign(_) => DATE,
         Kind::Comment | Kind::BlockId | Kind::Html | Kind::Image { .. } => FAINT,
         Kind::Escape | Kind::Entity | Kind::Break => 0,
     }

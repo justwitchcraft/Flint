@@ -14,7 +14,7 @@ tags: [obsidian, flint, reference]
 | Daily notes and templates | Yes | Yes |
 | Calendar for daily notes | With community plugins | Yes |
 | The tasks of all notes on one page | With community plugins | Yes |
-| Due dates for tasks | With community plugins | Yes, in the notation of the Tasks plugin |
+| Due dates for tasks, and tasks that come back | With community plugins | Yes, in the notation of the Tasks plugin |
 | Formatting while you type | Yes | Yes |
 | Editing tables cell by cell | Yes | Yes |
 | Notes side by side | Rows and columns | Up to four columns |

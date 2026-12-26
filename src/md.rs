@@ -24,6 +24,11 @@ pub enum Dest {
     Tag(String),
     /// A date in a task.
     Day(NaiveDate),
+    /// How often a task comes back, and when it does.
+    Rule {
+        text: String,
+        next: Option<NaiveDate>,
+    },
 }
 
 /// Reads the destination of a `[[wikilink]]` or of a `[text](address)` link.

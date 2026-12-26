@@ -1,18 +1,22 @@
-//! Picks the day a task is due, next to the task.
+//! Picks the day a task is due and how often it comes back, next to the task.
 
 use super::job;
 use super::month::{self, Marks, Month};
 use crate::app::App;
 use crate::buffer::{Change, Edit};
 use crate::date;
+use crate::edit::Asked;
 use crate::moves::Text;
+use crate::repeat::{COMMON, Rule};
 use crate::tasks::{self, Changes};
+use crate::theme::{self, Palette};
 use crate::workspace::Page;
 use chrono::{Days, Local, NaiveDate};
 use eframe::egui::{
     self, Area, Button, Context, Frame, Id, Key, Label, Margin, Modifiers, Order, PointerButton,
-    Rect, TextEdit, Vec2, pos2, vec2,
+    Rect, RichText, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
+use egui_phosphor::regular as icon;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -31,10 +35,27 @@ pub struct Due {
     day: NaiveDate,
     month: NaiveDate,
     typed: String,
+    /// How often it comes back now.
+    rule: Option<String>,
+    /// Shows rules instead of days, with this one chosen.
+    rules: Option<usize>,
     size: Option<Vec2>,
 }
 
+/// What was picked. Nothing removes what is there.
+enum Answer {
+    Day(Option<NaiveDate>),
+    Rule(Option<String>),
+}
+
 impl Due {
+    /// The rules to choose from. The first one is for tasks that do not come back.
+    fn choices(&self) -> Vec<Option<String>> {
+        let common = COMMON.iter().map(|c| Some((*c).to_owned()));
+        let own = self.rule.clone().filter(|r| !COMMON.contains(&r.as_str()));
+        std::iter::once(None).chain(own.map(Some)).chain(common).collect()
+    }
+
     /// What was typed, or the day that was chosen with the arrow keys.
     fn picked(&self, today: NaiveDate) -> Option<NaiveDate> {
         if self.typed.trim().is_empty() { Some(self.day) } else { understand(&self.typed, today) }
@@ -63,22 +84,29 @@ impl App {
     }
 
     /// Asks for the day a task is due.
-    pub fn pick_due(&mut self, path: &Path, at: usize, anchor: Rect) {
-        let Some((line, text)) = self.line_at(path, at) else { return };
+    pub fn pick_due(&mut self, asked: &Asked) {
+        let Some((line, text)) = self.line_at(&asked.path, asked.at) else { return };
         let stamps = tasks::stamps(&text);
         let known = stamps.iter().find(|s| s.when == tasks::When::Due).map(|s| s.day);
         let day = known.unwrap_or(Local::now().date_naive());
-        self.due = Some(Due {
-            path: path.to_owned(),
+        let rule = tasks::rule_text(&text).map(str::to_lowercase);
+        let mut due = Due {
+            path: asked.path.clone(),
             line,
             text,
-            anchor,
+            anchor: asked.rect,
             known,
             day,
             month: month::first(day),
             typed: String::new(),
+            rule,
+            rules: None,
             size: None,
-        });
+        };
+        if asked.rule {
+            due.rules = due.choices().iter().position(|c| *c == due.rule);
+        }
+        self.due = Some(due);
         self.focus_overlay = true;
     }
 
@@ -124,8 +152,19 @@ impl App {
             self.focus_editor = true;
             return;
         }
-        let mut done: Option<Option<NaiveDate>> = None;
-        if due.typed.is_empty() {
+        let choices = due.choices();
+        let mut done: Option<Answer> = None;
+        if !due.typed.is_empty() {
+            due.rules = None;
+        } else if let Some(at) = &mut due.rules {
+            let n = choices.len();
+            if key(Key::ArrowDown) {
+                *at = (*at + 1) % n;
+            }
+            if key(Key::ArrowUp) {
+                *at = (*at + n - 1) % n;
+            }
+        } else {
             for (k, days) in [
                 (Key::ArrowLeft, -1),
                 (Key::ArrowRight, 1),
@@ -138,8 +177,14 @@ impl App {
                 }
             }
         }
+        let typed = due.typed.trim().to_lowercase();
+        let rule = Rule::read(&typed);
         if key(Key::Enter) {
-            done = due.picked(today).map(Some);
+            done = match due.rules {
+                Some(at) => choices.get(at).cloned().map(Answer::Rule),
+                None if rule.is_some() => Some(Answer::Rule(Some(typed.clone()))),
+                None => due.picked(today).map(|day| Answer::Day(Some(day))),
+            };
         }
 
         self.find_days();
@@ -165,7 +210,11 @@ impl App {
             let frame = Frame::popup(ui.style()).corner_radius(12).inner_margin(12);
             frame.show(ui, |ui| {
                 ui.set_width(WIDTH);
-                let hint = job("friday, 5 jan, in 2 weeks", 13.0, 400.0, p.faint);
+                let hint = match due.rules {
+                    Some(_) => "every 3 days, every friday",
+                    None => "friday, 5 jan, in 2 weeks",
+                };
+                let hint = job(hint, 13.0, 400.0, p.faint);
                 let field = TextEdit::singleline(&mut due.typed)
                     .hint_text(hint)
                     .margin(Margin::symmetric(9, 7))
@@ -180,6 +229,11 @@ impl App {
                     due.day = day;
                     due.month = month::first(day);
                 }
+                if let Some(at) = due.rules {
+                    ui.add_space(6.0);
+                    done = rules(ui, &p, &choices, at, due.day).map(Answer::Rule).or(done.take());
+                    return;
+                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -189,7 +243,7 @@ impl App {
                     {
                         let text = job(name, 12.0, 480.0, p.muted);
                         if ui.add(Button::new(text)).clicked() {
-                            done = Some(Some(day));
+                            done = Some(Answer::Day(Some(day)));
                         }
                     }
                 });
@@ -203,26 +257,53 @@ impl App {
                 if let Some(f) = look.show(ui, &mut due.month, marks)
                     && f.response.clicked()
                 {
-                    done = Some(Some(f.day));
+                    done = Some(Answer::Day(Some(f.day)));
                 }
                 ui.horizontal(|ui| {
+                    let day = |d| date::format(&date::noon(d), "ddd, D MMM YYYY");
+                    let next = rule.as_ref().and_then(|r| r.next(due.day, due.day));
+                    let begins = typed.len() > 1 && "every ".starts_with(&typed);
+                    let begins = begins || typed.starts_with("every ");
                     let (text, color) = match picked {
-                        Some(day) => (date::format(&date::noon(day), "ddd, D MMM YYYY"), p.muted),
-                        None => ("This is not a day".to_owned(), p.red),
+                        _ if next.is_some() => {
+                            (next.map(|d| format!("Then on {}", day(d))), p.text)
+                        }
+                        // These are the words that a rule begins with.
+                        _ if begins => (Some("Such as every 2 weeks on friday".into()), p.muted),
+                        Some(d) => (Some(day(d)), p.muted),
+                        None => (Some("This is not a day".to_owned()), p.red),
                     };
+                    let text = text.unwrap_or_default();
                     ui.add_space(6.0);
                     ui.add(Label::new(job(&text, 11.5, 450.0, color)).selectable(false));
-                    if due.known.is_some() {
+                    if due.known.is_some() && typed.is_empty() {
                         let layout = egui::Layout::right_to_left(egui::Align::Center);
                         ui.with_layout(layout, |ui| {
                             let text = job("Remove", 11.5, 500.0, p.muted);
                             let button = Button::new(text).frame_when_inactive(false);
                             if ui.add(button).clicked() {
-                                done = Some(None);
+                                done = Some(Answer::Day(None));
                             }
                         });
                     }
                 });
+                ui.add_space(2.0);
+                let name = match &due.rule {
+                    Some(rule) => date::capital(rule),
+                    None => "Does not repeat".to_owned(),
+                };
+                let glyph = RichText::new(icon::ARROWS_CLOCKWISE).font(theme::icons(13.0));
+                let arrow = RichText::new(icon::CARET_RIGHT).font(theme::icons(11.0));
+                let button = Button::new((glyph, job(&name, 11.5, 450.0, p.muted)))
+                    .right_text(arrow.color(p.faint))
+                    .min_size(vec2(WIDTH, 24.0))
+                    .frame_when_inactive(false);
+                let r = ui.add(button);
+                r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name.as_str()));
+                if r.clicked() {
+                    due.rules = choices.iter().position(|c| *c == due.rule);
+                    self.focus_overlay = true;
+                }
             });
         });
         let rect = area.response.rect;
@@ -236,9 +317,13 @@ impl App {
             let at = i.pointer.interact_pos().filter(|p| !rect.contains(*p));
             at.is_some() && pressed.iter().any(|b| i.pointer.button_pressed(*b))
         });
-        if let Some(day) = done {
-            if let Some(change) = tasks::set_due(&due.text, day) {
-                self.change_line(&due.path, due.line.start, &due.text, vec![change]);
+        if let Some(answer) = done {
+            let changes = match answer {
+                Answer::Day(day) => tasks::set_due(&due.text, day).map(|c| vec![c]),
+                Answer::Rule(rule) => tasks::set_repeat(&due.text, rule.as_deref(), today),
+            };
+            if let Some(changes) = changes {
+                self.change_line(&due.path, due.line.start, &due.text, changes);
             }
             self.focus_editor = true;
         } else if known && outside {
@@ -247,4 +332,36 @@ impl App {
             self.due = Some(due);
         }
     }
+}
+
+/// A list of rules, each with the day after which a task would come back.
+fn rules(
+    ui: &mut Ui,
+    p: &Palette,
+    choices: &[Option<String>],
+    at: usize,
+    day: NaiveDate,
+) -> Option<Option<String>> {
+    let mut picked = None;
+    ui.spacing_mut().item_spacing.y = 1.0;
+    for (i, choice) in choices.iter().enumerate() {
+        let name = match choice {
+            Some(rule) => date::capital(rule),
+            None => "Does not repeat".to_owned(),
+        };
+        let next = choice.as_deref().and_then(Rule::read).and_then(|r| r.next(day, day));
+        let next = next.map(|d| date::short(d, day)).unwrap_or_default();
+        let color = if i == at { p.text } else { p.muted };
+        let button = Button::new(job(&name, 12.5, 460.0, color))
+            .right_text(job(&next, 11.5, 400.0, p.faint))
+            .min_size(vec2(WIDTH, 28.0))
+            .selected(i == at)
+            .frame_when_inactive(i == at);
+        let r = ui.add(button);
+        r.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, i == at, name.as_str()));
+        if r.clicked() {
+            picked = Some(choice.clone());
+        }
+    }
+    picked
 }

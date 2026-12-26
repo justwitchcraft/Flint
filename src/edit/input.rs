@@ -5,7 +5,7 @@ use super::doc::Doc;
 use super::ops::{self, Unit};
 use super::shown::Look;
 use super::table::{self, Step};
-use super::view::{Aim, Cx, Hit, Output, View, chars, spans};
+use super::view::{Aim, Asked, Cx, Hit, Output, View, chars, spans};
 use crate::buffer::{self, Change, Edit, Kind, Sel};
 use crate::md::Dest;
 use crate::render::Action;
@@ -213,9 +213,11 @@ impl View {
         }
         if !down && let Some(p) = self.press.take() {
             if let Some(l) = p.link {
-                if matches!(l.dest, Dest::Day(_)) && !m.command {
+                let rule = matches!(l.dest, Dest::Rule { .. });
+                if rule || matches!(l.dest, Dest::Day(_)) && !m.command {
                     let rect = l.rect.translate(origin.to_vec2());
-                    out.day = Some((cx.env.note.to_owned(), p.origin.start, rect));
+                    let (path, at) = (cx.env.note.to_owned(), p.origin.start);
+                    out.asked = Some(Asked { path, at, rect, rule });
                 } else {
                     out.actions.push(Action::Open { dest: l.dest, new_tab: m.command });
                 }
@@ -410,7 +412,8 @@ impl View {
                 return;
             }
             Key::Enter if ctrl => {
-                self.edit(cx.doc, now, ops::toggle_task);
+                let how = cx.env.ticking;
+                self.edit(cx.doc, now, |n, s| ops::toggle_task(n, s, how));
                 return;
             }
             Key::Enter if m.alt => {

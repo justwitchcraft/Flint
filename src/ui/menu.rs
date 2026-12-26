@@ -164,6 +164,7 @@ impl App {
                     self.act(open(false), ui.ctx());
                 }
             }
+            Dest::Rule { .. } => {}
             Dest::Url(url) => {
                 if entry(ui, icon::GLOBE, "Open in browser", "").clicked() {
                     self.act(open(false), ui.ctx());

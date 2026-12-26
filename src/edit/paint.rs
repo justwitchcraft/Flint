@@ -116,7 +116,7 @@ impl View {
         let now = cx.now;
         match click {
             Some(Click::Task(pos)) => {
-                let edit = ops::toggle_task(&cx.doc.note(), &[Sel::at(pos)]);
+                let edit = ops::toggle_task(&cx.doc.note(), &[Sel::at(pos)], cx.env.ticking);
                 self.toggled = (pos, now);
                 self.quiet(cx.doc, now, Edit { after: None, ..edit });
                 out.edited = true;

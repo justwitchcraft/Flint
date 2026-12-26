@@ -18,7 +18,7 @@ pub use {
     layout::{Env, brief, mix},
     paint::checkbox,
     shown::Look,
-    view::{Output, Place, View},
+    view::{Asked, Output, Place, View},
 };
 
 use blocks::Role;

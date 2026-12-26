@@ -5,11 +5,11 @@ use super::menu::entry;
 use super::{job, many};
 use crate::app::App;
 use crate::date;
-use crate::edit::{brief, checkbox, mix};
+use crate::edit::{Asked, brief, checkbox, mix};
 use crate::find::fold;
 use crate::moves::Text;
 use crate::render::Dest;
-use crate::tasks::{self, Changes, Group, Part, Task, When};
+use crate::tasks::{self, Changes, Group, Part, Said, Task};
 use crate::theme;
 use crate::vault::stem;
 use crate::workspace::To;
@@ -206,13 +206,11 @@ impl App {
     /// Writes a task into the note for new ones, which is created if it does not exist.
     pub fn add_task(&mut self, text: &str) -> bool {
         let today = Local::now().date_naive();
-        let (mut text, day) = tasks::with_words(text, today);
-        if text.is_empty() || !self.save_all() {
+        let said = Said::new(text, today);
+        if said.text.is_empty() || !self.save_all() {
             return false;
         }
-        if let Some(day) = day {
-            text = format!("{text} {}", tasks::stamp(When::Due, day));
-        }
+        let text = said.markdown();
         let path = self.inbox();
         let Some(vault) = &self.vault else { return false };
         let name = stem(&path);
@@ -238,8 +236,20 @@ impl App {
 
     /// Ticks a task in its note, or takes that back.
     fn tick_task(&mut self, t: &Task) {
-        self.change_task(t, |line| tasks::toggle(line, !t.done));
+        let how = self.ticking();
+        let mut next = None;
         self.tasks.just.insert((t.path.clone(), t.mark));
+        self.change_task(t, |line| {
+            let (changes, day) = tasks::toggle(line, !t.done, how)?;
+            next = day;
+            Some(changes)
+        });
+        // The one for the next time is somewhere else in the list.
+        if let Some(day) = next {
+            let name = date::short(day, how.today);
+            let text = if day > how.today + chrono::Days::new(1) { "on " } else { "" };
+            self.say(format!("Comes back {text}{name}"));
+        }
     }
 
     /// Sets the day of several tasks at once.
@@ -271,19 +281,20 @@ impl App {
     pub(super) fn tasks_page(&mut self, ui: &mut Ui, pane: usize) {
         let front = pane == self.focus;
         let page = ui.max_rect();
+        let pass = ui.ctx().cumulative_pass_nr();
+        let opened = self.tasks.pass + 1 < pass;
+        self.tasks.pass = pass;
         // The list shows what is in the files, so nothing may be waiting to be saved.
         let touched = front && ui.input(|i| !i.events.is_empty());
-        if touched && self.files.values().any(|f| f.dirty()) {
+        if (opened || touched) && self.files.values().any(|f| f.dirty()) {
             self.save_all();
         }
         self.find_tasks();
-        let pass = ui.ctx().cumulative_pass_nr();
-        if self.tasks.pass + 1 < pass {
+        if opened {
             self.tasks.just.clear();
             self.tasks.shown = None;
             self.tasks.choose(None);
         }
-        self.tasks.pass = pass;
         if front && self.focus_editor && self.tasks.focus_filter {
             self.focus_editor = false;
         }
@@ -321,8 +332,12 @@ impl App {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.inbox_menu(ui);
-                    if let Some(day) = tasks::with_words(&self.tasks.new, today).1 {
-                        let name = date::short(day, today);
+                    let said = Said::new(&self.tasks.new, today);
+                    if let Some(day) = said.day {
+                        let name = match &said.rule {
+                            Some(rule) => format!("{}, {rule}", date::short(day, today)),
+                            None => date::short(day, today),
+                        };
                         ui.add(Label::new(job(&name, 12.5, 500.0, p.accent)).selectable(false));
                         let glyph = egui::RichText::new(icon::CALENDAR_BLANK);
                         let glyph = glyph.font(theme::icons(14.0)).color(p.accent);
@@ -533,7 +548,10 @@ impl App {
                 let to = if beside { To::Side } else { to };
                 self.open_hit(&task.path, task.line.end..task.line.end, to);
             }
-            Click::Pick(rect) => self.pick_due(&task.path, task.mark, rect),
+            Click::Pick(rect) => {
+                let rule = std::mem::take(&mut self.ask_rule);
+                self.pick_due(&Asked { path: task.path, at: task.mark, rect, rule });
+            }
             Click::Set(day) => {
                 self.change_task(&task, |line| Some(vec![tasks::set_due(line, day)?]));
             }

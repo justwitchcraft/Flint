@@ -145,6 +145,12 @@ impl App {
                 }
             });
             ui.end_row();
+            ui.label("Finished tasks");
+            let mut dated = self.config.dated_tasks.unwrap_or(self.setup.dated_tasks);
+            if ui.checkbox(&mut dated, "Write down the day they were done").changed() {
+                self.config.dated_tasks = Some(dated);
+            }
+            ui.end_row();
             ui.label("Older versions");
             ui.checkbox(&mut self.config.history, "Keep them while notes change").on_hover_text(
                 "They are kept on this computer, outside of the vault.\n\

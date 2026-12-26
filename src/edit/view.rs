@@ -194,6 +194,17 @@ pub struct View {
     pub probe: (usize, Rect),
 }
 
+/// Something about a task that is to be changed.
+pub struct Asked {
+    pub path: PathBuf,
+    /// A position in its line.
+    pub at: usize,
+    /// Where it is on the screen.
+    pub rect: Rect,
+    /// This is about how often it comes back, not about its date.
+    pub rule: bool,
+}
+
 /// What happened in a frame.
 #[derive(Default)]
 pub struct Output {
@@ -206,8 +217,8 @@ pub struct Output {
     /// A link under the pointer.
     pub hover: Option<(Dest, Rect)>,
     pub image: Option<Arc<egui::ColorImage>>,
-    /// A date that was clicked: the note, a position in its line and the place on the screen.
-    pub day: Option<(PathBuf, usize, Rect)>,
+    /// A date or a rule that was clicked.
+    pub asked: Option<Asked>,
     /// Where something that is dragged over the text would go.
     pub landing: Option<(usize, Rect)>,
     /// The cursor was moved up from the first row, to whatever is above the text.

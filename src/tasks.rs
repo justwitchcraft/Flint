@@ -3,6 +3,7 @@
 
 use crate::date;
 use crate::md;
+use crate::repeat::Rule;
 use crate::vault::{Vault, stem};
 use chrono::NaiveDate;
 use std::ops::Range;
@@ -64,6 +65,7 @@ pub struct Stamp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sign {
     Rank(i8),
+    /// It comes back, but this is not followed by how often.
     Repeats,
 }
 
@@ -118,7 +120,7 @@ pub fn stamps(text: &str) -> Vec<Stamp> {
     out
 }
 
-/// Finds the other signs in a line.
+/// Finds the other signs in a line, except for the one of a rule.
 pub fn signs(text: &str) -> Vec<(Range<usize>, Sign)> {
     if !signed(text) {
         return Vec::new();
@@ -128,7 +130,8 @@ pub fn signs(text: &str) -> Vec<(Range<usize>, Sign)> {
         let sign = rank.or((c == REPEATS).then_some(Sign::Repeats))?;
         Some((i..i + c.len_utf8(), sign))
     };
-    text.char_indices().filter_map(known).collect()
+    let rule = rule(text).map_or(0..0, |r| r.0);
+    text.char_indices().filter(|c| !rule.contains(&c.0)).filter_map(known).collect()
 }
 
 /// A date the way it is written for a new task.
@@ -153,11 +156,7 @@ pub fn set_due(line: &str, day: Option<NaiveDate>) -> Option<(Range<usize>, Stri
     match (known, day) {
         (Some(s), Some(day)) if s.day == day => None,
         (Some(s), Some(day)) => Some((s.date, day.format("%Y-%m-%d").to_string())),
-        (Some(s), None) => {
-            // One of the spaces around it goes as well.
-            let before = line[..s.range.start].ends_with(' ');
-            Some((s.range.start - usize::from(before)..s.range.end, String::new()))
-        }
+        (Some(s), None) => Some((with_gap(line, &s.range), String::new())),
         (None, Some(day)) => {
             let at = end_of_text(line);
             // An empty task still has the space after its box.
@@ -168,6 +167,121 @@ pub fn set_due(line: &str, day: Option<NaiveDate>) -> Option<(Range<usize>, Stri
         }
         (None, None) => None,
     }
+}
+
+/// Finds how often the task in a line comes back: where that is written, together with the sign
+/// before it, and what it means.
+pub fn rule(line: &str) -> Option<(Range<usize>, Option<Rule>)> {
+    if let Some(at) = line.find(REPEATS) {
+        let from = at + REPEATS.len_utf8();
+        let rest = &line[from..];
+        let words = |c: char| c.is_alphanumeric() || " ,\u{fe0f}".contains(c);
+        let end = rest.find(|c| !words(c)).unwrap_or(rest.len());
+        let text = rest[..end].trim_end();
+        let words = text.trim_start_matches('\u{fe0f}').trim();
+        return (!words.is_empty()).then(|| (at..from + text.len(), Rule::read(words)));
+    }
+    let field = "repeat::";
+    let at = line.find(field)?;
+    let open = line[..at].trim_end().len().checked_sub(1)?;
+    let close = match line.as_bytes()[open] {
+        b'[' => ']',
+        b'(' => ')',
+        _ => return None,
+    };
+    let from = at + field.len();
+    let end = from + line[from..].find(close)?;
+    Some((open..end + 1, Rule::read(&line[from..end])))
+}
+
+/// The date that a rule counts from. The other dates stay as far from this one as they are.
+pub fn reference(line: &str) -> Option<NaiveDate> {
+    let dates = stamps(line);
+    let find = |when| dates.iter().find(|s| s.when == when).map(|s| s.day);
+    find(When::Due).or(find(When::Planned)).or(find(When::Start))
+}
+
+/// How often the task in a line comes back, in the words it was written in.
+pub fn rule_text(line: &str) -> Option<&str> {
+    let (range, _) = rule(line)?;
+    let text = &line[range];
+    let text = text.split_once("::").map_or(text, |t| t.1);
+    Some(text.trim_matches(|c: char| !c.is_alphanumeric()))
+}
+
+/// Sets how often a task comes back, or makes it a task for one time.
+pub fn set_rule(line: &str, new: Option<&str>) -> Option<(Range<usize>, String)> {
+    let known = rule(line).map(|r| r.0);
+    match (known, new) {
+        (Some(r), Some(new)) if line[r.clone()].starts_with(REPEATS) => {
+            Some((r, format!("{REPEATS} {new}")))
+        }
+        (Some(r), Some(new)) => Some((r, format!("[repeat:: {new}]"))),
+        (Some(r), None) => Some((with_gap(line, &r), String::new())),
+        (None, Some(new)) => {
+            // The dates come after it.
+            let at = stamps(line).first().map_or(end_of_text(line), |s| s.range.start);
+            let gap = if line[..at].ends_with(' ') { "" } else { " " };
+            let after = if at < line.trim_end().len() && gap.is_empty() { " " } else { "" };
+            Some((at..at, format!("{gap}{REPEATS} {new}{after}")))
+        }
+        (None, None) => None,
+    }
+}
+
+/// Sets how often a task comes back. If it has no date yet, it also gets the first one.
+pub fn set_repeat(line: &str, new: Option<&str>, today: NaiveDate) -> Option<Changes> {
+    let (range, mut text) = set_rule(line, new)?;
+    let first = new.and_then(Rule::read).and_then(|r| r.first(today));
+    let due = first.filter(|_| reference(line).is_none()).and_then(|d| set_due(line, Some(d)));
+    let Some((at, date)) = due else { return Some(vec![(range, text)]) };
+    // The date comes after the rule.
+    if at.start == range.end {
+        text += &date;
+        return Some(vec![(range, text)]);
+    }
+    Some(vec![(range, text), (at, date)])
+}
+
+/// The line for the next time, if this task comes back, and when that is.
+fn again(line: &str, today: NaiveDate) -> Option<(String, Option<NaiveDate>)> {
+    let rule = rule(line)?.1?;
+    let (mark, was) = md::task_mark(line)?;
+    let old = reference(line);
+    let next = match old {
+        Some(_) if rule.when_done => Some(rule.next(today, today)?),
+        Some(old) => Some(rule.next(old, today)?),
+        None => None,
+    };
+    let mut out = line.to_owned();
+    for s in stamps(line).iter().rev() {
+        match (s.when, old.zip(next)) {
+            (When::Due | When::Planned | When::Start, Some((old, next))) => {
+                let day = s.day.checked_add_signed(next - old)?;
+                out.replace_range(s.date.clone(), &day.format("%Y-%m-%d").to_string());
+            }
+            (When::Done | When::Dropped, _) => out.replace_range(with_gap(line, &s.range), ""),
+            _ => {}
+        }
+    }
+    // Two blocks cannot have the same name.
+    let end = end_of_text(&out);
+    out.truncate(end);
+    out.replace_range(mark..mark + was.len_utf8(), " ");
+    Some((out, next))
+}
+
+/// The range of something in a line together with the space before it.
+fn with_gap(line: &str, range: &Range<usize>) -> Range<usize> {
+    range.start - usize::from(line[..range.start].ends_with(' '))..range.end
+}
+
+/// What ticking a task changes.
+#[derive(Clone, Copy, Debug)]
+pub struct Ticking {
+    pub today: NaiveDate,
+    /// The day is written into tasks that are done.
+    pub dated: bool,
 }
 
 /// Changes to a line: what to replace in it, from its start to its end.
@@ -182,11 +296,32 @@ pub fn apply(text: &str, changes: &Changes) -> String {
     out
 }
 
-/// Ticks the task in a line, or takes that back.
-pub fn toggle(line: &str, done: bool) -> Option<Changes> {
+/// Ticks the task in a line, or takes that back. A task that comes back gets a line for the next
+/// time above the old one. Also returns the day of that.
+pub fn toggle(line: &str, done: bool, how: Ticking) -> Option<(Changes, Option<NaiveDate>)> {
     let (at, mark) = md::task_mark(line)?;
-    let mark = at..at + mark.len_utf8();
-    Some(vec![(mark, if done { "x" } else { " " }.to_owned())])
+    let mut changes = vec![(at..at + mark.len_utf8(), if done { "x" } else { " " }.to_owned())];
+    let mut next = None;
+    if done && let Some((line, day)) = again(line, how.today) {
+        changes.insert(0, (0..0, line + "\n"));
+        next = day;
+    }
+    let old = stamps(line).into_iter().filter(|s| matches!(s.when, When::Done | When::Dropped));
+    let mut old: Changes = old.map(|s| (with_gap(line, &s.range), String::new())).collect();
+    changes.append(&mut old);
+    if done && how.dated {
+        let at = end_of_text(line);
+        let text = match line.contains(":: ") {
+            true => format!(" [completion:: {}]", how.today.format("%Y-%m-%d")),
+            false => format!(" {}", stamp(When::Done, how.today)),
+        };
+        // Another date may have been removed from the same place.
+        match changes.last_mut().filter(|c| c.0.end == at && c.0.start > 0) {
+            Some(last) if last.1.is_empty() => last.1 = text,
+            _ => changes.push((at..at, text)),
+        }
+    }
+    Some((changes, next))
 }
 
 /// A task in one of the notes.
@@ -260,8 +395,8 @@ impl Task {
         let mut body = line[from..].to_owned();
         let dates = stamps(&body);
         for s in dates.iter().rev() {
-            let before = body[..s.range.start].ends_with(' ');
-            body.replace_range(s.range.start - usize::from(before)..s.range.end, "");
+            let range = with_gap(&body, &s.range);
+            body.replace_range(range, "");
         }
         let body = body[..end_of_text(&body)].trim();
         // Boxes without a text are only prepared, for example by a template.
@@ -416,22 +551,62 @@ pub fn groups(
     out
 }
 
-/// Turns the words after an at sign into a day, as in `Call Ann @next friday`.
-pub fn with_words(text: &str, today: NaiveDate) -> (String, Option<NaiveDate>) {
-    let free = |i: usize| text[..i].chars().next_back().is_none_or(char::is_whitespace);
-    for (at, _) in text.rmatch_indices('@').filter(|(i, _)| free(*i)) {
-        let rest = &text[at + 1..];
-        let spaces = rest.match_indices(' ').map(|s| s.0).chain([rest.len()]);
-        // More words can mean another day, such as `2 weeks`, so the longest match counts.
-        let ends: Vec<usize> = spaces.take(4).collect();
-        for end in ends.into_iter().rev() {
-            if let Some(day) = date::understand(&rest[..end], today) {
-                let text = format!("{}{}", text[..at].trim_end(), rest[end..].trim_end());
-                return (text.trim().to_owned(), Some(day));
+/// A task the way somebody would say it, such as `Call Ann @next friday`.
+#[derive(Debug, Default, PartialEq)]
+pub struct Said {
+    pub text: String,
+    pub day: Option<NaiveDate>,
+    pub rule: Option<String>,
+}
+
+impl Said {
+    /// Takes days and rules after an at sign out of a text.
+    pub fn new(text: &str, today: NaiveDate) -> Self {
+        let mut out = Self { text: text.trim().to_owned(), ..Default::default() };
+        let mut before = out.text.len();
+        while let Some(at) = out.text[..before].rfind('@') {
+            before = at;
+            if out.text[..at].chars().next_back().is_some_and(|c| !c.is_whitespace()) {
+                continue;
+            }
+            let rest = &out.text[at + 1..];
+            let spaces = rest.match_indices(' ').map(|s| s.0).chain([rest.len()]);
+            // More words can mean something else, such as `2 weeks`, so the longest match counts.
+            let ends: Vec<usize> = spaces.take(10).collect();
+            for end in ends.into_iter().rev() {
+                let words = &rest[..end];
+                if out.rule.is_none() && Rule::read(words).is_some() {
+                    out.rule = Some(words.to_lowercase());
+                } else if out.day.is_none()
+                    && let Some(day) = date::understand(words, today)
+                {
+                    out.day = Some(day);
+                } else {
+                    continue;
+                }
+                let text = format!("{}{}", out.text[..at].trim_end(), &rest[end..]);
+                out.text = text.trim().to_owned();
+                before = before.min(out.text.len());
+                break;
             }
         }
+        // Something that comes back has to begin on some day.
+        let rule = out.rule.as_deref().and_then(Rule::read);
+        out.day = out.day.or_else(|| rule?.first(today));
+        out
     }
-    (text.trim().to_owned(), None)
+
+    /// The text for a note.
+    pub fn markdown(&self) -> String {
+        let mut out = self.text.clone();
+        if let Some(rule) = &self.rule {
+            out += &format!(" {REPEATS} {rule}");
+        }
+        if let Some(day) = self.day {
+            out += &format!(" {}", stamp(When::Due, day));
+        }
+        out
+    }
 }
 
 /// Adds a task to a note: to the last list of tasks, or at the end if there is none.
@@ -499,11 +674,79 @@ mod tests {
         );
         assert!(found.iter().all(|s| iso(&text[s.date.clone()]) == Some(s.day)));
         let signs: Vec<_> = signs(text).into_iter().map(|s| s.1).collect();
-        assert_eq!(signs, [Sign::Rank(2), Sign::Repeats]);
+        assert_eq!(signs, [Sign::Rank(2)]);
         for none in ["2026-12-24", "\u{1f4c5} 2026-13-24", "\u{1f4c5} 2026-12-245", "[due:: soon]"]
         {
             assert_eq!(stamps(none), [], "{none}");
         }
+    }
+
+    #[test]
+    fn tasks_that_repeat_come_back() {
+        let how = |dated| Ticking { today: day(12, 26), dated };
+        let tick = |line: &str, done: bool, dated: bool| {
+            let (changes, next) = toggle(line, done, how(dated)).unwrap();
+            assert!(changes.is_sorted_by_key(|c| c.0.start), "{changes:?}");
+            (apply(line, &changes), next)
+        };
+        let line = "  - [ ] Pay \u{1f501} every month \u{23f3} 2026-12-20 \u{1f4c5} 2026-12-24 ^id";
+        let next = "  - [ ] Pay \u{1f501} every month \u{23f3} 2027-01-20 \u{1f4c5} 2027-01-24";
+        let old = line.replace("[ ]", "[x]").replace(" ^id", " \u{2705} 2026-12-26 ^id");
+        assert_eq!(
+            tick(line, true, true),
+            (format!("{next}\n{old}"), NaiveDate::from_ymd_opt(2027, 1, 24))
+        );
+        // It counts from today if the rule says so, and works in the notation of Dataview.
+        assert_eq!(
+            tick("- [ ] a [repeat:: every week when done] [due:: 2026-12-01]", true, true).0,
+            "- [ ] a [repeat:: every week when done] [due:: 2027-01-02]\n\
+             - [x] a [repeat:: every week when done] [due:: 2026-12-01] [completion:: 2026-12-26]"
+        );
+        assert_eq!(
+            tick("- [ ] a \u{1f501} every day", true, false).0,
+            "- [ ] a \u{1f501} every day\n- [x] a \u{1f501} every day"
+        );
+        // Rules that make no sense are left alone.
+        let odd = "- [ ] a \u{1f501} every moon \u{1f4c5} 2026-12-24";
+        assert_eq!(tick(odd, true, false).0, odd.replace("[ ]", "[x]"));
+        assert_eq!((signs(line), rule(odd).unwrap().1), (Vec::new(), None));
+        assert_eq!(signs("- [ ] a \u{1f501}")[0].1, Sign::Repeats);
+        // The day it was done goes when it is open again.
+        assert_eq!(tick("- [x] a \u{2705} 2026-12-01", false, true).0, "- [ ] a");
+        assert_eq!(
+            tick("- [-] a \u{274c} 2026-12-01", true, true).0,
+            "- [x] a \u{2705} 2026-12-26"
+        );
+        assert!(toggle("text", true, how(true)).is_none());
+    }
+
+    #[test]
+    fn rules_are_set_and_removed() {
+        let set = |line: &str, new: Option<&str>| {
+            set_rule(line, new).map(|change| apply(line, &vec![change]))
+        };
+        let plain = "- [ ] a \u{1f4c5} 2026-12-24 ^id";
+        let weekly = "- [ ] a \u{1f501} every week \u{1f4c5} 2026-12-24 ^id";
+        assert_eq!(set(plain, Some("every week")).unwrap(), weekly);
+        assert_eq!(set(weekly, None).unwrap(), plain);
+        assert_eq!(set(weekly, Some("every day")).unwrap(), weekly.replace("week", "day"));
+        assert_eq!(
+            set("- [ ] a ^id", Some("every day")).unwrap(),
+            "- [ ] a \u{1f501} every day ^id"
+        );
+        assert_eq!(set(plain, None), None);
+        let today = day(12, 26);
+        let begin =
+            |line: &str| apply(line, &set_repeat(line, Some("every friday"), today).unwrap());
+        let both = "- [ ] a \u{1f501} every friday \u{1f4c5} 2027-01-01";
+        assert_eq!(begin("- [ ] a"), both);
+        assert_eq!(begin("- [ ] a \u{1f501} every day"), both);
+        assert_eq!(begin("- [ ] a ^id"), format!("{both} ^id"));
+        assert_eq!(begin(plain), weekly.replace("week", "friday"), "the date stays as it is");
+        let field = "- [ ] a [repeat:: every week]";
+        assert_eq!(set(field, Some("every day")).unwrap(), "- [ ] a [repeat:: every day]");
+        assert_eq!(rule_text(field), Some("every week"));
+        assert_eq!(rule_text(weekly), Some("every week"));
     }
 
     #[test]
@@ -562,11 +805,19 @@ mod tests {
 
     #[test]
     fn new_tasks_find_their_place() {
-        let today = day(12, 26);
-        let read = |s: &str| with_words(s, today);
-        assert_eq!(read("Call Ann @tomorrow"), ("Call Ann".into(), Some(day(12, 27))));
-        assert_eq!(read("Call @in 2 days about it"), ("Call about it".into(), Some(day(12, 28))));
-        assert_eq!(read("Write to @ann or a@b"), ("Write to @ann or a@b".into(), None));
+        let read = |s: &str| Said::new(s, day(12, 26)).markdown();
+        assert_eq!(read("Call Ann @tomorrow"), "Call Ann \u{1f4c5} 2026-12-27");
+        assert_eq!(read("Call @in 2 days about it"), "Call about it \u{1f4c5} 2026-12-28");
+        assert_eq!(read(" Write to @ann or a@b "), "Write to @ann or a@b");
+        assert_eq!(
+            read("Water @every 2 weeks on Friday the ficus"),
+            "Water the ficus \u{1f501} every 2 weeks on friday \u{1f4c5} 2027-01-08"
+        );
+        assert_eq!(
+            read("Pay @every month @5 jan"),
+            "Pay \u{1f501} every month \u{1f4c5} 2027-01-05"
+        );
+        assert_eq!(read("@today"), " \u{1f4c5} 2026-12-26");
         for (note, want) in [
             ("", "- [ ] new\n"),
             ("Text\n\n", "Text\n\n- [ ] new\n"),

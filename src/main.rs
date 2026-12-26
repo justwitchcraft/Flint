@@ -20,6 +20,7 @@ mod moves;
 mod names;
 mod obsidian;
 mod render;
+mod repeat;
 mod search;
 mod system;
 mod tasks;

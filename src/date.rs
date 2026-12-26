@@ -252,6 +252,12 @@ pub fn long(day: NaiveDate) -> String {
     format(&noon(day), "dddd, D MMMM YYYY")
 }
 
+/// Starts a text with a capital letter.
+pub fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
+}
+
 /// A day in a few letters, by its name if it is near.
 pub fn short(day: NaiveDate, today: NaiveDate) -> String {
     let at = noon(day);

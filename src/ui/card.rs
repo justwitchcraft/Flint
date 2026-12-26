@@ -114,6 +114,18 @@ fn words(vault: &Vault, dest: &Dest, from: &Path) -> (&'static str, String, Stri
             let distance = date::distance(*day, Local::now().date_naive()).unwrap_or_default();
             (icon::CALENDAR_BLANK, date::long(*day), distance)
         }
+        Dest::Rule { next: None, .. } => (
+            icon::WARNING_CIRCLE,
+            "It is not clear when this comes back".to_owned(),
+            "Try something like every 2 weeks on friday".to_owned(),
+        ),
+        Dest::Rule { text, next: Some(next) } => {
+            let next = match date::distance(*next, Local::now().date_naive()) {
+                Some(far) => format!("Then on {} ({})", date::long(*next), far.to_lowercase()),
+                None => format!("Then on {}", date::long(*next)),
+            };
+            (icon::ARROWS_CLOCKWISE, date::capital(text), next)
+        }
         Dest::Note { target, .. } => match vault.resolve_file(target, from) {
             Some(file) => {
                 let (glyph, mut detail) = file_kind(target);
@@ -234,9 +246,8 @@ impl App {
         let mut out = Output::default();
         if self.draw_card(ctx, &mut card, &mut out) {
             let pane = card.link.pane;
-            if let Some((path, at, rect)) = out.day {
-                self.pick_due(&path, at, rect);
-                return;
+            if let Some(asked) = out.asked {
+                return self.pick_due(&asked);
             }
             if out.actions.is_empty() {
                 self.cards.open = Some(card);
@@ -251,6 +262,7 @@ impl App {
 
     /// Returns false when there is nothing to show any more.
     fn draw_card(&mut self, ctx: &Context, card: &mut Card, out: &mut Output) -> bool {
+        let ticking = self.ticking();
         let Some(vault) = &self.vault else { return false };
         if let What::Note(inner) = &mut card.what
             && !inner.refresh(vault, self.now)
@@ -312,7 +324,7 @@ impl App {
                             look: Look::Read,
                             revision: vault.names,
                             depth: 0,
-                            today: Local::now().date_naive(),
+                            ticking,
                         };
                         let at = ui.cursor().min;
                         let area = Rect::from_min_size(

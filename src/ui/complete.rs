@@ -7,13 +7,15 @@ use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Turn};
 use crate::edit::{Doc, Look, headings, mix, table};
 use crate::fit::{GUESS, Query};
-use crate::tasks::{self, When};
+use crate::repeat::{COMMON, Rule};
+use crate::tasks::{self, Said, When};
 use crate::vault::{Note, Vault};
 use chrono::{Days, Local, NaiveDate};
 use eframe::egui::{
     self, Align2, Event, FontId, Frame, Key, Modifiers, Rect, ScrollArea, Ui, vec2,
 };
 use egui_phosphor::regular as icon;
+use std::ops::Range;
 use std::path::Path;
 
 const ROWS: usize = 9;
@@ -45,6 +47,8 @@ enum Put {
     /// A block and where in it the cursor goes.
     Block(String, usize),
     Run(Cmd),
+    /// Makes the task come back by this rule.
+    Repeat(String),
 }
 
 #[derive(Clone, Debug)]
@@ -102,7 +106,9 @@ fn typing(doc: &Doc, at: usize) -> Option<(Kind, usize, &str)> {
     if let Some(i) = before.rfind('@').filter(|i| free(*i) || l.start + i == l.content) {
         let typed = &before[i + 1..];
         let fits = |c: char| c.is_alphanumeric() || " .,-".contains(c);
-        if typed.len() < 24 && !typed.starts_with(' ') && typed.chars().all(fits) {
+        // Rules such as `every 2 weeks on friday` are longer than the words for a day.
+        let room = if typed.starts_with("ev") { 48 } else { 24 };
+        if typed.len() < room && !typed.starts_with(' ') && typed.chars().all(fits) {
             let task = matches!(l.role, Role::Item(m) if m.task.is_some());
             return Some((Kind::Day { task }, l.start + i + 1, typed));
         }
@@ -146,6 +152,7 @@ fn blocks() -> Vec<(Item, &'static str)> {
         (item(icon::IMAGE, "Picture or file", Put::Run(Cmd::Attach)), "image attachment pdf"),
         (item(icon::FUNCTION, "Math block", Put::Block("$$\n\n$$".into(), 3)), "latex formula"),
         (item(icon::CALENDAR_CHECK, "Due date", Put::Run(Cmd::Due)), "deadline task"),
+        (item(icon::ARROWS_CLOCKWISE, "Repeat", Put::Run(Cmd::Repeat)), "recurring task every"),
         (item(icon::CALENDAR_BLANK, "Today's date", Put::Text(date)), "now"),
         (item(icon::CLOCK, "Current time", Put::Text(time)), "now"),
         (item(icon::FILE_DASHED, "Template", Put::Run(Cmd::Template)), "insert"),
@@ -260,6 +267,22 @@ fn suggest(
         }
         Kind::Day { task } => {
             let today = Local::now().date_naive();
+            if *task && typed.to_lowercase().starts_with("ev") {
+                let own = typed.trim().to_lowercase();
+                let more = COMMON.iter().filter(|c| c.starts_with(&own) && **c != own);
+                let own = Rule::read(&own).map(|_| own.as_str());
+                for (k, words) in own.into_iter().chain(more.copied()).enumerate() {
+                    let said = Said::new(&format!("@{words}"), today);
+                    let detail = said.day.map(|d| date::format(&date::noon(d), "[from] ddd D MMM"));
+                    let item = Item {
+                        icon: icon::ARROWS_CLOCKWISE,
+                        label: date::capital(words),
+                        detail: detail.unwrap_or_default(),
+                        put: Put::Repeat(words.to_owned()),
+                    };
+                    found.push((k, item));
+                }
+            }
             for (k, (label, day)) in days(typed, today).into_iter().enumerate() {
                 let detail = date::format(&date::noon(day), "ddd D MMM YYYY");
                 let due = Put::Text(tasks::stamp(When::Due, day));
@@ -404,6 +427,18 @@ impl App {
             Put::Run(cmd) => {
                 self.edit(|_, s| Edit::new(vec![clear(s)]));
                 self.run(cmd, ctx);
+            }
+            Put::Repeat(rule) => {
+                self.edit(|_, s| Edit::new(vec![clear(s)]));
+                self.edit(|n, s| {
+                    let line = n.model.lines[n.model.line_of(s[0].head)].range();
+                    let today = Local::now().date_naive();
+                    let changes = tasks::set_repeat(n.src(line.clone()), Some(&rule), today);
+                    let at = |r: Range<usize>| line.start + r.start..line.start + r.end;
+                    let changes = changes.into_iter().flatten();
+                    let changes = changes.map(|(r, new)| Change::replace(at(r), new));
+                    Edit::new(changes.collect()).kind(How::Follow)
+                });
             }
         }
     }

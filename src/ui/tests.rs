@@ -2,7 +2,7 @@
 
 use crate::app::{App, Cmd, Overlay, Side};
 use crate::config::{Config, Paths};
-use crate::edit::Look;
+use crate::edit::{Asked, Look};
 use crate::render::{Action, Dest};
 use crate::workspace::{Page, To};
 use eframe::egui::accesskit::Role;
@@ -1261,7 +1261,8 @@ fn tasks_get_due_dates() {
     assert_eq!(first(&mut h), format!("- [ ] call \u{1f4c5} {}", day(8)));
     // The date in a note that is not open is changed in its file.
     let place = eframe::egui::Rect::from_min_size(pos2(500.0, 300.0), vec2(60.0, 20.0));
-    h.state_mut().pick_due(Path::new("B.md"), 3, place);
+    let path = PathBuf::from("B.md");
+    h.state_mut().pick_due(&Asked { path, at: 3, rect: place, rule: false });
     h.run_steps(3);
     typed(&mut h, "tomorrow");
     key(&mut h, Modifiers::NONE, Key::Enter);
@@ -1278,6 +1279,75 @@ fn tasks_get_due_dates() {
         h.state().day_of(Path::new("Daily/2031-01-05.md")),
         NaiveDate::from_ymd_opt(2031, 1, 5)
     );
+}
+
+#[test]
+fn tasks_come_back_after_they_are_done() {
+    use chrono::{Days, Local, Months};
+    let today = Local::now().date_naive();
+    let date = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+    let line = |rule: &str, day, done: bool| {
+        let mark = if done { "x" } else { " " };
+        format!("- [{mark}] water \u{1f501} {rule} \u{1f4c5} {}", date(day))
+    };
+    let (d, mut h) = harness("repeat", &[("A.md", "- [ ] water")], Look::Live);
+    let end = |h: &mut Ui, at: usize| {
+        h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(at)];
+    };
+    end(&mut h, 11);
+    typed(&mut h, " @every 3 d");
+    assert!(h.state().complete.labels().is_empty(), "this is not a rule yet");
+    typed(&mut h, "ays");
+    assert_eq!(h.state().complete.labels(), ["Every 3 days"]);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    let first = line("every 3 days", today, false);
+    assert_eq!(text(&mut h).trim_end(), first);
+    // The next one comes above the old one, and both go away again in one step.
+    key(&mut h, CTRL, Key::L);
+    let later = today + Days::new(3);
+    let both =
+        format!("{}\n{}", line("every 3 days", later, false), line("every 3 days", today, true));
+    assert_eq!(text(&mut h).trim_end(), both);
+    key(&mut h, CTRL, Key::Z);
+    assert_eq!(text(&mut h).trim_end(), first);
+    // A command offers other rules, and so does a click on the one that is there.
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Repeat, &ctx);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Every month").click();
+    h.run_steps(3);
+    assert_eq!(text(&mut h).trim_end(), line("every month", today, false));
+    end(&mut h, 2);
+    h.run_steps(3);
+    let place = spot(&mut h, 12);
+    click(&mut h, place, PointerButton::Primary, 1);
+    h.run_steps(3);
+    key(&mut h, Modifiers::NONE, Key::ArrowUp);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(text(&mut h).trim_end(), line("every 2 weeks", today, false));
+    // Rules can be typed next to the calendar, too.
+    key(&mut h, Modifiers::ALT, Key::D);
+    h.run_steps(3);
+    typed(&mut h, "every month on the last");
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(text(&mut h).trim_end(), line("every month on the last", today, false));
+    // The page with all tasks keeps the old one in its place, and the day can be written down.
+    h.state_mut().config.dated_tasks = Some(true);
+    h.state_mut().run(Cmd::Tasks, &ctx);
+    h.run_steps(3);
+    let label = "water \u{1f501} every month on the last";
+    assert_eq!(h.query_all_by_role_and_label(Role::ListItem, label).count(), 1);
+    h.get_by_role_and_label(Role::CheckBox, label).click();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_role_and_label(Role::ListItem, label).count(), 2);
+    let month = today - Days::new(chrono::Datelike::day0(&today).into());
+    let last = |n: u32| month + Months::new(n) - Days::new(1);
+    let next = if last(1) > today { last(1) } else { last(2) };
+    let old = line("every month on the last", today, true);
+    let both =
+        format!("{}\n{old} \u{2705} {}", line("every month on the last", next, false), date(today));
+    assert_eq!(read(&d, "A.md").trim_end(), both);
 }
 
 #[test]
@@ -1581,6 +1651,9 @@ fn every_view_draws() {
     let place = spot(&mut h, 19);
     click(&mut h, place, PointerButton::Primary, 1);
     shot(&mut h, "due");
+    h.get_by_role_and_label(Role::Button, "Does not repeat").click();
+    h.run_steps(4);
+    shot(&mut h, "repeat");
     key(&mut h, Modifiers::NONE, Key::Escape);
     let log = "Notes from the garden\n\n- [ ] Sharpen the tools\n- [ ] Bring back the ladder\n\
          - [ ] Write to [[Seeds|the seed shop]] about the *late* order of beans, peas and the \

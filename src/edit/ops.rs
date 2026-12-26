@@ -5,6 +5,7 @@ use super::inline::{self, Elem, Kind as Inline};
 use super::table;
 use crate::buffer::{self, Change, Edit, Kind, Sel};
 use crate::md;
+use crate::tasks::{self, Ticking};
 use std::ops::Range;
 
 pub struct Note<'a> {
@@ -118,7 +119,7 @@ impl<'a> Note<'a> {
         (i, &self.model.lines[i])
     }
 
-    fn src(&self, r: Range<usize>) -> &'a str {
+    pub fn src(&self, r: Range<usize>) -> &'a str {
         &self.text[r]
     }
 
@@ -851,24 +852,26 @@ pub fn turn(n: &Note, sels: &[Sel], into: Turn) -> Edit {
 }
 
 /// Checks and unchecks tasks. Other lines become tasks.
-pub fn toggle_task(n: &Note, sels: &[Sel]) -> Edit {
+pub fn toggle_task(n: &Note, sels: &[Sel], how: Ticking) -> Edit {
     let mut lines: Vec<usize> = sels.iter().flat_map(|s| n.lines(*s)).collect();
     lines.dedup();
     let tasks: Vec<_> = lines
         .iter()
         .filter_map(|i| match n.model.lines[*i].role {
-            Role::Item(m) => m.task.map(|(p, c)| (n.model.lines[*i].start + p as usize, c)),
+            Role::Item(m) => m.task.map(|(_, c)| (n.model.lines[*i].range(), c != ' ')),
             _ => None,
         })
         .collect();
     if tasks.is_empty() {
         return turn(n, sels, Turn::Task);
     }
-    let check = tasks.iter().any(|(_, c)| *c == ' ');
-    let mark = if check { "x" } else { " " };
-    let changes = tasks.iter().map(|(p, c)| Change::replace(*p..*p + c.len_utf8(), mark)).collect();
-    // The box is left of the cursor, but a cursor inside it must not move out.
-    Edit::new(changes)
+    let check = tasks.iter().any(|t| !t.1);
+    let changes = tasks.into_iter().filter(|t| t.1 != check).filter_map(|(line, _)| {
+        let (changes, _) = tasks::toggle(n.src(line.clone()), check, how)?;
+        let at = move |r: Range<usize>| line.start + r.start..line.start + r.end;
+        Some(changes.into_iter().map(move |(r, new)| Change::replace(at(r), new)))
+    });
+    Edit::new(changes.flatten().collect())
 }
 
 /// Lines that move together with a selection.
@@ -1099,6 +1102,8 @@ mod tests {
     use super::*;
     use crate::buffer::Buffer;
 
+    const HOW: Ticking = Ticking { today: chrono::NaiveDate::MIN, dated: false };
+
     /// Reads a note where `¦` marks cursors and `«»` selections.
     fn read(s: &str) -> (Buffer, Vec<Sel>) {
         let (mut text, mut sels, mut from) = (String::new(), Vec::new(), None);
@@ -1300,7 +1305,7 @@ mod tests {
         assert_eq!(to("«a\nb»", Turn::Quote), "> «a\n> b»");
         assert_eq!(to("> «a\n> b»", Turn::Quote), "«a\nb»");
         assert_eq!(to("¦", Turn::Task), "- [ ] ¦");
-        let task = |s: &str| run(s, |n, s| Some(toggle_task(n, s)));
+        let task = |s: &str| run(s, |n, s| Some(toggle_task(n, s, HOW)));
         assert_eq!(task("- [ ] a¦"), "- [x] a¦");
         assert_eq!(task("- [x] a¦"), "- [ ] a¦");
         assert_eq!(task("«- [x] a\n- [ ] b»"), "«- [x] a\n- [x] b»");

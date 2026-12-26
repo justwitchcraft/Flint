@@ -35,6 +35,8 @@ pub struct Config {
     pub sunday: Option<bool>,
     /// Lists tasks under their notes instead of by date.
     pub tasks_by_note: bool,
+    /// Writes the day into tasks that are done. `None` does what the Tasks plugin would do.
+    pub dated_tasks: Option<bool>,
     /// The note that new tasks go to. If this is empty, it is the one for today.
     pub inbox: String,
     /// Folders in the vault. Empty ones follow Obsidian or a default.
@@ -70,6 +72,7 @@ impl Default for Config {
             calendar: false,
             sunday: None,
             tasks_by_note: false,
+            dated_tasks: None,
             inbox: String::new(),
             daily_notes: String::new(),
             templates: String::new(),

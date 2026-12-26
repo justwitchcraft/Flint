@@ -35,6 +35,12 @@ pub enum Kind {
         day: NaiveDate,
         tone: Style,
     },
+    /// How often a task comes back, starting from the date it has now. Without a next time the
+    /// rule makes no sense.
+    Rule {
+        text: String,
+        next: Option<NaiveDate>,
+    },
     Sign(Sign),
     Footnote(String),
     /// A backslash and the symbol after it.
@@ -70,6 +76,7 @@ impl Elem {
             Kind::Url(u) => Some(Dest::Url(u.clone())),
             Kind::Tag(t) => Some(Dest::Tag(t.clone())),
             Kind::Day { day, .. } => Some(Dest::Day(*day)),
+            Kind::Rule { text, next } => Some(Dest::Rule { text: text.clone(), next: *next }),
             Kind::Footnote(name) => {
                 Some(Dest::Note { target: String::new(), heading: Some(format!("[^{name}]")) })
             }
@@ -374,6 +381,13 @@ fn dates(text: &str, plain: &[(Range<usize>, bool)], out: &mut Vec<Elem>) {
         out.retain(|e| !(s.range.start <= e.range.start && e.range.end <= s.range.end));
         let kind = Kind::Day { when: s.when, day: s.day, tone: 0 };
         out.push(Elem::new(kind, s.range.clone(), s.range));
+    }
+    if let Some((range, rule)) = tasks::rule(text).filter(|r| free(r.0.start)) {
+        out.retain(|e| !(range.start <= e.range.start && e.range.end <= range.end));
+        let start = tasks::reference(text);
+        let next = rule.and_then(|r| r.next(start.unwrap_or_default(), start.unwrap_or_default()));
+        let words = tasks::rule_text(text).unwrap_or_default().to_owned();
+        out.push(Elem::new(Kind::Rule { text: words, next }, range.clone(), range));
     }
     for (r, sign) in tasks::signs(text).into_iter().filter(|s| free(s.0.start)) {
         out.push(Elem::new(Kind::Sign(sign), r.clone(), r));
