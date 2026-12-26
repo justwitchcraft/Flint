@@ -2789,6 +2789,7 @@ fn pictures_for_the_readme() {
     let ctx = h.ctx.clone();
     let window = h.input_mut().viewports.get_mut(&eframe::egui::ViewportId::ROOT).unwrap();
     window.native_pixels_per_point = Some(1.5);
+    h.set_render_cursor(false);
     let picture = |h: &mut Ui, name: &str| {
         settle(h);
         h.run_steps(60);
