@@ -81,6 +81,7 @@
 - Properties are shown as what they are: boxes for `true` and `false`, days that open a calendar, addresses and links that open with a click. Quotes and brackets only appear next to the cursor, and nothing moves when it gets there.
 - "Add a property" (Ctrl+;) begins a new one at the top of a note, also in the `/` menu. The names and values that other notes use are suggested, the most common ones first, and a word such as "friday" becomes a date. Enter on an empty line goes on to the text.
 - The list of suggestions stays in its place while you type, and grows again when there is more to show.
+- In a `query` block, the parts of a search are suggested as well: operators with what they do, tags, folders, and properties with their values.
 - Selected text can be dragged to another place, or copied there with Ctrl. On Linux, a click with the middle button inserts what is selected in any program, and text selected in Flint with the keyboard can be inserted elsewhere like this too.
 - A code block with the language `query` shows what a search finds, right in the note: an overview of a project, or the open tasks of a folder (`task-todo: path:Projects`). Places open with a click, tasks can be ticked there, and exported pages have the list as well. "Search results" in the `/` menu inserts one.
 - `flint capture` asks for a line or a task in a small window, made for a shortcut of the desktop. Enter writes it into today's note, Ctrl+Enter makes it a task, and what was left with Escape is there again the next time.

@@ -1228,6 +1228,42 @@ fn properties_are_written_with_suggestions() {
 }
 
 #[test]
+fn searches_in_a_note_are_written_with_suggestions() {
+    let files = [
+        ("A.md", ""),
+        ("Two words/B.md", "---\nstatus: draft\n---\n#garden/soil"),
+        ("C.md", "---\nstatus: draft\n---\n#garden"),
+    ];
+    let (_d, mut h) = harness("query-new", &files, Look::Live);
+    let labels = |h: &Ui| h.state().complete.labels().join("|");
+    let enter = |h: &mut Ui| key(h, Modifiers::NONE, Key::Enter);
+    let query = |h: &mut Ui| {
+        let all = text(h);
+        let all = all.strip_prefix("```query\n").and_then(|t| t.strip_suffix("\n```"));
+        all.expect("a block").to_owned()
+    };
+    typed(&mut h, "/search");
+    enter(&mut h);
+    assert!(labels(&h).starts_with("\"two words\"|-word|"), "what can be typed is offered at once");
+    typed(&mut h, "ta");
+    assert_eq!(labels(&h), "tag:name|task-todo:");
+    enter(&mut h);
+    assert_eq!((query(&mut h).as_str(), &*labels(&h)), ("tag:", "garden|garden/soil"));
+    typed(&mut h, "soil");
+    enter(&mut h);
+    typed(&mut h, " ");
+    assert_eq!((query(&mut h).as_str(), &*labels(&h)), ("tag:garden/soil ", ""));
+    typed(&mut h, "-path:tw");
+    enter(&mut h);
+    typed(&mut h, " [st");
+    enter(&mut h);
+    assert_eq!(labels(&h), "draft");
+    typed(&mut h, "dr");
+    enter(&mut h);
+    assert_eq!(query(&mut h), "tag:garden/soil -path:\"Two words\" [status:draft]");
+}
+
+#[test]
 fn text_moves_to_a_note_of_its_own() {
     let old = "First.\n\n## Soil\n\nWet and heavy.\n\n## End\n";
     let files = [("A.md", old), ("B.md", "[[A#Soil]]"), ("Empty.md", "")];

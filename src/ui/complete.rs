@@ -11,6 +11,7 @@ use crate::emoji;
 use crate::fit::{GUESS, Query};
 use crate::props::{self, Value};
 use crate::repeat::{COMMON, Rule};
+use crate::search::HINTS;
 use crate::tasks::{self, Said, When};
 use crate::vault::{Note, Vault};
 use chrono::{Days, Local, NaiveDate};
@@ -20,7 +21,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const ROWS: usize = 9;
 
@@ -42,6 +43,8 @@ enum Kind {
     Property,
     /// What is in the property with this name.
     Value(String),
+    /// A part of a search, in a block that shows its results.
+    Search(Wanted),
     /// The name of an emoji after `:`.
     Emoji,
     /// `/` on an empty line or after a space.
@@ -55,6 +58,18 @@ enum Within {
     Task,
     Property,
     Text,
+}
+
+/// The parts of a search.
+#[derive(Clone, Debug, PartialEq, Hash)]
+enum Wanted {
+    /// A word, or something that narrows the search down.
+    Operator,
+    Tag,
+    Folder,
+    Name,
+    /// What is in the property with this name.
+    Value(String),
 }
 
 /// What choosing a suggestion does.
@@ -72,6 +87,8 @@ enum Put {
     Run(Cmd),
     /// Makes the task come back by this rule.
     Repeat(String),
+    /// Begins a part of a search.
+    Operator(String),
     /// Begins a property, whose values can be a list.
     Property {
         name: String,
@@ -109,6 +126,10 @@ pub struct Complete {
 fn typing(doc: &Doc, at: usize) -> Option<(Kind, usize, &str)> {
     let m = doc.model();
     let l = m.lines[m.line_of(at)];
+    if l.role == Role::Code && m.asks(l.block) {
+        let (wanted, from) = in_search(&doc.text()[l.start..at])?;
+        return Some((Kind::Search(wanted), l.start + from, &doc.text()[l.start + from..at]));
+    }
     if l.verbatim() || matches!(l.role, Role::Comment | Role::Front) {
         return None;
     }
@@ -168,6 +189,33 @@ fn typing(doc: &Doc, at: usize) -> Option<(Kind, usize, &str)> {
     let word = typed.chars().count() < 18 && typed.chars().all(|c| c.is_alphanumeric() || c == ' ');
     let fits = word && !typed.starts_with(' ') && !l.table();
     fits.then_some((Kind::Slash, l.start + i + 1, typed))
+}
+
+/// The part of a search that is being typed at its end, and where that begins.
+fn in_search(before: &str) -> Option<(Wanted, usize)> {
+    if before.matches('"').count() % 2 == 1 {
+        return None;
+    }
+    if let Some(i) = before.rfind('[').filter(|i| !before[*i..].contains(']')) {
+        let name = &before[i + 1..];
+        return Some(match name.split_once(':') {
+            Some((name, value)) => (Wanted::Value(name.to_owned()), before.len() - value.len()),
+            None => (Wanted::Name, i + 1),
+        });
+    }
+    let word = before.rfind(|c: char| c.is_whitespace() || c == '(').map_or(before, |i| {
+        let next = before[i..].chars().next().map_or(0, char::len_utf8);
+        &before[i + next..]
+    });
+    let word = word.strip_prefix('-').unwrap_or(word);
+    let end = |rest: &str| before.len() - rest.len();
+    if let Some(tag) = word.strip_prefix("tag:") {
+        return Some((Wanted::Tag, end(tag.trim_start_matches('#'))));
+    }
+    if let Some(folder) = word.strip_prefix("path:") {
+        return Some((Wanted::Folder, end(folder)));
+    }
+    (!word.contains([':', '/'])).then(|| (Wanted::Operator, end(word)))
 }
 
 /// The name or the value of a property that ends at the cursor, after this part of its line.
@@ -405,6 +453,60 @@ fn values(
     (out, sure)
 }
 
+/// What can go on in a search.
+fn wanted(wanted: &Wanted, typed: &str, vault: &Vault) -> Vec<(usize, Item)> {
+    let query = Query::new(typed);
+    // All notes are searched, so nothing is left out because this one has it already.
+    let (none, nowhere) = (Doc::default(), Path::new(""));
+    match wanted {
+        Wanted::Operator => {
+            let begins = |text: &&(&str, &str)| {
+                let word = text.0.trim_start_matches(|c: char| !c.is_alphanumeric());
+                typed.is_empty() || text.0.contains([':', '[']) && word.starts_with(typed)
+            };
+            let item = |(i, (text, detail)): (usize, &(&str, &str))| {
+                // Of the examples in the help, only the part that is always the same is useful.
+                let cut = text.find([':', '[']).map_or(0, |k| k + 1);
+                let cut = if text[cut..].starts_with('(') { cut + 1 } else { cut };
+                let put = Put::Operator(text[..cut].to_owned());
+                let put = if cut == 0 { Put::Text((*text).to_owned()) } else { put };
+                let (label, detail) = ((*text).to_owned(), (*detail).to_owned());
+                (i, Item { icon: icon::MAGNIFYING_GLASS, label, detail, put })
+            };
+            HINTS.iter().filter(begins).enumerate().map(item).collect()
+        }
+        Wanted::Tag => values("tags", typed, vault, nowhere, &none).0,
+        Wanted::Folder => {
+            let item = |folder: &PathBuf| {
+                let label = folder.to_string_lossy().into_owned();
+                let score = query.fit(&label)?.score;
+                let new = if label.contains(' ') { format!("\"{label}\"") } else { label.clone() };
+                let put = Put::Text(new);
+                Some((score, Item { icon: icon::FOLDER, label, detail: String::new(), put }))
+            };
+            vault.folders.iter().filter_map(item).collect()
+        }
+        Wanted::Name => {
+            let named = names(typed, vault, &none).into_iter();
+            let begin = |(score, mut item): (usize, Item)| {
+                item.put = Put::Operator(format!("{}:", item.label));
+                (score, item)
+            };
+            named.map(begin).collect()
+        }
+        Wanted::Value(name) => {
+            let found = values(name, typed, vault, nowhere, &none).0;
+            let close = |(score, mut item): (usize, Item)| {
+                if let Put::Text(text) = &mut item.put {
+                    text.push(']');
+                }
+                (score, item)
+            };
+            found.into_iter().map(close).collect()
+        }
+    }
+}
+
 fn suggest(
     kind: &Kind,
     typed: &str,
@@ -492,6 +594,10 @@ fn suggest(
         }
         Kind::Property => {
             found = names(typed, vault, doc);
+            sure = !typed.is_empty();
+        }
+        Kind::Search(part) => {
+            found = wanted(part, typed, vault);
             sure = !typed.is_empty();
         }
         Kind::Value(name) => (found, sure) = values(name, typed, vault, note, doc),
@@ -594,6 +700,10 @@ impl App {
         if !wrote && !goes_on && asked.is_none() {
             return c.clear();
         }
+        // A search is made of words first of all.
+        if kind == Kind::Search(Wanted::Operator) && asked.is_none() && typed.is_empty() {
+            return c.clear();
+        }
         // Faces such as `:D` and the end of a sentence are more likely than the name of an emoji.
         if kind == Kind::Emoji && asked.is_none() && typed.chars().count() < 2 {
             return c.clear();
@@ -682,10 +792,19 @@ impl App {
             }),
             Put::Text(text) => {
                 let sign = self.complete_from_sign(from);
-                self.edit(|_, s| {
+                self.edit(|n, s| {
                     let start = if sign { from - 1 } else { from };
-                    Edit::new(vec![Change::replace(start..s[0].head, text)])
+                    // The bracket at the end is there already if it came with the first one.
+                    let there = text.ends_with(']') && n.text[s[0].head..].starts_with(']');
+                    let end = s[0].head + usize::from(there);
+                    let at = Sel::at(start + text.len());
+                    Edit::new(vec![Change::replace(start..end, text)]).then(vec![at])
                 });
+            }
+            Put::Operator(text) => {
+                let asked = from + text.len();
+                self.edit(|_, s| Edit::new(vec![Change::replace(from..s[0].head, text)]));
+                self.complete.asked = Some(asked);
             }
             Put::Property { name, list } => {
                 let new = if list { format!("{name}:\n  - ") } else { format!("{name}: ") };
@@ -705,7 +824,12 @@ impl App {
             }
             Put::Block(text, at) => {
                 self.edit(|_, s| Edit::new(vec![clear(s)]));
+                let search = text.starts_with("```query");
                 self.edit(|n, s| ops::insert_block(n, s[0], &text, at).kind(How::Follow));
+                if search {
+                    let at = self.tab().and_then(|t| t.view.sels.last()).map(|s| s.head);
+                    self.complete.ask(at);
+                }
             }
             Put::Run(cmd) => {
                 self.edit(|_, s| Edit::new(vec![clear(s)]));
@@ -858,6 +982,20 @@ mod tests {
         assert_eq!((at("at 10:30¦"), at("so: hea¦")), (None, None));
         assert_eq!((at("`ls /h¦`"), at("`a` /h¦")), (None, Some((Kind::Slash, "h".into()))));
         assert_eq!(at("```\n[[x¦\n```"), None);
+    }
+
+    #[test]
+    fn knows_the_parts_of_searches() {
+        let at = |s: &str| at(&format!("```query\n{s}\n```"));
+        let part = |wanted, s: &str| Some((Kind::Search(wanted), s.to_owned()));
+        assert_eq!(at("li¦"), part(Wanted::Operator, "li"));
+        assert_eq!(at("bed -(one ta¦"), part(Wanted::Operator, "ta"));
+        assert_eq!(at("bed -tag:#gar¦"), part(Wanted::Tag, "gar"));
+        assert_eq!(at("line:(tag:¦)"), part(Wanted::Tag, ""));
+        assert_eq!(at("path:Ga¦"), part(Wanted::Folder, "Ga"));
+        assert_eq!((at("[st¦"), at("[a:b] [st¦")), (part(Wanted::Name, "st"), at("[st¦")));
+        assert_eq!(at("[status:do ne¦"), part(Wanted::Value("status".into()), "do ne"));
+        assert_eq!((at("\"tag:¦"), at("file:x¦"), at("/a¦")), (None, None, None));
     }
 
     #[test]
