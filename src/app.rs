@@ -13,6 +13,7 @@ use crate::render::{Action, Dest, Images, is_attachment};
 use crate::system;
 use crate::tasks::Ticking;
 use crate::theme::{self, Palette};
+use crate::ui::bookmarks::{Bookmark, Shown};
 use crate::ui::search::Search;
 use crate::ui::{
     Links, Outline, card::Cards, complete::Complete, due::Due, files::Tree, find::Find,
@@ -78,6 +79,7 @@ pub enum Cmd {
     Rename,
     Move,
     CopyNote,
+    Bookmark,
     Trash,
     UndoFiles,
     History,
@@ -200,6 +202,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Rename, "Rename note", Some((Modifiers::NONE, Key::F2))),
     (Cmd::Move, "Move note to another folder", None),
     (Cmd::CopyNote, "Duplicate note", None),
+    (Cmd::Bookmark, "Add or remove a bookmark for the note", Some((CTRL_SHIFT, Key::B))),
     (Cmd::Trash, "Move note to trash", None),
     (Cmd::UndoFiles, "Undo last move, rename or removal", None),
     (Cmd::History, "Show older versions of the note", None),
@@ -257,6 +260,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::Calendar => "month journal days",
         Cmd::Tasks => "todo list agenda planner due",
         Cmd::Search => "find everywhere",
+        Cmd::Bookmark => "pin star favorite favourite",
         Cmd::Palette => "palette actions",
         Cmd::Files => "explorer sidebar",
         Cmd::Replace => "substitute",
@@ -358,6 +362,8 @@ pub struct App {
     pub side: Side,
     pub expanded: HashSet<PathBuf>,
     pub tree: Tree,
+    pub bookmarks: Vec<Bookmark>,
+    pub shown_bookmarks: Shown,
     pub search: Search,
     pub links: Links,
     pub outline: Outline,
@@ -451,6 +457,8 @@ impl App {
             side: Side::Files,
             expanded: HashSet::new(),
             tree: Tree::default(),
+            bookmarks: Vec::new(),
+            shown_bookmarks: Shown::default(),
             search: Search::default(),
             links: Links::default(),
             outline: Outline::default(),
@@ -1255,6 +1263,12 @@ impl App {
                 if let Some(p) = self.chosen_in_tree(ctx).or(current) {
                     self.show(Overlay::Move(p));
                 }
+            }
+            Cmd::Bookmark => {
+                let Some(path) = current else { return };
+                self.bookmark(Bookmark::File(path.clone()));
+                let on = self.bookmarked(&Bookmark::File(path));
+                self.say(if on { "Bookmark added" } else { "Bookmark removed" });
             }
             Cmd::CopyNote => {
                 if let Some(p) = current {

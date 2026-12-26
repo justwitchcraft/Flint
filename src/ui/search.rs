@@ -1,6 +1,6 @@
 //! The search panel, and lists of places in notes.
 
-use super::{Drag, many, menu::entry};
+use super::{Drag, bookmarks::Bookmark, many, menu::entry};
 use crate::app::{App, Cmd, shortcut_text};
 use crate::edit::mix;
 use crate::find::Pattern;
@@ -559,6 +559,12 @@ impl App {
                 let r = ui.add(egui::Button::new(text).fill(fill).corner_radius(6));
                 if r.on_hover_text("Match case").clicked() {
                     self.search.case = !self.search.case;
+                }
+                let mark = Bookmark::Search(self.search.query.trim().to_owned());
+                let on = self.bookmarked(&mark);
+                let tip = if on { "Remove bookmark" } else { "Bookmark this search" };
+                if self.icon_button(ui, icon::BOOKMARK_SIMPLE, tip, on).clicked() {
+                    self.bookmark(mark);
                 }
                 let on = self.search.replacing;
                 if self.icon_button(ui, icon::SWAP, "Replace", on).clicked() {

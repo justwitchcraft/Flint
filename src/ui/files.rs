@@ -1,6 +1,6 @@
 //! The file tree.
 
-use super::{Drag, menu::entry};
+use super::{Drag, bookmarks::Bookmark, menu::entry};
 use crate::app::{App, Cmd, Overlay, shortcut_text};
 use crate::edit::mix;
 use crate::find::fold;
@@ -219,6 +219,15 @@ impl App {
         self.tree.follow = true;
     }
 
+    /// Brings an entry into view, with the folders around it open.
+    pub(super) fn show_in_tree(&mut self, path: &Path) {
+        let around = path.ancestors().skip(1).filter(|d| !d.as_os_str().is_empty());
+        self.expanded.extend(around.map(Path::to_owned));
+        self.tree.at = Some(path.to_owned());
+        self.tree.follow = true;
+        self.remember();
+    }
+
     /// The entry that keys in the tree act on, if the tree has the focus.
     pub fn chosen_in_tree(&self, ctx: &egui::Context) -> Option<PathBuf> {
         ctx.memory(|m| m.has_focus(id())).then(|| self.tree.at.clone()).flatten()
@@ -263,6 +272,7 @@ impl App {
             (self.tree.rows, self.tree.key) = (rows, key);
         }
         let current = self.current().map(Path::to_owned);
+        self.bookmarks(ui);
         if current != self.tree.front {
             // Notes that are opened elsewhere come into view here.
             self.tree.front = current.clone();
@@ -422,6 +432,11 @@ impl App {
                 }
             }
             ui.separator();
+            let mark = match row.kind {
+                Kind::Folder => Bookmark::Folder(path.clone()),
+                _ => Bookmark::File(path.clone()),
+            };
+            self.bookmark_entry(ui, mark);
             if row.kind != Kind::Folder && entry(ui, icon::LINK, "Copy link", "").clicked() {
                 let text = self.vault.as_ref().map(|v| v.mention(path));
                 ui.copy_text(text.unwrap_or_default());

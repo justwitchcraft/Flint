@@ -1,5 +1,6 @@
 //! Panes next to each other, each with its tabs and the page of the active one.
 
+use super::bookmarks::Bookmark;
 use super::card::Over;
 use super::files::{REFUSED, clean_name};
 use super::{BAR, Drag, job, menu::entry};
@@ -34,6 +35,7 @@ enum Act {
     Others(usize),
     Pin(usize),
     Split(usize),
+    Bookmark(usize),
     Run(Cmd),
 }
 
@@ -119,6 +121,7 @@ impl App {
             Drag::Tab(p, i) => self.panes.get(*p).and_then(|p| Some(p.tabs.get(*i)?.page.name())),
             Drag::Path(p) if crate::vault::is_note(p) => Some(stem(p)),
             Drag::Path(p) => Some(crate::vault::name(p)),
+            Drag::Bookmark(i, _) => self.bookmarks.get(*i).map(|b| b.name()),
         };
         egui::Area::new(egui::Id::unique("ghost"))
             .order(egui::Order::Tooltip)
@@ -166,6 +169,11 @@ impl App {
                 self.remember();
             }
             Some(Act::Split(k)) => self.split_tab((i, k), i),
+            Some(Act::Bookmark(k)) => {
+                if let Some(path) = self.panes[i].tabs[k].page.note().map(Path::to_owned) {
+                    self.bookmark(Bookmark::File(path));
+                }
+            }
             Some(Act::Run(cmd)) => {
                 self.focus = i;
                 self.run(cmd, ui.ctx());
@@ -317,6 +325,12 @@ impl App {
         }
         if let Some(path) = tab.page.note() {
             ui.separator();
+            let on = self.bookmarked(&Bookmark::File(path.to_owned()));
+            let name = if on { "Remove bookmark" } else { "Bookmark" };
+            let keys = keys(Cmd::Bookmark);
+            if entry(ui, icon::BOOKMARK_SIMPLE, name, &keys).clicked() {
+                *act = Some(Act::Bookmark(k));
+            }
             if entry(ui, icon::LINK, "Copy link", "").clicked() {
                 let link = self.vault.as_ref().map(|v| v.link_to(path)).unwrap_or_default();
                 ui.copy_text(format!("[[{link}]]"));
@@ -343,10 +357,11 @@ impl App {
         DragAndDrop::clear_payload(ui.ctx());
         match &*drag {
             Drag::Tab(p, i) => self.move_tab((*p, *i), (pane, at)),
-            Drag::Path(path) => {
+            Drag::Path(path) | Drag::Bookmark(_, Some(path)) => {
                 self.focus = pane;
                 self.open_note(path, To::NewTab);
             }
+            Drag::Bookmark(_, None) => {}
         }
     }
 
@@ -357,7 +372,10 @@ impl App {
             return;
         };
         let side = at_side(page, pos);
-        if let Drag::Path(p) = &*drag {
+        if matches!(&*drag, Drag::Bookmark(_, None)) {
+            return;
+        }
+        if let Some(p) = drag.path() {
             let text = self.panes[pane].tab();
             let text = text.is_some_and(|t| t.page.note().is_some() && t.look != Look::Read);
             // Over text it becomes a link.
@@ -383,7 +401,8 @@ impl App {
                 self.move_tab((*p, *i), (pane, end));
             }
             Drag::Tab(..) => {}
-            Drag::Path(path) => {
+            Drag::Bookmark(_, None) => {}
+            Drag::Path(path) | Drag::Bookmark(_, Some(path)) => {
                 self.focus = pane;
                 self.open_note(path, if side { To::Side } else { To::Reuse });
             }
@@ -565,8 +584,8 @@ impl App {
         let dragged = DragAndDrop::payload::<Drag>(ui.ctx()).filter(|_| tab.look != Look::Read);
         let over = ui.ctx().pointer_interact_pos().filter(|p| body.contains(*p));
         let over = over.filter(|p| !at_side(page, *p));
-        tab.view.drop = match dragged.as_deref() {
-            Some(Drag::Path(p)) if !p.extension().is_none_or(|e| e.is_empty()) => over,
+        tab.view.drop = match dragged.as_deref().and_then(Drag::path) {
+            Some(p) if !p.extension().is_none_or(|e| e.is_empty()) => over,
             _ => None,
         };
         let mut child = ui.new_child(UiBuilder::new().max_rect(body).id_salt(tab.view.id));
@@ -592,7 +611,7 @@ impl App {
             let line = Stroke::new(2.0, p.accent);
             ui.painter().vline(caret.center().x, caret.y_range(), line);
             if ui.input(|i| i.pointer.any_released())
-                && let Some(Drag::Path(from)) = dragged.as_deref()
+                && let Some(from) = dragged.as_deref().and_then(Drag::path)
             {
                 DragAndDrop::clear_payload(ui.ctx());
                 let text = vault.mention(from);

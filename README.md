@@ -18,7 +18,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Pictures and files:** paste a screenshot, drop a file, or drag a note into the text to link it
 - **Workspace:** notes side by side, tabs you can drag and pin, and everything reopens where you left it
 - **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
-- **Finding things:** quick open, search in all notes with operators such as `tag:` and `line:`, find and replace, tags and outline
+- **Finding things:** bookmarks, quick open, search in all notes with operators such as `tag:` and `line:`, find and replace, tags and outline
 - **At home in a vault:** daily notes, templates and attachments use the folders and date formats set in Obsidian
 - **Appearance:** light and dark themes, any accent color, adjustable window opacity and blur
 - **Writing:** type `/` for a menu of blocks, plus several cursors, folding, autosave and templates
@@ -59,6 +59,7 @@ Flint remembers the folder, so next time run `flint` alone.
 | Ctrl+B, Ctrl+I, Ctrl+K | Bold, italic, link |
 | Ctrl+D | Select the next occurrence |
 | Alt+Up, Alt+Down | Move lines |
+| Ctrl+Shift+B | Bookmark the note |
 | F2 | Rename |
 | Alt+Left, Alt+Right | Back, forward |
 

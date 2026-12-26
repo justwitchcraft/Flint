@@ -6,6 +6,7 @@ use crate::edit::{Doc, Look, Place, View};
 use crate::history;
 use crate::moves::follow;
 use crate::search::Sort;
+use crate::ui::bookmarks::Bookmark;
 use crate::ui::files::{Order, Tree};
 use crate::ui::search::Search;
 use crate::vault::{Vault, stem};
@@ -222,6 +223,8 @@ pub struct Session {
     notes_only: bool,
     trashed: Vec<(PathBuf, PathBuf, DateTime<Utc>)>,
     used: Vec<Cmd>,
+    /// Nothing means that the ones made in Obsidian were not looked at yet.
+    bookmarks: Option<Vec<Bookmark>>,
 }
 
 /// State of the workspace that the interface does not need to know about.
@@ -646,6 +649,7 @@ impl App {
             c.back.iter_mut().chain(&mut c.forward).for_each(|p| page(&mut p.page));
         }
         self.recent.iter_mut().for_each(fix);
+        self.bookmarks.iter_mut().filter_map(Bookmark::path_mut).for_each(fix);
         let fixed = |mut p: PathBuf| {
             fix(&mut p);
             p
@@ -712,6 +716,7 @@ impl App {
             notes_only: self.tree.notes_only,
             trashed: self.trashed.clone(),
             used: self.used.clone(),
+            bookmarks: Some(self.bookmarks.clone()),
         };
         let written = path
             .parent()
@@ -732,6 +737,7 @@ impl App {
         (self.search.history, self.search.sort) = (s.searches, s.sort);
         (self.tree.order, self.tree.notes_only) = (s.order, s.notes_only);
         (self.trashed, self.used) = (s.trashed, s.used);
+        self.bookmarks = s.bookmarks.unwrap_or_else(|| self.setup.bookmarks.clone());
         let mut panes = Vec::new();
         for (k, saved) in s.panes.into_iter().enumerate() {
             let mut pane = Pane { share: saved.share.clamp(0.05, 1.0), ..Default::default() };
@@ -772,6 +778,7 @@ impl App {
         self.search = Search::default();
         self.changes.clear();
         self.trashed.clear();
+        self.bookmarks = self.setup.bookmarks.clone();
         self.memory = Memory { counter: self.memory.counter, ..Default::default() };
     }
 }

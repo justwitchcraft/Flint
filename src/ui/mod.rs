@@ -1,5 +1,6 @@
 //! Window layout: side panels, panes and whatever floats above them.
 
+pub mod bookmarks;
 pub mod card;
 pub mod complete;
 pub mod due;
@@ -40,6 +41,18 @@ pub enum Drag {
     Tab(usize, usize),
     /// A note, file or folder from the file tree.
     Path(PathBuf),
+    /// The number of a bookmark, and the file it leads to.
+    Bookmark(usize, Option<PathBuf>),
+}
+
+impl Drag {
+    /// The file that is dragged, if it is one.
+    fn path(&self) -> Option<&PathBuf> {
+        match self {
+            Self::Path(p) | Self::Bookmark(_, Some(p)) => Some(p),
+            Self::Bookmark(_, None) | Self::Tab(..) => None,
+        }
+    }
 }
 
 impl eframe::App for App {

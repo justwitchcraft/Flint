@@ -1,5 +1,6 @@
 //! The panels at both sides of the window.
 
+use super::bookmarks::Bookmark;
 use super::card::Over;
 use super::month::{self, Field, Marks, Month};
 use super::search::{Clicked, List, Mark, Style, within};
@@ -281,7 +282,11 @@ impl App {
             for (i, h) in headings.iter().enumerate() {
                 ui.push_id(i, |ui| {
                     let indent = f32::from(h.level - least) * 12.0;
-                    if self.row(ui, "", &h.text, indent, current == Some(i)).clicked() {
+                    let r = self.row(ui, "", &h.text, indent, current == Some(i));
+                    r.context_menu(|ui| {
+                        self.bookmark_entry(ui, Bookmark::Heading(path.to_owned(), h.text.clone()));
+                    });
+                    if r.clicked() {
                         jump = Some(h.pos);
                     }
                 });

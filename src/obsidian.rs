@@ -1,6 +1,7 @@
 //! Reads what was set up in Obsidian, so a vault works the same way here.
 //! Nothing is ever written to its folder.
 
+use crate::ui::bookmarks::Bookmark;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,31 @@ pub struct Setup {
     pub new_notes_folder: Option<String>,
     /// The Tasks plugin writes the day into tasks that are done.
     pub dated_tasks: bool,
+    pub bookmarks: Vec<Bookmark>,
+}
+
+/// Collects bookmarks, also from inside of groups.
+fn bookmarks(items: &Value, out: &mut Vec<Bookmark>) {
+    for item in items.as_array().into_iter().flatten() {
+        let text = |key: &str| item.get(key).and_then(Value::as_str).map(str::to_owned);
+        let path = text("path").map(PathBuf::from);
+        let new = match (item.get("type").and_then(Value::as_str), path) {
+            (Some("group"), _) => {
+                bookmarks(&item["items"], out);
+                None
+            }
+            (Some("file"), Some(path)) => Some(match text("subpath") {
+                Some(part) if part.len() > 1 => {
+                    Bookmark::Heading(path, part.trim_start_matches('#').to_owned())
+                }
+                _ => Bookmark::File(path),
+            }),
+            (Some("folder"), Some(path)) => Some(Bookmark::Folder(path)),
+            (Some("search"), _) => text("query").map(Bookmark::Search),
+            _ => None,
+        };
+        out.extend(new.filter(|b| !out.contains(b)));
+    }
 }
 
 impl Setup {
@@ -56,6 +82,11 @@ impl Setup {
             new_notes: text(&app, "newFileLocation"),
             new_notes_folder: text(&app, "newFileFolderPath"),
             dated_tasks: on(plugin) && chosen().unwrap_or(true),
+            bookmarks: {
+                let mut out = Vec::new();
+                bookmarks(&file("bookmarks.json")["items"], &mut out);
+                out
+            },
         }
     }
 }
@@ -89,6 +120,15 @@ mod tests {
         );
         write("app.json", r#"{"attachmentFolderPath": "./files"}"#);
         write("templates.json", "not json");
+        write(
+            "bookmarks.json",
+            r##"{"items": [
+                {"type": "group", "title": "G", "items": [{"type": "file", "path": "a/B.md"}]},
+                {"type": "file", "path": "a/B.md", "subpath": "#One"},
+                {"type": "folder", "path": "a"}, {"type": "search", "query": "tag:#x"},
+                {"type": "file", "path": "a/B.md"}, {"type": "graph"}, 5
+            ]}"##,
+        );
         assert!(!Setup::read(&dir).dated_tasks);
         write("community-plugins.json", r#"["dataview", "obsidian-tasks-plugin"]"#);
         assert!(Setup::read(&dir).dated_tasks, "this is what the plugin does by default");
@@ -96,6 +136,15 @@ mod tests {
         write("plugins/obsidian-tasks-plugin/data.json", r#"{"setDoneDate": false}"#);
         let s = Setup::read(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            s.bookmarks,
+            [
+                Bookmark::File("a/B.md".into()),
+                Bookmark::Heading("a/B.md".into(), "One".into()),
+                Bookmark::Folder("a".into()),
+                Bookmark::Search("tag:#x".into()),
+            ]
+        );
         assert_eq!(s.daily_folder.as_deref(), Some("Journal"));
         assert_eq!((s.daily_template, s.templates), (None, None));
         assert_eq!(s.attachments.as_deref(), Some("./files"));

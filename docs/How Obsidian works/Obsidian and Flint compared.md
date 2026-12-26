@@ -22,6 +22,7 @@ tags: [obsidian, flint, reference]
 | Mermaid diagrams | Yes | Shown as source |
 | Embedding a section or a single paragraph (`#^id`) | Yes | Yes, with tasks that can be ticked |
 | Preview of a link under the pointer | Yes | Yes |
+| Bookmarks | Yes, in groups | Yes, above the file tree |
 | Search operators | Many | Nearly all of them |
 | Older versions of a note | Snapshots, kept for a week by default | Kept longer, with the changes marked |
 | Replace in all notes | With a plugin | Yes, with a preview and undo |

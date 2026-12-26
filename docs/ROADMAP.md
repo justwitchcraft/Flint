@@ -41,7 +41,7 @@ Items are checked off in the commit that finishes them.
 
 - [x] Tasks from all notes in one list
 - [x] Calendar for daily notes
-- [ ] Bookmarks
+- [x] Bookmarks
 
 ## 5. Safety
 

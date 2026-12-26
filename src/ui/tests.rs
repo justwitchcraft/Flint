@@ -1282,6 +1282,60 @@ fn tasks_get_due_dates() {
 }
 
 #[test]
+fn bookmarks_lead_to_notes_headings_folders_and_searches() {
+    use super::bookmarks::Bookmark;
+    let files = [
+        ("A.md", "text"),
+        ("Dir/B.md", "# One\n\n# Two\n\nend"),
+        (".obsidian/bookmarks.json", r#"{"items": [{"type": "file", "path": "Dir/B.md"}]}"#),
+    ];
+    let (_d, mut h) = harness("bookmarks", &files, Look::Live);
+    let list = |h: &Ui| h.state().bookmarks.iter().map(Bookmark::name).collect::<Vec<_>>();
+    assert_eq!(list(&h), ["B"], "bookmarks from Obsidian are taken over");
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::B);
+    assert_eq!(list(&h), ["B", "A"]);
+    let two = Bookmark::Heading("Dir/B.md".into(), "Two".into());
+    h.state_mut().bookmark(two);
+    h.state_mut().bookmark(Bookmark::Folder("Dir".into()));
+    h.state_mut().bookmark(Bookmark::Search("line:(end)".into()));
+    h.state_mut().bookmark(Bookmark::File("gone.md".into()));
+    h.run_steps(3);
+    let items = |h: &Ui, name: &str| h.query_all_by_role_and_label(Role::ListItem, name).count();
+    assert_eq!(items(&h, "gone"), 0);
+    let press = |h: &mut Ui, name: &str| {
+        let at = h.get_all_by_role_and_label(Role::ListItem, name).next().unwrap().rect().center();
+        click(h, at, PointerButton::Primary, 1);
+        h.run_steps(3);
+    };
+    press(&mut h, "B \u{203a} Two");
+    assert_eq!(current(&h), "Dir/B.md");
+    assert_eq!(h.state_mut().tab_mut().unwrap().view.sels[0].head, 7);
+    // The folder opens in the tree below, where the note shows up.
+    h.state_mut().expanded.clear();
+    h.run_steps(3);
+    let before = items(&h, "B");
+    press(&mut h, "Dir");
+    assert_eq!(items(&h, "B"), before + 1);
+    // They can be put into another order, and follow what is renamed.
+    let row = |h: &Ui, name: &str| {
+        h.get_all_by_role_and_label(Role::ListItem, name).next().unwrap().rect().center()
+    };
+    let (from, to) = (row(&h, "A"), row(&h, "B") - vec2(0.0, 9.0));
+    drag(&mut h, from, to);
+    assert_eq!(list(&h)[..2], ["A", "B"]);
+    h.state_mut().rename(Path::new("Dir/B.md"), "Dir/C");
+    h.run_steps(3);
+    assert_eq!(list(&h)[..3], ["A", "C", "C \u{203a} Two"]);
+    press(&mut h, "line:(end)");
+    assert_eq!(h.state().search.query, "line:(end)");
+    // They are remembered, but not where Obsidian keeps its own.
+    h.state_mut().write_session();
+    h.state_mut().bookmarks.clear();
+    h.state_mut().read_session();
+    assert_eq!(list(&h).len(), 6);
+}
+
+#[test]
 fn tasks_come_back_after_they_are_done() {
     use chrono::{Days, Local, Months};
     let today = Local::now().date_naive();
@@ -1629,6 +1683,12 @@ fn every_view_draws() {
     let day = h.get_all_by_role_and_label(Role::Button, &day).last().unwrap().rect();
     h.event(Event::PointerMoved(day.center()));
     h.run_steps(60);
+    for name in ["Welcome.md", "Projects/Garden plan.md"] {
+        h.state_mut().bookmark(super::bookmarks::Bookmark::File(name.into()));
+    }
+    let search = "task-todo:order path:Daily".to_owned();
+    h.state_mut().bookmark(super::bookmarks::Bookmark::Search(search));
+    h.run_steps(3);
     shot(&mut h, "calendar");
     let at = |n: i64| (today + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
     let tasks = format!(
