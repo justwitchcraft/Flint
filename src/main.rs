@@ -89,11 +89,16 @@ fn main() -> eframe::Result {
         .with_icon(icon)
         .with_title("Flint")
         .with_app_id("flint")
-        .with_decorations(false)
         .with_transparent(true)
         .with_inner_size(config.window.map(|x| x.clamp(LEAST[1], 10_000.0)))
         .with_maximized(config.maximized)
         .with_min_inner_size(LEAST);
+    // A Mac draws the edge of the window and its three buttons, over the bar that Flint draws.
+    let viewport = if cfg!(target_os = "macos") {
+        viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)
+    } else {
+        viewport.with_decorations(false)
+    };
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let last = Arc::new(Mutex::new(None));
     let left = last.clone();

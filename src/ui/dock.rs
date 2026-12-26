@@ -16,8 +16,8 @@ pub enum Edge {
 /// The least room for notes next to panels: for one alone, and for each of several.
 const ALONE: f32 = 460.0;
 const EACH: f32 = 300.0;
-/// Widths that a panel can have.
-const LEAST: [f32; 2] = [210.0, 190.0];
+/// Widths that a panel can have. The buttons of a Mac need room beside those of the left one.
+const LEAST: [f32; 2] = [if super::MAC { 284.0 } else { 210.0 }, 190.0];
 const MOST: f32 = 480.0;
 /// Seconds until a panel is all the way over the notes.
 const SLIDE: f32 = 0.12;

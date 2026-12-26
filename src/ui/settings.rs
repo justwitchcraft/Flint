@@ -291,13 +291,16 @@ impl App {
                 });
             slider(ui, percent);
         });
-        let about = "Blurs what is behind the window, if your desktop supports it";
-        setting(ui, &p, "Background blur", about, |ui| {
-            ui.add_enabled_ui(c.opacity < 1.0, |ui| {
-                switch(ui, &p, &mut c.blur, "Background blur")
-                    .on_disabled_hover_text("Lower the window opacity first");
+        // Windows has nothing like it for windows such as this one.
+        if !cfg!(windows) {
+            let about = "Blurs what is behind the window, if your desktop supports it";
+            setting(ui, &p, "Background blur", about, |ui| {
+                ui.add_enabled_ui(c.opacity < 1.0, |ui| {
+                    switch(ui, &p, &mut c.blur, "Background blur")
+                        .on_disabled_hover_text("Lower the window opacity first");
+                });
             });
-        });
+        }
         let keys = [Cmd::Larger, Cmd::Smaller].map(shortcut_text);
         let about = format!("Also with {} and {}", keys[0], keys[1]);
         let about = if keys.iter().any(String::is_empty) { "" } else { &about };

@@ -4,6 +4,7 @@
 
 - On macOS and Windows, settings are kept where these systems keep them.
 - On a Mac, shortcuts use Cmd and Option, and the keys that move the cursor are those of other programs there.
+- The window has its usual three buttons on a Mac, and round corners on Windows.
 - New editor that shows formatting while you type. Markdown symbols appear only next to the cursor, and headings, lists, quotes and tasks keep their place when they do.
 - Reading and writing are the same view, so switching with Ctrl+E no longer moves the page. A third view shows the Markdown source (Ctrl+Shift+E). Every tab remembers its own.
 - Tables are edited in place: Tab and Enter move between cells, and columns line up when you leave.

@@ -40,8 +40,9 @@ use egui_phosphor::regular as icon;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Height of the bar at the top of the window that holds the tabs.
-const BAR: f32 = 42.0;
+/// Height of the bar at the top of the window that holds the tabs. On a Mac, this puts them in line
+/// with the buttons of the window.
+const BAR: f32 = if MAC { 34.0 } else { 42.0 };
 
 /// Something that is being dragged with the mouse.
 #[derive(Clone, PartialEq, Debug)]
@@ -76,6 +77,11 @@ impl eframe::App for App {
             && let Some(window) = frame.winit_window()
         {
             window.set_blur(blur);
+            #[cfg(windows)]
+            if self.blurred.is_none() {
+                use winit::platform::windows::{CornerPreference, WindowExtWindows};
+                window.set_corner_preference(CornerPreference::Round);
+            }
             #[cfg(target_os = "linux")]
             {
                 if self.blurred.is_none() {
@@ -89,6 +95,11 @@ impl eframe::App for App {
             ui.ctx().request_repaint();
         }
         self.draw(ui);
+        #[cfg(target_os = "macos")]
+        if let Some(window) = frame.winit_window() {
+            let free = ui.ctx().data_mut(|d| d.remove_temp(egui::Id::unique("free bar")));
+            movable(window, free.unwrap_or(false));
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -157,6 +168,7 @@ impl App {
         CentralPanel::default().frame(Frame::new().fill(p.base_fill())).show(ui, |ui| {
             let bar = Rect::from_min_size(ui.max_rect().min, vec2(ui.max_rect().width(), BAR));
             self.bar(ui, bar, |app, ui| {
+                lights(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| app.window_buttons(ui));
             });
             ui.vertical_centered(|ui| {
@@ -193,6 +205,9 @@ impl App {
     fn bar<R>(&mut self, ui: &mut Ui, rect: Rect, f: impl FnOnce(&mut Self, &mut Ui) -> R) -> R {
         let ctx = ui.ctx().clone();
         let grip = ui.interact(rect, ui.scope_id().with("grip"), Sense::click_and_drag());
+        if MAC && (grip.hovered() || grip.dragged()) {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("free bar"), true));
+        }
         if grip.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized(&ctx)));
         } else if grip.drag_started_by(egui::PointerButton::Primary) {
@@ -206,6 +221,9 @@ impl App {
 
     /// Adds close, maximize and minimize, from right to left.
     fn window_buttons(&self, ui: &mut Ui) {
+        if MAC {
+            return;
+        }
         let ctx = ui.ctx().clone();
         let maximized = maximized(&ctx);
         if self.icon_button(ui, icon::X, "Close", false).clicked() {
@@ -345,6 +363,36 @@ impl App {
     }
 }
 
+/// Whether the system draws the buttons of the window, at its top left.
+const MAC: bool = cfg!(all(target_os = "macos", not(test)));
+
+/// A Mac moves the window with everything at its top, even with a tab that is dragged somewhere
+/// else. So this is only allowed where nothing else is.
+#[cfg(target_os = "macos")]
+fn movable(window: &winit::window::Window, yes: bool) {
+    use objc2::{msg_send, runtime::AnyObject};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    // SAFETY: The view belongs to the window, which is there during a frame, and frames are drawn
+    // by the main thread. Both methods exist on all versions of macOS.
+    unsafe {
+        let view: &AnyObject = handle.ns_view.cast().as_ref();
+        let window: *mut AnyObject = msg_send![view, window];
+        if let Some(window) = window.as_ref() {
+            let _: () = msg_send![window, setMovable: yes];
+        }
+    }
+}
+
+/// Leaves room for the buttons that a Mac draws.
+fn lights(ui: &mut Ui) {
+    if MAC && ui.input(|i| i.viewport().fullscreen != Some(true)) {
+        ui.add_space(68.0 / ui.ctx().zoom_factor());
+    }
+}
+
 fn maximized(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.viewport().maximized.unwrap_or(false))
 }
@@ -357,7 +405,8 @@ fn resize_edges(ctx: &egui::Context) {
         let fixed = v.maximized == Some(true) || v.fullscreen == Some(true);
         (i.pointer.latest_pos(), i.pointer.primary_pressed(), fixed)
     });
-    let Some(pos) = pos.filter(|_| !fixed) else { return };
+    // A Mac does this by itself.
+    let Some(pos) = pos.filter(|_| !fixed && !MAC) else { return };
     let r = ctx.content_rect();
     let near = |a: f32, b: f32, size: f32| (a - b).abs() < size;
     let edge = near(pos.x, r.left(), 5.0)

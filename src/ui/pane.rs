@@ -203,6 +203,7 @@ impl App {
         let mut act = None;
         if i == 0 && !self.docked(Edge::Left) {
             ui.add_space(4.0);
+            super::lights(ui);
             if self.panel_button(ui, "Show left panel", false).clicked() {
                 self.show_panel(Edge::Left);
             }

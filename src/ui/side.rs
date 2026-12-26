@@ -32,6 +32,7 @@ impl App {
     pub(super) fn left(&mut self, ui: &mut Ui) {
         let bar = top(ui);
         self.bar(ui, bar, |app, ui| {
+            super::lights(ui);
             if app.panel_button(ui, "Hide left panel", false).clicked() {
                 app.hide_panel(Edge::Left);
             }
