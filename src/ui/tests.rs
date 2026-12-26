@@ -103,7 +103,7 @@ fn typing_saves_lists_continue_and_links_complete() {
     typed(&mut h, "- [ ] one");
     key(&mut h, Modifiers::NONE, Key::Enter);
     typed(&mut h, "see [[gar");
-    assert_eq!(h.state().complete.labels(), ["Garden"]);
+    assert_eq!(h.state().complete.labels(), ["Garden", "gar"]);
     key(&mut h, Modifiers::NONE, Key::Enter);
     typed(&mut h, "!");
     key(&mut h, CTRL, Key::S);
@@ -289,7 +289,8 @@ fn selected_text_stays_when_it_is_linked() {
     let at = spot(&mut h, 8);
     click(&mut h, at, PointerButton::Primary, 2);
     key(&mut h, CTRL, Key::K);
-    assert_eq!(h.state().complete.labels(), ["Garden beds"]);
+    // A note that is not there yet can be linked as well.
+    assert_eq!(h.state().complete.labels(), ["Garden beds", "beds"]);
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert!(text(&mut h).starts_with("about [[Garden beds|beds]]\n"));
     // In a table the bar between note and text must not end the cell.
@@ -609,6 +610,74 @@ fn the_trash_gives_things_back() {
     h.run_steps(3);
     assert!(!exists(".trash/E.md"));
     h.get_by_label_contains("Nothing here");
+}
+
+#[test]
+fn one_box_finds_notes_headings_tags_and_commands() {
+    let plan = "---\naliases: [Allotment]\n---\n# Garden plan\n## Water\ntext\n## Soil\n#plants";
+    let files = [
+        ("Other.md", "# One\n### Two"),
+        ("Garden plan.md", plan),
+        ("Projects/Shed.md", "# Roof"),
+        ("Projects/Garden tools.md", "x"),
+    ];
+    let (d, mut h) = harness("box", &files, Look::Live);
+    let ctx = h.ctx.clone();
+    let look_for = |h: &mut Ui, query: &str| {
+        h.state_mut().run(Cmd::QuickOpen, &ctx);
+        h.run_steps(3);
+        // The first letter may choose what to look for.
+        let first = query.chars().next().map_or(0, char::len_utf8);
+        typed(h, &query[..first]);
+        typed(h, &query[first..]);
+        h.run_steps(2);
+    };
+    let first = |h: &Ui| h.state().picks.labels()[0].to_owned();
+    for (query, label) in [
+        ("plan gard", "Garden plan"),
+        ("gt", "Garden tools"),
+        ("graden tools", "Garden tools"),
+        ("proj/she", "Shed"),
+        ("allot", "Allotment"),
+        ("roof", "Roof"),
+        ("garden soil", "Soil"),
+        ("plants", "plants"),
+        ("preferences", "Settings"),
+        (">gra", "Open graph"),
+        ("#", "One"),
+        ("#wat", "Water"),
+    ] {
+        look_for(&mut h, query);
+        assert_eq!(first(&h), label, "{query}");
+    }
+    let cursor = |h: &mut Ui| h.state_mut().front().unwrap().0.view.sels[0].head;
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(current(&h), "Garden plan.md");
+    assert_eq!(cursor(&mut h), plan.find("## Water").unwrap());
+    // Commands that were used come first the next time.
+    look_for(&mut h, ">gra");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(h.state().tab().unwrap().page == Page::Graph);
+    h.state_mut().run(Cmd::Palette, &ctx);
+    h.run_steps(3);
+    assert_eq!(first(&h), "Open graph");
+    key(&mut h, Modifiers::NONE, Key::Backspace);
+    assert!(h.state().overlay == Some(Overlay::Switcher));
+    // Keys choose where a note opens, and a name can be used even if others fit.
+    let (tabs, panes) = (|h: &Ui| h.state().panes[0].tabs.len(), |h: &Ui| h.state().panes.len());
+    let n = tabs(&h);
+    look_for(&mut h, "shed");
+    key(&mut h, CTRL, Key::Enter);
+    assert_eq!((tabs(&h), current(&h)), (n + 1, "Projects/Shed.md".to_owned()));
+    look_for(&mut h, "tools");
+    key(&mut h, Modifiers::ALT, Key::Enter);
+    assert_eq!((panes(&h), current(&h)), (2, "Projects/Garden tools.md".to_owned()));
+    look_for(&mut h, "Garden");
+    key(&mut h, Modifiers::SHIFT, Key::Enter);
+    assert_eq!(read(&d, "Garden.md"), "");
+    look_for(&mut h, "plants");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().search.query, "tag:#plants");
 }
 
 #[test]
@@ -1017,8 +1086,11 @@ fn large_vault_timing() {
     step(&mut h, "file tree");
     h.state_mut().run(Cmd::QuickOpen, &ctx);
     h.run_steps(1);
-    typed(&mut h, "note 9");
-    step(&mut h, "switcher");
+    step(&mut h, "box opens");
+    for text in ["n", "o", "t", "e", " ", "9", "g"] {
+        h.event(Event::Text(text.into()));
+        step(&mut h, &format!("typing {text} in it"));
+    }
     h.key_press(Key::Escape);
     h.run_steps(2);
     let t = std::time::Instant::now();
@@ -1094,6 +1166,10 @@ fn every_view_draws() {
     shot(&mut h, "panes");
     h.state_mut().run(Cmd::Palette, &ctx);
     shot(&mut h, "commands");
+    h.state_mut().run(Cmd::QuickOpen, &ctx);
+    h.run_steps(2);
+    typed(&mut h, "gard");
+    shot(&mut h, "box");
     h.state_mut().overlay = None;
     h.state_mut().run(Cmd::CloseTab, &ctx);
     h.state_mut().graph.options.tags = true;

@@ -7,6 +7,10 @@
 - Tables are edited in place: Tab and Enter move between cells, and columns line up when you leave.
 - Suggestions for notes, aliases, files, headings and tags, and a menu of blocks after `/`.
 - Select text and press Ctrl+K to link it to another note. The text stays as it is.
+- One box for notes, headings, tags and commands (Ctrl+O). `>` shows only commands and `#` only headings, which also have a shortcut of their own (Ctrl+Shift+O). Alt+Enter opens a note to the side, and Shift+Enter creates one even if others fit.
+- Names are found by words in any order, by first letters (`gp` for "Garden plan") and with a typing mistake. The letters that fit are marked.
+- Commands are found by other words too, such as "preferences" or "dark mode", and those you used last come first.
+- While you type a link, a note that does not exist yet is offered as well.
 - Find and replace in a note (Ctrl+F, Ctrl+H, F3), with whole words, case and regular expressions.
 - Search in all notes understands quotes, `-word`, `OR`, parentheses, regular expressions and the operators of Obsidian: `tag:`, `path:`, `file:`, `line:`, `block:`, `section:`, `task-todo:`, `[property:value]` and others.
 - Results are sorted by how well they match, show the finished text with the matches marked, and can be gone through with the arrow keys. F3 goes on in the note that was opened.

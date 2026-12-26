@@ -55,12 +55,12 @@ pub struct Pattern {
     options: Options,
 }
 
-fn lower(c: char) -> char {
+pub fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
 /// The lowercase letter without its accent.
-fn bare(c: char) -> char {
+pub fn bare(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
     }

@@ -1,11 +1,12 @@
 //! Suggestions while writing: notes and headings to link to, tags, and blocks to insert.
 
-use crate::app::{App, Cmd, fuzzy};
+use crate::app::{App, Cmd};
 use crate::buffer::{Change, Edit, Kind as How, Sel};
 use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Turn};
 use crate::edit::{Doc, Look, headings, mix, table};
-use crate::vault::Vault;
+use crate::fit::{GUESS, Query};
+use crate::vault::{Note, Vault};
 use eframe::egui::{
     self, Align2, Event, FontId, Frame, Key, Modifiers, Rect, ScrollArea, Ui, vec2,
 };
@@ -137,6 +138,8 @@ fn blocks() -> Vec<(Item, &'static str)> {
 
 fn suggest(kind: &Kind, typed: &str, vault: &Vault, note: &Path, doc: &Doc) -> Vec<Item> {
     let mut found: Vec<(usize, Item)> = Vec::new();
+    let query = Query::new(typed);
+    let fit = |text: &str| query.fit(text).map(|f| f.score);
     match kind {
         Kind::Link { embed } => {
             for n in vault.notes.values() {
@@ -149,9 +152,9 @@ fn suggest(kind: &Kind, typed: &str, vault: &Vault, note: &Path, doc: &Doc) -> V
                     put: Put::Link(link),
                 };
                 // The note itself comes last, as it is hardly ever what is looked for.
-                let own = if n.path == note { 9000 } else { 0 };
-                let alias = n.info.aliases.iter().filter_map(|a| Some((fuzzy(typed, a)?, a)));
-                let score = fuzzy(typed, &name);
+                let own = if n.path == note { 9 * GUESS } else { 0 };
+                let alias = n.info.aliases.iter().filter_map(|a| Some((fit(a)?, a)));
+                let score = fit(&name);
                 match alias.min().filter(|a| score.is_none_or(|s| a.0 < s)) {
                     Some((a, alias)) => {
                         let text = format!("{link}|{alias}");
@@ -160,15 +163,23 @@ fn suggest(kind: &Kind, typed: &str, vault: &Vault, note: &Path, doc: &Doc) -> V
                     None => found.extend(score.map(|s| (s + own, item(name, link)))),
                 }
             }
+            // A note that does not exist yet comes before those that may not be meant.
+            let same = |name: &str| name.to_lowercase() == typed.trim().to_lowercase();
+            let known = |n: &Note| same(&n.name()) || n.info.aliases.iter().any(|a| same(a));
+            if !embed && !typed.trim().is_empty() && !vault.notes.values().any(known) {
+                let (label, detail) = (typed.trim().to_owned(), "new note".to_owned());
+                let put = Put::Link(label.clone());
+                found.push((GUESS - 1, Item { icon: icon::PLUS, label, detail, put }));
+            }
             for f in &vault.files {
                 let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let Some(score) = fuzzy(typed, &name) else { continue };
+                let Some(score) = fit(&name) else { continue };
                 let icon =
                     if crate::render::is_image(&name) { icon::IMAGE } else { icon::PAPERCLIP };
                 let detail = f.parent().unwrap_or(Path::new("")).to_string_lossy().into();
                 let put = Put::Link(name.clone());
                 // Files are mostly embedded and notes mostly linked.
-                let score = if *embed { score } else { score + 6000 };
+                let score = if *embed { score } else { score + 5 * GUESS };
                 found.push((score, Item { icon, label: name, detail, put }));
             }
         }
@@ -180,7 +191,7 @@ fn suggest(kind: &Kind, typed: &str, vault: &Vault, note: &Path, doc: &Doc) -> V
                 None => None,
             };
             for h in list.unwrap_or_default() {
-                let Some(score) = fuzzy(typed, &h.text) else { continue };
+                let Some(score) = fit(&h.text) else { continue };
                 // Symbols with a meaning in links would cut the link short.
                 let link = h.text.replace(['#', '|', '^', '[', ']'], " ");
                 let link = link.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -191,7 +202,7 @@ fn suggest(kind: &Kind, typed: &str, vault: &Vault, note: &Path, doc: &Doc) -> V
         }
         Kind::Tag => {
             for (tag, n) in vault.tags() {
-                let Some(score) = fuzzy(typed, &tag).filter(|_| tag != typed) else { continue };
+                let Some(score) = fit(&tag).filter(|_| tag != typed) else { continue };
                 let put = Put::Text(tag.clone());
                 let detail = n.to_string();
                 found.push((score, Item { icon: icon::HASH, label: tag, detail, put }));
@@ -199,9 +210,10 @@ fn suggest(kind: &Kind, typed: &str, vault: &Vault, note: &Path, doc: &Doc) -> V
         }
         Kind::Slash => {
             for (k, (item, words)) in blocks().into_iter().enumerate() {
-                let label = fuzzy(typed, &item.label).filter(|s| *s < 5000);
-                let other = words.split(' ').filter_map(|w| fuzzy(typed, w)).min();
-                let score = label.into_iter().chain(other.filter(|s| *s < 1000)).min();
+                let label = fit(&item.label).filter(|s| *s < GUESS);
+                // Other words have to start like this.
+                let other = fit(words).filter(|s| *s < 60);
+                let score = label.into_iter().chain(other).min();
                 let score = if typed.is_empty() { Some(k) } else { score };
                 found.extend(score.map(|s| (s, item)));
             }

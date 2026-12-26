@@ -39,7 +39,8 @@ Flint remembers the folder, so next time run `flint` alone.
 | Keys | Action |
 |:--|:--|
 | Ctrl+P | All commands |
-| Ctrl+O | Open or create a note |
+| Ctrl+O | Go to a note, heading, tag or command, or create a note |
+| Ctrl+Shift+O | Go to a heading |
 | Ctrl+N | New note |
 | Ctrl+E | Switch between reading and writing |
 | Ctrl+Shift+E | Show the Markdown source |

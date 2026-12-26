@@ -1,6 +1,6 @@
 //! Open notes, the tabs that show them and the panes that hold the tabs.
 
-use crate::app::App;
+use crate::app::{App, Cmd};
 use crate::edit::blocks::Role;
 use crate::edit::{Doc, Look, Place, View};
 use crate::history;
@@ -214,6 +214,7 @@ pub struct Session {
     order: Order,
     notes_only: bool,
     trashed: Vec<(PathBuf, PathBuf, DateTime<Utc>)>,
+    used: Vec<Cmd>,
 }
 
 /// State of the workspace that the interface does not need to know about.
@@ -693,6 +694,7 @@ impl App {
             order: self.tree.order,
             notes_only: self.tree.notes_only,
             trashed: self.trashed.clone(),
+            used: self.used.clone(),
         };
         let written = path
             .parent()
@@ -712,7 +714,7 @@ impl App {
         self.expanded = s.expanded.into_iter().collect();
         (self.search.history, self.search.sort) = (s.searches, s.sort);
         (self.tree.order, self.tree.notes_only) = (s.order, s.notes_only);
-        self.trashed = s.trashed;
+        (self.trashed, self.used) = (s.trashed, s.used);
         let mut panes = Vec::new();
         for (k, saved) in s.panes.into_iter().enumerate() {
             let mut pane = Pane { share: saved.share.clamp(0.05, 1.0), ..Default::default() };

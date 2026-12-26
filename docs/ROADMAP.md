@@ -24,7 +24,7 @@ Items are checked off in the commit that finishes them.
 - [x] Find and replace in a note
 - [x] Search with `tag:`, `path:`, quotes and `-`, ignoring accents, with highlighted matches
 - [x] Replace across all notes, with a preview
-- [ ] One box to jump to notes, headings and commands, recent notes first
+- [x] One box to jump to notes, headings and commands, recent notes first
 - [ ] Previews when hovering over a link
 - [ ] Unlinked mentions with a button that links them
 

@@ -5,7 +5,6 @@ use crate::config::{Config, Paths};
 use crate::date;
 use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
-use crate::find::fold;
 use crate::graph::Graph;
 use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
@@ -13,7 +12,7 @@ use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::system;
 use crate::theme::{self, Palette};
 use crate::ui::search::{List, Search};
-use crate::ui::{Outline, complete::Complete, files::Tree, find::Find, history::Past};
+use crate::ui::{Outline, complete::Complete, files::Tree, find::Find, history::Past, pick::Picks};
 use crate::vault::{Vault, is_note, name, stem};
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate, Utc};
@@ -33,10 +32,12 @@ pub enum Side {
     Tags,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Overlay {
+    /// Finds notes, headings, tags and commands.
     Switcher,
     Commands,
+    Headings,
     Templates,
     Rename(PathBuf),
     Move(PathBuf),
@@ -45,10 +46,11 @@ pub enum Overlay {
     Settings,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Cmd {
     NewNote,
     QuickOpen,
+    Headings,
     Palette,
     Search,
     Files,
@@ -143,7 +145,8 @@ type Shortcut = Option<(Modifiers, Key)>;
 
 /// Every command with its label and shortcut. The palette and key handling both use this table.
 pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
-    (Cmd::QuickOpen, "Open note", Some((CTRL, Key::O))),
+    (Cmd::QuickOpen, "Go to a note, heading or command", Some((CTRL, Key::O))),
+    (Cmd::Headings, "Go to a heading", Some((CTRL_SHIFT, Key::O))),
     (Cmd::NewNote, "New note", Some((CTRL, Key::N))),
     (Cmd::Daily, "Open today's note", Some((CTRL_SHIFT, Key::D))),
     (Cmd::Search, "Search in all notes", Some((CTRL_SHIFT, Key::F))),
@@ -213,6 +216,47 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Settings, "Settings", Some((CTRL, Key::Comma))),
     (Cmd::OpenVault, "Open another folder", None),
 ];
+
+/// Other words people use for a command, to find it by.
+pub fn also(cmd: Cmd) -> &'static str {
+    match cmd {
+        Cmd::QuickOpen => "open quick switcher",
+        Cmd::NewNote => "create add",
+        Cmd::Daily => "daily journal",
+        Cmd::Search => "find everywhere",
+        Cmd::Palette => "palette actions",
+        Cmd::Files => "explorer sidebar",
+        Cmd::Replace => "substitute",
+        Cmd::Graph => "map network links",
+        Cmd::Read => "preview view mode edit",
+        Cmd::Source => "raw code view mode",
+        Cmd::Split | Cmd::OtherPane => "split window column pane",
+        Cmd::PinTab => "lock keep",
+        Cmd::Rename => "change name title",
+        Cmd::Trash => "delete remove",
+        Cmd::UndoFiles => "restore take back delete",
+        Cmd::History => "versions recovery restore snapshots changes",
+        Cmd::OpenTrash => "deleted removed restore bin recycle",
+        Cmd::Highlight => "mark color",
+        Cmd::Math => "formula equation latex",
+        Cmd::Comment => "hide",
+        Cmd::Heading(_) => "title section",
+        Cmd::Task => "todo checkbox checklist",
+        Cmd::Bullets => "unordered points",
+        Cmd::Numbers => "ordered",
+        Cmd::Callout => "box note tip warning",
+        Cmd::Divider => "line rule separator",
+        Cmd::Attach => "image embed attachment photo",
+        Cmd::SelectNext => "multiple cursors",
+        Cmd::FoldAll => "collapse close",
+        Cmd::UnfoldAll => "expand open",
+        Cmd::LeftPanel | Cmd::RightPanel => "sidebar toggle hide",
+        Cmd::Theme => "dark mode appearance colors",
+        Cmd::Settings => "preferences options configuration",
+        Cmd::OpenVault => "vault switch change",
+        _ => "",
+    }
+}
 
 pub fn shortcut_text(cmd: Cmd) -> String {
     let found = COMMANDS.iter().find(|c| c.0 == cmd).and_then(|c| c.2);
@@ -300,6 +344,9 @@ pub struct App {
     /// Where things in the trash are, where they were, and since when they are there.
     pub trashed: Vec<(PathBuf, PathBuf, DateTime<Utc>)>,
     pub past: Past,
+    pub picks: Picks,
+    /// Commands that were chosen from a list, the last one first.
+    pub used: Vec<Cmd>,
     /// Blur state last requested from the desktop.
     pub blurred: Option<bool>,
     #[cfg(target_os = "linux")]
@@ -361,6 +408,8 @@ impl App {
             changes: Vec::new(),
             trashed: Vec::new(),
             past: Past::default(),
+            picks: Picks::default(),
+            used: Vec::new(),
             blurred: None,
             #[cfg(target_os = "linux")]
             wayland_blur: None,
@@ -682,15 +731,6 @@ impl App {
         date::fill(text, title, when, formats)
     }
 
-    pub fn templates(&self) -> Vec<PathBuf> {
-        let dir = self.template_folder();
-        let Some(v) = &self.vault else { return Vec::new() };
-        if dir.as_os_str().is_empty() {
-            return Vec::new();
-        }
-        v.notes.keys().filter(|p| p.starts_with(&dir)).cloned().collect()
-    }
-
     pub fn insert_template(&mut self, path: &Path) {
         let Some(note) = self.vault.as_ref().and_then(|v| v.notes.get(path)) else { return };
         let Some(title) = self.current().map(stem) else { return };
@@ -977,6 +1017,7 @@ impl App {
                 self.new_note(&dir);
             }
             Cmd::QuickOpen => self.show(Overlay::Switcher),
+            Cmd::Headings => self.show(Overlay::Headings),
             Cmd::Palette => self.show(Overlay::Commands),
             Cmd::Template => self.show(Overlay::Templates),
             Cmd::Settings => self.show(Overlay::Settings),
@@ -1114,23 +1155,4 @@ impl App {
             Cmd::OpenVault => self.pick_folder(ctx),
         }
     }
-}
-
-/// Ranks fuzzy matches: prefix, then substring, then scattered letters. Lower is better.
-pub fn fuzzy(query: &str, text: &str) -> Option<usize> {
-    // Accents only matter if some were typed.
-    let (mut q, mut t) = (query.trim().to_lowercase(), text.to_lowercase());
-    if fold(&q) == q {
-        t = fold(&t);
-    }
-    q.retain(|c| c != '\n');
-    if let Some(i) = t.find(&q) {
-        return Some(if i == 0 { t.len() } else { 1000 + i + t.len() });
-    }
-    let mut letters = t.char_indices();
-    let mut last = 0;
-    for c in q.chars().filter(|c| !c.is_whitespace()) {
-        last = letters.find(|(_, x)| *x == c)?.0;
-    }
-    Some(5000 + last)
 }

@@ -10,6 +10,7 @@ mod config;
 mod date;
 mod edit;
 mod find;
+mod fit;
 mod graph;
 mod history;
 mod md;

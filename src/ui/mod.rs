@@ -7,6 +7,7 @@ pub mod history;
 mod menu;
 mod overlay;
 mod pane;
+pub mod pick;
 pub mod search;
 mod side;
 #[cfg(test)]
