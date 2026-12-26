@@ -1,11 +1,15 @@
 //! Joins what was written into one note in two places, such as on two devices.
 //!
-//! Lines that only one side touched are taken from there. Where both changed the same lines, their
-//! words are compared. What cannot be joined without guessing is left to somebody who can read it.
+//! Lines that only one side touched are taken from there. Where both changed something, lines that
+//! look alike are taken for the same one, and their words are compared. What cannot be joined
+//! without guessing is left to somebody who can read it.
 
 use similar::{MergeResolution, TextMerge};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use unicode_segmentation::UnicodeSegmentation;
+
+/// The largest number of pairs of lines that are compared with each other.
+const MOST: usize = 20_000;
 
 /// Joins two texts that were both made out of `base`. New lines at the same place follow each
 /// other, those of `theirs` first. There is nothing if both changed the same words.
@@ -43,21 +47,127 @@ fn lines(base: &str, ours: &str, theirs: &str) -> Option<String> {
             MergeResolution::Unchanged | MergeResolution::Ours | MergeResolution::Both => {
                 out.push_str(&ours);
             }
-            _ if region.base_range().is_empty() => out.push_str(&both(&ours, &theirs)),
             _ => {
                 let base: String =
                     region.base_range().filter_map(|i| merged.base_line(i)).collect();
-                out.push_str(&words(&base, &ours, &theirs)?);
+                out.push_str(&neighbors(&base, &ours, &theirs)?);
             }
         }
     }
     Some(out)
 }
 
+/// Joins changes to lines that are next to each other.
+fn neighbors(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let split = |s| str::split_inclusive(s, '\n').collect::<Vec<_>>();
+    let (base, ours, theirs) = (split(base), split(ours), split(theirs));
+    let (in_ours, in_theirs) = (pairs(&base, &ours)?, pairs(&base, &theirs)?);
+    let mut out = String::new();
+    // The first lines that were not written yet.
+    let (mut b, mut o, mut t) = (0, 0, 0);
+    for (i, line) in base.iter().enumerate() {
+        // Both sides still have this line, so what is before and after it can be told apart.
+        let (Some(oi), Some(ti)) = (in_ours[i], in_theirs[i]) else { continue };
+        out.push_str(&between(&base[b..i], &ours[o..oi], &theirs[t..ti])?);
+        out.push_str(&words(line, ours[oi], theirs[ti])?);
+        (b, o, t) = (i + 1, oi + 1, ti + 1);
+    }
+    out.push_str(&between(&base[b..], &ours[o..], &theirs[t..])?);
+    Some(out)
+}
+
+/// Finds the line that every line of `base` has become, if there is one.
+fn pairs(base: &[&str], side: &[&str]) -> Option<Vec<Option<usize>>> {
+    if base.len() * side.len() > MOST {
+        return None;
+    }
+    let text = |line: &&'_ str| -> Vec<String> {
+        let bare = line.trim_end();
+        let words = bare[mark(bare)..].split_word_bounds().filter(|w| !w.trim().is_empty());
+        words.map(str::to_owned).collect()
+    };
+    let (olds, news): (Vec<_>, Vec<_>) =
+        (base.iter().map(text).collect(), side.iter().map(text).collect());
+    // The best sum for the ends of both, beginning with a line each.
+    let mut best = vec![vec![0.0f32; side.len() + 1]; base.len() + 1];
+    let mut like = vec![vec![0.0f32; side.len()]; base.len()];
+    for i in (0..base.len()).rev() {
+        for j in (0..side.len()).rev() {
+            like[i][j] = if base[i] == side[j] { 1.0 } else { 0.9 * alike(&olds[i], &news[j]) };
+            best[i][j] = (like[i][j] + best[i + 1][j + 1]).max(best[i + 1][j]).max(best[i][j + 1]);
+        }
+    }
+    let (mut out, mut i, mut j) = (vec![None; base.len()], 0, 0);
+    while i < base.len() && j < side.len() {
+        if best[i][j] == best[i + 1][j] {
+            i += 1;
+        } else if best[i][j] == best[i][j + 1] {
+            j += 1;
+        } else {
+            out[i] = Some(j);
+            (i, j) = (i + 1, j + 1);
+        }
+    }
+    // Something else at the same place is still the same line.
+    let (mut b, mut s) = (0, 0);
+    for i in 0..=base.len() {
+        let end = if i < base.len() { out[i] } else { Some(side.len()) };
+        let Some(end) = end else { continue };
+        if i - b == end - s {
+            (b..i).zip(s..).for_each(|(b, s)| out[b] = Some(s));
+        }
+        (b, s) = (i + 1, end + 1);
+    }
+    Some(out)
+}
+
+/// How much the words of two lines have in common: 0 if they are not the same line, and up to 1.
+fn alike(a: &[String], b: &[String]) -> f32 {
+    // Something was only added at the end.
+    if a.starts_with(b) || b.starts_with(a) {
+        return if a.is_empty() == b.is_empty() { 1.0 } else { 0.0 };
+    }
+    let mut left: HashMap<&String, usize> = HashMap::new();
+    a.iter().for_each(|w| *left.entry(w).or_default() += 1);
+    let both = b.iter().filter(|w| match left.get_mut(w) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    });
+    let share = 2.0 * both.count() as f32 / (a.len() + b.len()) as f32;
+    if share >= 0.5 { share } else { 0.0 }
+}
+
+/// Joins what is between two lines that both sides have.
+fn between(base: &[&str], ours: &[&str], theirs: &[&str]) -> Option<String> {
+    let within = |part: &[&str], all: &[&str]| {
+        let mut lines = all.iter();
+        part.iter().all(|line| lines.any(|l| l == line))
+    };
+    // Without lines that one side removed, if that is all it did, what the other one added stays.
+    let without = |all: &[&str], less: &[&str]| -> String {
+        let mut stay = less.iter().peekable();
+        let mut old = base.iter().peekable();
+        let keep = |line: &&&str| {
+            if old.next_if_eq(line).is_none() { true } else { stay.next_if_eq(line).is_some() }
+        };
+        all.iter().filter(keep).copied().collect()
+    };
+    match () {
+        () if ours == theirs || theirs == base => Some(ours.concat()),
+        () if ours == base => Some(theirs.concat()),
+        () if base.is_empty() => Some(both(ours, theirs)),
+        () if within(ours, base) && within(base, theirs) => Some(without(theirs, ours)),
+        () if within(theirs, base) && within(base, ours) => Some(without(ours, theirs)),
+        () => None,
+    }
+}
+
 /// Lines that were added at the same place. Those that both begin with are written once.
-fn both(ours: &str, theirs: &str) -> String {
-    let [ours, theirs] = [ours, theirs].map(|s| s.split_inclusive('\n').collect::<Vec<_>>());
-    let start = ours.iter().zip(&theirs).take_while(|(a, b)| a == b).count();
+fn both(ours: &[&str], theirs: &[&str]) -> String {
+    let start = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
     let (first, ours) = ours.split_at(start);
     let theirs = &theirs[start..];
     // Properties also end with the same line.
@@ -68,7 +178,7 @@ fn both(ours: &str, theirs: &str) -> String {
     [first, &theirs[..theirs.len() - end], ours, last].concat().concat()
 }
 
-/// Joins changes to different words of the same lines.
+/// Joins changes to different words of the same line.
 fn words(base: &str, ours: &str, theirs: &str) -> Option<String> {
     // Every word becomes a line, because lines are what can be joined.
     let split = |s: &str| pieces(s).iter().map(|p| escape(p) + "\n").collect::<String>();
@@ -179,6 +289,8 @@ mod tests {
         check(base, ours, base, Some(ours));
         check(base, ours, ours, Some(ours));
         // A line that one side removed stays away if the other did not touch it.
+        check("a\nb\nc\n", "a\nc\n", "a\nx\nb\ny\nc\n", Some("a\nx\ny\nc\n"));
+        check("a\nb\nc\n", "a\nx\nb\nc\n", "a\nc\n", Some("a\nx\nc\n"));
         check("a\nb\nc\nd\n", "a\nc\nd\n", "a\nb\nc\nD\n", Some("a\nc\nD\n"));
         check("", "a\n", "b\n", Some("b\na\n"));
     }
@@ -191,6 +303,10 @@ mod tests {
         check(base, ours, theirs, Some("- [x] Beans\n- [x] Soil\n- [x] Call Ann today\n"));
         // Ticked in one place and written on in the other.
         check("- [ ] Call", "- [x] Call", "- [ ] Call Ann", Some("- [x] Call Ann"));
+        let (ours, theirs) =
+            ("- [x] Call\n- [ ] Peas\n", "- [ ] Call Ann today or so\n- [ ] Corn\n");
+        let joined = "- [x] Call Ann today or so\n- [ ] Corn\n- [ ] Peas\n";
+        check("- [ ] Call\n", ours, theirs, Some(joined));
         check("1. [ ] Call\n", "1. [x] Call\n", "1. [ ] Phone\n", Some("1. [x] Phone\n"));
     }
 
@@ -215,6 +331,8 @@ mod tests {
         check(base, ours, "Water the beans twice, every morning before work.\n", None);
         check(base, "", theirs, None);
         check("buy\n", "buy milk\n", "buy milk and eggs\n", None);
+        // Two new lines instead of the same old one.
+        check("Water the beans\n", "Give peas a drink\n", "Buy some corn\n", None);
         check("a\\n b c\r\n", "A\\n b c\r\n", "a\\n b C\r\n", Some("A\\n b C\r\n"));
     }
 
@@ -272,10 +390,8 @@ mod tests {
             // Every word that somebody added is there, and what nobody touched as well.
             for word in ours.iter().chain(&theirs).flat_map(|l| l.split(' ')) {
                 if word.starts_with("our") || word.starts_with("their") {
-                    assert!(
-                        out.contains(word),
-                        "{seed}: {word} is missing in {out:?} of {texts:?}"
-                    );
+                    let count = out.split_whitespace().filter(|w| *w == word).count();
+                    assert_eq!(count, 1, "{seed}: {word} in {out:?} of {texts:?}");
                 }
             }
             for line in base.iter().filter(|l| ours.contains(l) && theirs.contains(l)) {
