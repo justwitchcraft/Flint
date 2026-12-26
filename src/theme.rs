@@ -1,4 +1,4 @@
-//! Flint's look: warm stone neutrals with a single ember accent, and the Inter typeface.
+//! Flint's look: quiet neutrals tinted by one accent the user picks, and the Inter typeface.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
@@ -8,6 +8,8 @@ use eframe::egui::{
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
     pub dark: bool,
+    /// Opacity of the window background, from 0 to 1.
+    pub opacity: f32,
     /// Window background, visible around the page.
     pub base: Color32,
     /// The page notes are written on.
@@ -22,6 +24,7 @@ pub struct Palette {
     pub accent: Color32,
     pub accent_soft: Color32,
     pub mark: Color32,
+    pub amber: Color32,
     pub green: Color32,
     pub red: Color32,
     pub blue: Color32,
@@ -31,45 +34,87 @@ const fn rgb(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
+/// Accent colors offered in the settings. The first one is the default.
+pub const ACCENTS: [(&str, [u8; 3]); 6] = [
+    ("Violet", [0xb0, 0x88, 0xf9]),
+    ("Ember", [0xf0, 0x8a, 0x4b]),
+    ("Rose", [0xee, 0x7c, 0xa4]),
+    ("Sky", [0x6c, 0xb4, 0xee]),
+    ("Moss", [0x86, 0xc0, 0x7a]),
+    ("Gold", [0xdd, 0xb2, 0x4e]),
+];
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    a.lerp_to_gamma(b, t)
+}
+
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let luminance = |c: Color32| {
+        let c = egui::Rgba::from(c);
+        0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    a.max(b) / a.min(b)
+}
+
 impl Palette {
-    pub fn new(dark: bool) -> Self {
+    pub fn new(dark: bool, accent: [u8; 3], opacity: f32) -> Self {
+        let raw = Color32::from_rgb(accent[0], accent[1], accent[2]);
+        let grey = |v: u8| mix(Color32::from_gray(v), raw, if dark { 0.045 } else { 0.03 });
+        let page = grey(if dark { 0x1b } else { 0xfc });
+        // Any color can be picked, so shift it until text in that color is readable.
+        let toward = if dark { Color32::WHITE } else { Color32::BLACK };
+        let accent = (0..=20)
+            .map(|i| mix(raw, toward, i as f32 * 0.05))
+            .find(|c| contrast(*c, page) >= 4.5)
+            .unwrap_or(toward);
+        let shared = Self {
+            dark,
+            opacity: opacity.clamp(0.0, 1.0),
+            base: grey(0x13),
+            page,
+            inset: grey(0x26),
+            hover: grey(0x2c),
+            line: grey(0x34),
+            text: grey(0xe4),
+            muted: grey(0x9c),
+            faint: grey(0x6a),
+            accent,
+            accent_soft: mix(page, accent, if dark { 0.24 } else { 0.18 }),
+            mark: rgb(0x5a4a1e),
+            amber: rgb(0xe3a857),
+            green: rgb(0x8fbf7f),
+            red: rgb(0xe5736b),
+            blue: rgb(0x7fb0d0),
+        };
         if dark {
-            Self {
-                dark,
-                base: rgb(0x161412),
-                page: rgb(0x1e1b19),
-                inset: rgb(0x282420),
-                hover: rgb(0x2e2925),
-                line: rgb(0x35302b),
-                text: rgb(0xe6dfd7),
-                muted: rgb(0xa1978c),
-                faint: rgb(0x6d645b),
-                accent: rgb(0xf08a4b),
-                accent_soft: rgb(0x46301f),
-                mark: rgb(0x5a4a1e),
-                green: rgb(0x8fbf7f),
-                red: rgb(0xe5736b),
-                blue: rgb(0x7fb0d0),
-            }
-        } else {
-            Self {
-                dark,
-                base: rgb(0xeeeae4),
-                page: rgb(0xfcfaf7),
-                inset: rgb(0xf1ede7),
-                hover: rgb(0xe5dfd7),
-                line: rgb(0xdcd5cb),
-                text: rgb(0x2b2622),
-                muted: rgb(0x71675d),
-                faint: rgb(0xa69c90),
-                accent: rgb(0xc2551a),
-                accent_soft: rgb(0xf8dfcd),
-                mark: rgb(0xfbe9a6),
-                green: rgb(0x4d8340),
-                red: rgb(0xbb3f38),
-                blue: rgb(0x31708f),
-            }
+            return shared;
         }
+        Self {
+            base: grey(0xec),
+            inset: grey(0xf0),
+            hover: grey(0xe2),
+            line: grey(0xd8),
+            text: grey(0x24),
+            muted: grey(0x68),
+            faint: grey(0x9c),
+            mark: rgb(0xfbe9a6),
+            amber: rgb(0x9a6411),
+            green: rgb(0x4d8340),
+            red: rgb(0xbb3f38),
+            blue: rgb(0x31708f),
+            ..shared
+        }
+    }
+
+    /// Window background, letting the desktop show through.
+    pub fn base_fill(&self) -> Color32 {
+        self.base.gamma_multiply(self.opacity)
+    }
+
+    /// Page background. It is painted over the window background, so it needs less paint.
+    pub fn page_fill(&self) -> Color32 {
+        self.page.gamma_multiply(self.opacity * self.opacity)
     }
 
     pub fn callout(&self, kind: &str) -> Color32 {
@@ -77,7 +122,7 @@ impl Palette {
             "tip" | "hint" | "success" | "check" | "done" => self.green,
             "danger" | "error" | "bug" | "failure" | "fail" | "missing" => self.red,
             "warning" | "caution" | "attention" | "important" | "question" | "help" | "faq" => {
-                self.accent
+                self.amber
             }
             "quote" | "cite" | "example" => self.muted,
             _ => self.blue,
@@ -172,4 +217,21 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
         s.spacing.icon_width = 16.0;
         s.interaction.selectable_labels = false;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_accent_stays_readable() {
+        let extremes = [[0, 0, 0], [255, 255, 255], [0, 0, 255], [255, 255, 0]];
+        for accent in ACCENTS.iter().map(|a| a.1).chain(extremes) {
+            for dark in [true, false] {
+                let p = Palette::new(dark, accent, 1.0);
+                assert!(contrast(p.accent, p.page) >= 4.5, "{accent:?}, dark: {dark}");
+                assert!(contrast(p.text, p.page) >= 7.0, "{accent:?}, dark: {dark}");
+            }
+        }
+    }
 }

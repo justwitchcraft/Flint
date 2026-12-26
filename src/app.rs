@@ -179,6 +179,10 @@ pub struct App {
     pub status: (u64, String),
     pub toast: Option<(String, Instant)>,
     pub confirm_trash: Option<PathBuf>,
+    /// Blur state last requested from the desktop.
+    pub blurred: Option<bool>,
+    #[cfg(target_os = "linux")]
+    pub wayland_blur: Option<crate::blur::Blur>,
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
     scanned: Instant,
@@ -187,7 +191,7 @@ pub struct App {
 
 impl App {
     pub fn new(ctx: &egui::Context, config: Config, config_path: Option<PathBuf>) -> Self {
-        let palette = Palette::new(config.dark);
+        let palette = Palette::new(config.dark, config.accent, config.opacity);
         theme::install_fonts(ctx);
         theme::apply(ctx, &palette);
         let mut app = Self {
@@ -220,6 +224,9 @@ impl App {
             status: Default::default(),
             toast: None,
             confirm_trash: None,
+            blurred: None,
+            #[cfg(target_os = "linux")]
+            wayland_blur: None,
             back: Vec::new(),
             forward: Vec::new(),
             scanned: Instant::now(),
@@ -652,7 +659,13 @@ impl App {
 
     pub fn set_theme(&mut self, ctx: &egui::Context, dark: bool) {
         self.config.dark = dark;
-        self.palette = Palette::new(dark);
+        self.restyle(ctx);
+    }
+
+    /// Applies the appearance settings.
+    pub fn restyle(&mut self, ctx: &egui::Context) {
+        let c = &self.config;
+        self.palette = Palette::new(c.dark, c.accent, c.opacity);
         theme::apply(ctx, &self.palette);
     }
 

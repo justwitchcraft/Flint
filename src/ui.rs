@@ -16,14 +16,39 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let blur = self.config.blur && self.config.opacity < 1.0;
+        if self.blurred != Some(blur)
+            && let Some(window) = frame.winit_window()
+        {
+            window.set_blur(blur);
+            #[cfg(target_os = "linux")]
+            {
+                if self.blurred.is_none() {
+                    self.wayland_blur = crate::blur::Blur::new(&*frame);
+                }
+                if let Some(b) = &mut self.wayland_blur {
+                    b.set(blur);
+                }
+            }
+            self.blurred = Some(blur);
+            ui.ctx().request_repaint();
+        }
         self.draw(ui);
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
     }
 
     fn on_exit(&mut self) {
         self.save_all();
         self.save_config();
     }
+}
+
+fn dialog(ctx: &egui::Context) -> Frame {
+    Frame::popup(&ctx.global_style()).corner_radius(12).inner_margin(18)
 }
 
 fn job(text: &str, size: f32, weight: f32, color: egui::Color32) -> egui::text::LayoutJob {
@@ -75,7 +100,7 @@ impl App {
 
     fn welcome(&mut self, ui: &mut Ui) {
         let p = self.palette;
-        CentralPanel::default().frame(Frame::new().fill(p.base)).show(ui, |ui| {
+        CentralPanel::default().frame(Frame::new().fill(p.base_fill())).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.3);
                 ui.label(RichText::new(icon::FIRE_SIMPLE).font(theme::icons(44.0)).color(p.accent));
@@ -444,7 +469,7 @@ impl App {
         self.tab_strip(ui);
         ui.add_space(4.0);
         let frame = Frame::new()
-            .fill(p.page)
+            .fill(p.page_fill())
             .corner_radius(12)
             .stroke(Stroke::new(1.0, p.line.gamma_multiply(0.6)));
         frame.show(ui, |ui| {
@@ -897,23 +922,24 @@ impl App {
 
     fn overlays(&mut self, ctx: &egui::Context) {
         if let Some(path) = self.confirm_trash.clone() {
-            let modal = egui::Modal::new(egui::Id::unique("trash")).show(ctx, |ui| {
-                ui.set_width(340.0);
-                let name = vault::stem(&path);
-                ui.label(RichText::new(format!("Move \"{name}\" to trash?")).size(16.0));
-                let note = "It stays in the .trash folder, so you can get it back.";
-                ui.label(RichText::new(note).color(self.palette.muted));
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Move to trash").clicked() {
-                        self.trash(&path);
-                        self.confirm_trash = None;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.confirm_trash = None;
-                    }
+            let modal =
+                egui::Modal::new(egui::Id::unique("trash")).frame(dialog(ctx)).show(ctx, |ui| {
+                    ui.set_width(340.0);
+                    let name = vault::stem(&path);
+                    ui.label(RichText::new(format!("Move \"{name}\" to trash?")).size(16.0));
+                    let note = "It stays in the .trash folder, so you can get it back.";
+                    ui.label(RichText::new(note).color(self.palette.muted));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Move to trash").clicked() {
+                            self.trash(&path);
+                            self.confirm_trash = None;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_trash = None;
+                        }
+                    });
                 });
-            });
             if modal.should_close() {
                 self.confirm_trash = None;
             }
@@ -922,32 +948,35 @@ impl App {
         let Some(overlay) = self.overlay.clone() else { return };
         let area = egui::Modal::default_area(egui::Id::unique("overlay"))
             .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0));
-        let modal = egui::Modal::new(egui::Id::unique("overlay")).area(area).show(ctx, |ui| {
-            ui.set_width(520.0f32.min(ctx.content_rect().width() - 60.0));
-            match &overlay {
-                Overlay::Settings => self.settings(ui),
-                Overlay::Rename(path) => {
-                    let hint = "Folder/Name";
-                    if self.prompt(ui, "Rename or move note", hint) {
-                        let name = self.query.clone();
-                        self.rename(path, &name);
-                        self.overlay = None;
-                    }
-                }
-                Overlay::NewFolder(dir) => {
-                    if self.prompt(ui, "New folder", "Name") {
-                        let name = self.query.trim().to_owned();
-                        if !name.is_empty() {
-                            self.new_folder(&dir.join(name));
+        let modal = egui::Modal::new(egui::Id::unique("overlay"))
+            .area(area)
+            .frame(dialog(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(520.0f32.min(ctx.content_rect().width() - 60.0));
+                match &overlay {
+                    Overlay::Settings => self.settings(ui),
+                    Overlay::Rename(path) => {
+                        let hint = "Folder/Name";
+                        if self.prompt(ui, "Rename or move note", hint) {
+                            let name = self.query.clone();
+                            self.rename(path, &name);
+                            self.overlay = None;
                         }
-                        self.overlay = None;
+                    }
+                    Overlay::NewFolder(dir) => {
+                        if self.prompt(ui, "New folder", "Name") {
+                            let name = self.query.trim().to_owned();
+                            if !name.is_empty() {
+                                self.new_folder(&dir.join(name));
+                            }
+                            self.overlay = None;
+                        }
+                    }
+                    Overlay::Switcher | Overlay::Commands | Overlay::Templates => {
+                        self.picker_list(ui, &overlay);
                     }
                 }
-                Overlay::Switcher | Overlay::Commands | Overlay::Templates => {
-                    self.picker_list(ui, &overlay);
-                }
-            }
-        });
+            });
         // Only close what was open before this frame, since a command may open another overlay.
         if modal.should_close() && self.overlay.as_ref() == Some(&overlay) {
             self.overlay = None;
@@ -1102,12 +1131,50 @@ impl App {
         let p = self.palette;
         ui.label(job("Settings", 18.0, 650.0, p.text));
         ui.add_space(10.0);
-        let mut dark = self.config.dark;
+        let look = |c: &crate::config::Config| (c.dark, c.accent, c.opacity);
+        let before = look(&self.config);
         egui::Grid::new("settings").num_columns(2).spacing(vec2(30.0, 12.0)).show(ui, |ui| {
             ui.label("Theme");
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut dark, true, "Dark");
-                ui.selectable_value(&mut dark, false, "Light");
+                ui.selectable_value(&mut self.config.dark, true, "Dark");
+                ui.selectable_value(&mut self.config.dark, false, "Light");
+            });
+            ui.end_row();
+            ui.label("Accent color");
+            ui.horizontal(|ui| {
+                for (name, color) in theme::ACCENTS {
+                    let on = self.config.accent == color;
+                    let (rect, r) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+                    r.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name)
+                    });
+                    let fill = egui::Color32::from_rgb(color[0], color[1], color[2]);
+                    ui.painter().circle_filled(rect.center(), 8.0, fill);
+                    if on || r.hovered() {
+                        let edge = if on { p.text } else { p.faint };
+                        ui.painter().circle_stroke(rect.center(), 11.0, Stroke::new(1.5, edge));
+                    }
+                    if r.on_hover_text(name).clicked() {
+                        self.config.accent = color;
+                    }
+                }
+                ui.color_edit_button_srgb(&mut self.config.accent).on_hover_text("Custom color");
+            });
+            ui.end_row();
+            ui.label("Window opacity");
+            let percent = egui::Slider::new(&mut self.config.opacity, 0.3..=1.0)
+                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                .custom_parser(|s| {
+                    let n: f64 = s.trim().trim_end_matches('%').trim().parse().ok()?;
+                    Some(n / 100.0)
+                });
+            ui.add(percent);
+            ui.end_row();
+            ui.label("Background blur");
+            ui.add_enabled_ui(self.config.opacity < 1.0, |ui| {
+                ui.checkbox(&mut self.config.blur, "Blur what is behind the window")
+                    .on_hover_text("Works if your desktop supports it")
+                    .on_disabled_hover_text("Lower the window opacity first");
             });
             ui.end_row();
             ui.label("Text size");
@@ -1123,8 +1190,8 @@ impl App {
             ui.text_edit_singleline(&mut self.config.template_folder);
             ui.end_row();
         });
-        if dark != self.config.dark {
-            self.set_theme(ui.ctx(), dark);
+        if look(&self.config) != before {
+            self.restyle(ui.ctx());
         }
         ui.add_space(10.0);
         if ui.button("Done").clicked() {

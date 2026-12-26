@@ -1126,10 +1126,14 @@ dependencies = [
  "egui_kittest",
  "image",
  "pulldown-cmark",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
  "walkdir",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

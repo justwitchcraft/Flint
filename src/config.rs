@@ -17,6 +17,11 @@ pub struct Config {
     pub vault: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub dark: bool,
+    pub accent: [u8; 3],
+    /// Opacity of the window background, from 0.3 to 1.
+    pub opacity: f32,
+    /// Ask the desktop to blur what shows through the window.
+    pub blur: bool,
     pub font_size: f32,
     pub line_width: f32,
     pub mode: Mode,
@@ -33,6 +38,9 @@ impl Default for Config {
             vault: None,
             recent: Vec::new(),
             dark: true,
+            accent: crate::theme::ACCENTS[0].1,
+            opacity: 1.0,
+            blur: true,
             font_size: 15.5,
             line_width: 740.0,
             mode: Mode::Read,

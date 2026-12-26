@@ -15,6 +15,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Links:** `[[wikilinks]]` with completion, embeds, backlinks, and link updates when you rename a note
 - **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
 - **Finding things:** quick open, search in all notes, tags and outline
+- **Appearance:** light and dark themes, any accent color, adjustable window opacity and blur
 - **Writing:** tabs, autosave, daily notes, templates and list continuation
 
 ## Install
@@ -55,6 +56,8 @@ Ctrl+click follows a link in the editor and opens a new tab in the reading view.
 - Opening a note never loads anything from the internet. Remote images appear as links.
 
 ## Not supported
+
+Background blur depends on the desktop. It works where `ext-background-effect` or the KDE blur protocol is available, such as niri 26.04 and Plasma.
 
 The editor styles Markdown but keeps its symbols visible. Math and diagrams appear as source. There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
 

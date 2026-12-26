@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Accent colors with violet as the default, a custom color, window opacity and background blur.
 - README with screenshots and a reference on how Obsidian works.
 - App icon, launcher entry and `install.sh`.
 - Desktop interface with tabs, a file tree, search, tags, outline, backlinks, themes and settings.

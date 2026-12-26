@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn highlighting_preserves_every_byte() {
         let src = "---\na: b\n---\n# H **b**\n- [x] _i_ ==m== `c**` [[N|a]] [t](u) #tag \u{17c}*\u{f3}*\r\n```rs\nx\n```\n\n~~s~~ snake_case_name";
-        let job = highlight(src, 15.0, &Palette::new(true));
+        let job = highlight(src, 15.0, &Palette::new(true, [176, 136, 249], 1.0));
         assert_eq!(job.text, src);
         let mut end = 0;
         for s in &job.sections {
