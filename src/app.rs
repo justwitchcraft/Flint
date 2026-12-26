@@ -326,9 +326,14 @@ pub fn shortcut_text(cmd: Cmd) -> String {
 fn take(input: &mut egui::InputState, m: Modifiers, k: Key) -> Option<bool> {
     let mut found = None;
     input.events.retain(|e| {
-        let Event::Key { key, pressed: true, modifiers: x, repeat, .. } = e else { return true };
+        let Event::Key { key, physical_key, pressed: true, modifiers: x, repeat } = e else {
+            return true;
+        };
         let ctrl = |m: &Modifiers| m.command || m.ctrl;
-        let same = *key == k && x.alt == m.alt && x.shift == m.shift && ctrl(x) == ctrl(&m);
+        // Shift turns symbols into others, such as `\` into `|`. Letters and digits have short names.
+        let symbol = m.shift && k.name().len() > 1 && *physical_key == Some(k);
+        let same =
+            (*key == k || symbol) && x.alt == m.alt && x.shift == m.shift && ctrl(x) == ctrl(&m);
         if same {
             found = Some(*repeat);
         }

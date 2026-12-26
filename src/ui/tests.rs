@@ -381,7 +381,15 @@ fn the_same_note_in_two_panes_stays_the_same() {
     h.run_steps(3);
     assert_eq!((h.state().panes.len(), h.state().focus), (2, 1));
     typed(&mut h, "zero ");
-    h.state_mut().run(Cmd::OtherPane, &ctx);
+    // With Shift this key stands for another symbol.
+    h.event(Event::Key {
+        key: Key::Pipe,
+        physical_key: Some(Key::Backslash),
+        pressed: true,
+        repeat: false,
+        modifiers: CTRL | Modifiers::SHIFT,
+    });
+    h.run_steps(1);
     h.run_steps(3);
     assert_eq!(h.state().focus, 0);
     typed(&mut h, "x");

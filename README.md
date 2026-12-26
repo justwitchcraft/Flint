@@ -46,7 +46,7 @@ Flint remembers the folder, so next time run `flint` alone.
 | Ctrl+N | New note |
 | Ctrl+E | Switch between reading and writing |
 | Ctrl+Shift+E | Show the Markdown source |
-| Ctrl+\ | Open the note to the side |
+| Ctrl+\, Ctrl+Shift+\ | Open the note to the side, go to the next pane |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close it, bring it back |
 | Ctrl+G | Graph |
 | Ctrl+F, Ctrl+H | Find, find and replace in the note |
