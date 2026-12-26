@@ -10,7 +10,7 @@ use blake2::digest::consts::{U20, U32};
 use blake2::{Blake2b, Digest};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind, Read, Write};
@@ -145,9 +145,14 @@ impl Stamp {
         self.age().is_some_and(|a| a > Duration::from_millis(100))
     }
 
+    /// What stays until somebody writes into the file, whatever its name is.
+    fn body(&self) -> (u64, i128, u64) {
+        (self.size, self.written, self.file)
+    }
+
     /// Whether nobody wrote into the file. A second name for it is no difference.
     fn same(&self, other: &Self) -> bool {
-        (self.size, self.written, self.file) == (other.size, other.written, other.file)
+        self.body() == other.body()
     }
 }
 
@@ -361,6 +366,7 @@ impl Shelf {
         fs::read_dir(&self.root)?;
         let mut out = Found::default();
         let mut unclear = |path: String, why: &str| _ = out.unclear.0.insert(path, why.to_owned());
+        let known: HashSet<_> = self.seen.values().map(|(s, _)| s.body()).collect();
         let walk = walkdir::WalkDir::new(&self.root).min_depth(1).into_iter();
         for entry in walk.filter_entry(|e| !hidden(e)) {
             let entry = match entry {
@@ -392,7 +398,7 @@ impl Shelf {
                 unclear(path, "It is a link to something else");
                 continue;
             }
-            if !is_note(rel) && self.unfinished(&path, &entry) {
+            if !is_note(rel) && self.unfinished(&path, &entry, &known) {
                 unclear(path, "");
                 continue;
             }
@@ -406,11 +412,21 @@ impl Shelf {
         Ok(out)
     }
 
-    /// Whether a file may still be written by another program.
-    fn unfinished(&self, path: &str, entry: &walkdir::DirEntry) -> bool {
+    /// Whether a file may still be written by another program. The system also calls it a change if
+    /// a file only gets another name, but then its body is one of those that are known. What is in
+    /// it is read again all the same, as programs can hide from its date that they wrote into it.
+    fn unfinished(
+        &self,
+        path: &str,
+        entry: &walkdir::DirEntry,
+        known: &HashSet<(u64, i128, u64)>,
+    ) -> bool {
         let Ok(meta) = fs::symlink_metadata(entry.path()) else { return false };
         let stamp = Stamp::of(&meta);
-        stamp.age().is_some_and(|a| a < PAUSE)
+        // Not every system can tell files apart without their names.
+        let renamed = stamp.file != 0 && known.contains(&stamp.body());
+        !renamed
+            && stamp.age().is_some_and(|a| a < PAUSE)
             && self.seen.get(path).is_none_or(|(s, _)| *s != stamp)
     }
 
@@ -750,6 +766,31 @@ pub mod tests {
         let found = shelf.scan().unwrap();
         assert!(found.unclear.covers("a.png") && found.unclear.busy());
         assert!(!found.files.contains_key("a.png"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn files_with_another_name_are_known_at_once() {
+        let d = Place::new("known");
+        d.write("a.png", "picture");
+        std::thread::sleep(PAUSE * 3);
+        let mut shelf = d.shelf();
+        let entry = shelf.scan().unwrap().files["a.png"];
+        // Nobody has to wait until it is certain that nobody writes into them.
+        fs::rename(d.join("a.png"), d.join("b.png")).unwrap();
+        let found = shelf.scan().unwrap();
+        assert_eq!((found.files.get("b.png"), found.files.len()), (Some(&entry), 1));
+        // Programs can give a file its old date after they wrote into it.
+        std::thread::sleep(PAUSE * 3);
+        assert_eq!(shelf.scan().unwrap().files["b.png"], entry);
+        let date = fs::metadata(d.join("b.png")).unwrap().modified().unwrap();
+        d.write("b.png", "PICTURE");
+        File::options().write(true).open(d.join("b.png")).unwrap().set_modified(date).unwrap();
+        assert_ne!(shelf.scan().unwrap().files["b.png"], entry);
+        // Something else with that name, or something written into it, is no longer the same.
+        d.write("b.png", "another");
+        fs::rename(d.join("b.png"), d.join("c.png")).unwrap();
+        assert!(shelf.scan().unwrap().unclear.covers("c.png"));
     }
 
     #[test]

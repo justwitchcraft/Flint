@@ -172,6 +172,17 @@ fn changes_go_in_both_directions() {
     assert_eq!(news.moved, moved.map(|(a, b)| (a.into(), b.into())));
     let now = [("A.md", "one more\n"), ("Folder/B.md", "two\n"), ("Folder/pic.png", "picture")];
     assert_eq!((b.place.all(), host.place.all()), (files(&now), files(&now)));
+    // The same for a picture that only got another name a moment ago.
+    std::thread::sleep(Duration::from_millis(120));
+    a.sync();
+    fs::rename(a.place.join("Folder/pic.png"), a.place.join("Folder/new.png")).unwrap();
+    let news = a.sync();
+    assert_eq!((news.sent, news.removed), (0, 1));
+    assert_eq!(b.sync().moved, [("Folder/pic.png".into(), "Folder/new.png".into())]);
+    assert!(!host.place.join(".trash").exists());
+    fs::rename(a.place.join("Folder/new.png"), a.place.join("Folder/pic.png")).unwrap();
+    a.sync();
+    b.sync();
     // Deleted files are in the trash everywhere else.
     fs::remove_file(b.place.join("Folder/B.md")).unwrap();
     assert_eq!(b.sync().removed, 1);
