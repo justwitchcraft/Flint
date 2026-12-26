@@ -5,7 +5,7 @@
 - New editor that shows formatting while you type. Markdown symbols appear only next to the cursor, and headings, lists, quotes and tasks keep their place when they do.
 - Reading and writing are the same view, so switching with Ctrl+E no longer moves the page. A third view shows the Markdown source (Ctrl+Shift+E). Every tab remembers its own.
 - Tables are edited in place: Tab and Enter move between cells, and columns line up when you leave.
-- Suggestions for notes, aliases, files, headings and tags, and a menu of blocks after `/`.
+- Suggestions for notes, aliases, files, headings and tags, and a menu of blocks after `/`. They come while you write, and not when the cursor only passes a link or a tag.
 - Select text and press Ctrl+K to link it to another note. The text stays as it is.
 - One box for notes, headings, tags and commands (Ctrl+O). `>` shows only commands and `#` only headings, which also have a shortcut of their own (Ctrl+Shift+O). Alt+Enter opens a note to the side, and Shift+Enter creates one even if others fit.
 - Names are found by words in any order, by first letters (`gp` for "Garden plan") and with a typing mistake. The letters that fit are marked.

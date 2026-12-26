@@ -82,6 +82,8 @@ pub struct Complete {
     closed: Option<usize>,
     /// Emoji were asked for here, so they are shown before a letter is typed.
     asked: Option<usize>,
+    /// The note and the version of its text in the last frame.
+    seen: (u64, u64),
 }
 
 /// Finds out what is being typed. Returns its kind, where it starts and the text so far.
@@ -363,6 +365,9 @@ impl App {
         let front = pane.tab().and_then(|t| Some((t, t.page.note()?)));
         let Some((tab, path)) = front else { return self.complete.clear() };
         let (Some(file), Some(vault)) = (self.files.get(path), &self.vault) else { return };
+        let seen = (mix(path), file.doc.version());
+        let last = std::mem::replace(&mut self.complete.seen, seen);
+        let wrote = last.0 == seen.0 && last.1 != seen.1;
         let (dir, format) = (self.daily().0, self.setup.daily_format());
         let link = |day: NaiveDate| {
             let path = dir.join(format!("{}.md", date::format(&date::noon(day), format)));
@@ -383,8 +388,13 @@ impl App {
         if c.closed == Some(from) {
             return;
         }
-        // Faces such as `:D` and the end of a sentence are more likely than the name of an emoji.
         let asked = c.asked.filter(|a| *a == from);
+        // A cursor that only comes by does not want to have its keys taken away.
+        let goes_on = c.kind.is_some() && c.from == from;
+        if !wrote && !goes_on && asked.is_none() {
+            return c.clear();
+        }
+        // Faces such as `:D` and the end of a sentence are more likely than the name of an emoji.
         if kind == Kind::Emoji && asked.is_none() && typed.chars().count() < 2 {
             return c.clear();
         }
@@ -392,7 +402,8 @@ impl App {
         if c.key != key {
             let used = &self.config.emoji;
             let items = suggest(&kind, typed, vault, path, &file.doc, link, used);
-            *c = Complete { kind: Some(kind), from, key, items, selected: 0, closed: None, asked };
+            let kind = Some(kind);
+            *c = Complete { kind, from, key, items, selected: 0, closed: None, asked, seen };
         }
         if c.items.is_empty() {
             return;
@@ -575,7 +586,7 @@ impl App {
 
 impl Complete {
     fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self { seen: self.seen, ..Self::default() };
     }
 }
 

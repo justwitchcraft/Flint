@@ -1069,6 +1069,35 @@ fn a_note_can_show_what_a_search_finds() {
 }
 
 #[test]
+fn suggestions_wait_until_something_is_written() {
+    let files = [("A.md", "a #gar b\n[[Bed]]\nend"), ("Beds.md", "#garden #garage")];
+    let (_d, mut h) = harness("suggest-late", &files, Look::Live);
+    let labels = |h: &Ui| h.state().complete.labels().join(" ");
+    let head = |h: &Ui| h.state().tab().unwrap().view.sels[0].head;
+    h.run_steps(4);
+    // Moving through a tag or a link offers nothing, so the arrow keys keep moving.
+    for _ in 0..5 {
+        key(&mut h, Modifiers::NONE, Key::ArrowRight);
+        assert_eq!(labels(&h), "");
+    }
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    assert!(labels(&h).is_empty() && head(&h) > 9, "{}", head(&h));
+    key(&mut h, Modifiers::NONE, Key::ArrowUp);
+    assert_eq!((labels(&h).as_str(), head(&h)), ("", 5));
+    typed(&mut h, "d");
+    assert_eq!(labels(&h), "");
+    key(&mut h, Modifiers::NONE, Key::Backspace);
+    assert_eq!(labels(&h), "gar garage garden");
+    // They stay while the cursor does not leave the word.
+    key(&mut h, Modifiers::NONE, Key::ArrowRight);
+    assert_eq!(labels(&h), "garage garden");
+    key(&mut h, Modifiers::NONE, Key::ArrowRight);
+    assert_eq!(labels(&h), "");
+    key(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    assert_eq!(labels(&h), "");
+}
+
+#[test]
 fn text_moves_to_a_note_of_its_own() {
     let old = "First.\n\n## Soil\n\nWet and heavy.\n\n## End\n";
     let files = [("A.md", old), ("B.md", "[[A#Soil]]"), ("Empty.md", "")];
