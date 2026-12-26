@@ -22,8 +22,9 @@ pub struct Base {
 
 impl Base {
     /// Reads a list to which every change was added at the end. If the last ones got lost in a
-    /// crash, the files are compared again, and that is all.
-    pub fn open(dir: &Path) -> io::Result<Self> {
+    /// crash, the files are compared again, and that is all. It begins with the mark of its
+    /// server, because nothing of it is true for another one.
+    pub fn open(dir: &Path, mark: &str) -> io::Result<Self> {
         fs::create_dir_all(dir.join("texts"))?;
         let list = match fs::read(dir.join("base.log")) {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
@@ -32,6 +33,8 @@ impl Base {
         let (dir, sums, uses) = (dir.to_owned(), BTreeMap::new(), HashMap::new());
         let mut base = Self { dir, sums, uses, new: String::new() };
         let list = String::from_utf8_lossy(&list);
+        let own = list.split_once('\n').filter(|(first, _)| *first == mark);
+        let list = own.map_or("", |(_, rest)| rest);
         for line in list.lines() {
             match serde_json::from_str::<(String, Option<Sum>)>(line) {
                 Ok((path, Some(sum))) => _ = base.sums.insert(path, sum),
@@ -40,11 +43,11 @@ impl Base {
             }
         }
         base.sums.values().for_each(|s| *base.uses.entry(*s).or_default() += 1);
-        if !list.is_empty() && !list.ends_with('\n')
-            || list.lines().count() > 2 * base.sums.len() + 100
-        {
+        let cut = !list.is_empty() && !list.ends_with('\n');
+        if own.is_none() || cut || list.lines().count() > 2 * base.sums.len() + 100 {
             let lines = base.sums.iter().map(|(path, sum)| line(path, Some(*sum)));
-            write_atomic(&base.dir.join("base.log"), &lines.collect::<String>())?;
+            let list = format!("{mark}\n{}", lines.collect::<String>());
+            write_atomic(&base.dir.join("base.log"), &list)?;
         }
         for text in fs::read_dir(base.dir.join("texts"))?.filter_map(Result::ok) {
             let sum = Sum::try_from(text.file_name().to_string_lossy().into_owned());
@@ -120,7 +123,7 @@ mod tests {
         let d = Place::new("base");
         let dir = d.state().join("sync");
         let (one, two) = (Sum::of(b"one"), Sum::of(b"two"));
-        let mut base = Base::open(&dir).unwrap();
+        let mut base = Base::open(&dir, "one").unwrap();
         base.set("A.md", Some(one));
         base.set("B \"b\"\n.md", Some(one));
         base.keep(one, b"one");
@@ -130,7 +133,7 @@ mod tests {
         base.set("C.md", Some(two));
         base.set("C.md", None);
         base.save().unwrap();
-        let mut base = Base::open(&dir).unwrap();
+        let mut base = Base::open(&dir, "one").unwrap();
         let sums = [("A.md".to_owned(), two), ("B \"b\"\n.md".to_owned(), one)];
         assert_eq!(base.sums, BTreeMap::from(sums));
         assert_eq!((base.text(one), base.text(two)), (Some("one".into()), Some("two".into())));
@@ -144,24 +147,27 @@ mod tests {
         let list = dir.join("base.log");
         let cut = fs::read_to_string(&list).unwrap() + "[\"D.md\",\"00";
         fs::write(&list, cut).unwrap();
-        let mut base = Base::open(&dir).unwrap();
+        let mut base = Base::open(&dir, "one").unwrap();
         base.set("E.md", Some(two));
         base.save().unwrap();
-        let base = Base::open(&dir).unwrap();
+        let base = Base::open(&dir, "one").unwrap();
         assert_eq!(base.sums.keys().collect::<Vec<_>>(), ["B \"b\"\n.md", "E.md"]);
+        // Another server knows nothing about these files, and then neither does this one.
+        assert!(Base::open(&dir, "two").unwrap().sums.is_empty());
+        assert!(Base::open(&dir, "one").unwrap().sums.is_empty());
     }
 
     #[test]
     fn the_list_does_not_grow_forever() {
         let d = Place::new("grow");
-        let mut base = Base::open(&d.state()).unwrap();
+        let mut base = Base::open(&d.state(), "one").unwrap();
         for i in 0..500u32 {
             base.set("A.md", Some(Sum::of(&i.to_be_bytes())));
         }
         base.save().unwrap();
         drop(base);
-        let base = Base::open(&d.state()).unwrap();
+        let base = Base::open(&d.state(), "one").unwrap();
         assert_eq!(base.sums["A.md"], Sum::of(&499u32.to_be_bytes()));
-        assert_eq!(fs::read_to_string(d.state().join("base.log")).unwrap().lines().count(), 1);
+        assert_eq!(fs::read_to_string(d.state().join("base.log")).unwrap().lines().count(), 2);
     }
 }

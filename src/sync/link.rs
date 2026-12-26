@@ -1,6 +1,7 @@
 //! Which server a folder is connected to.
 
 use super::key::Key;
+use super::shelf::there;
 use super::wire::address;
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -36,12 +37,14 @@ impl Link {
         write_secret(&file(state), &format!("{link:#}\n"))
     }
 
-    /// Forgets the server and everything that was known about it. The notes stay.
+    /// Forgets the server and everything that was known about it. The notes stay, and so does the
+    /// lock of whoever may still be busy with the folder.
     pub fn forget(state: &Path) -> io::Result<()> {
-        match fs::remove_dir_all(state.join("sync")) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
+        let dir = state.join("sync");
+        for name in ["link.json", "base.log", "seen.json"] {
+            there(fs::remove_file(dir.join(name)))?;
         }
+        there(fs::remove_dir_all(dir.join("texts"))).map(drop)
     }
 }
 
@@ -60,6 +63,7 @@ pub fn write_secret(path: &Path, text: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::run::claim;
     use super::super::shelf::tests::Place;
     use super::*;
 
@@ -80,9 +84,11 @@ mod tests {
             let mode = fs::metadata(file(&state)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        let _lock = claim(&state).unwrap().unwrap();
         Link::forget(&state).unwrap();
         Link::forget(&state).unwrap();
         assert_eq!(Link::load(&state), None);
+        assert!(claim(&state).unwrap().is_none());
         assert!(Link::new("", &key.to_string()).is_err() && Link::new("home", "abc").is_err());
     }
 }

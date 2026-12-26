@@ -157,7 +157,7 @@ impl Stamp {
 }
 
 /// Files that are gone are no error.
-fn there<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+pub fn there<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
         Ok(t) => Ok(Some(t)),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),

@@ -210,10 +210,6 @@ pub fn connect(
     let Some(_claim) = claim(state).map_err(|e| e.to_string())? else {
         return Err("Flint is open with this folder. Connect it there, in the settings".into());
     };
-    // Nothing that is known about another server is true for this one.
-    if Link::load(state).is_some_and(|l| l.address != link.address) {
-        Link::forget(state).map_err(|e| e.to_string())?;
-    }
     println!("Connected to \"{folder}\" at {}", link.address);
     let mut client = Client::open(root, state, link.clone(), history, Arc::default())
         .map_err(|e| format!("{}: {e}", root.display()))?;

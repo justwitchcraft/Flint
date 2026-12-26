@@ -163,7 +163,7 @@ impl Client {
         let older = history.then(|| state.to_owned());
         Ok(Self {
             shelf: Shelf::open(root, older, Some(dir.join("seen.json")))?,
-            base: Base::open(&dir)?,
+            base: Base::open(&dir, &link.key.mark())?,
             link,
             device: device(),
             line: None,

@@ -47,6 +47,12 @@ impl Key {
         sum[..CHECK].iter().map(|b| char::from(LETTERS[usize::from(b % 32)])).collect()
     }
 
+    /// Tells servers apart, and gives nothing away about the key.
+    pub fn mark(&self) -> String {
+        let sum = digest(&[b"flint server", self.0.as_bytes()]);
+        sum[..10].iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     /// What both sides have to know when they meet. It never leaves the device.
     pub fn secret(&self) -> [u8; 32] {
         digest(&[b"flint sync", self.0.as_bytes()])

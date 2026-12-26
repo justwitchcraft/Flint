@@ -450,6 +450,35 @@ fn an_empty_folder_of_the_server_is_not_believed() {
 }
 
 #[test]
+fn what_one_server_has_is_not_gone_from_another() {
+    let (one, two) = (Host::new("one"), Host::new("two"));
+    let mut a = one.device("servers");
+    for i in 0..20 {
+        a.place.write(&format!("{i}.md"), &i.to_string());
+    }
+    assert_eq!(a.sync().sent, 20);
+    // The other one happens to have nearly the same, and nobody deleted what is missing there.
+    for i in 0..18 {
+        two.place.write(&format!("{i}.md"), &i.to_string());
+    }
+    two.place.write("Other.md", "other");
+    let two = two.again();
+    a.client = a.again(&two.link());
+    let (news, ask) = a.try_sync(None).unwrap();
+    let first = Question::First { here: 2, there: 1, same: 18, different: 0 };
+    assert_eq!((news, ask), (News::default(), Some(first)));
+    let (news, ask) = a.try_sync(Some(Reply::Go)).unwrap();
+    assert_eq!((news.received, news.sent, news.trashed.len(), ask), (1, 2, 0, None));
+    assert_eq!((a.visible().len(), visible(&two.place)), (21, a.visible()));
+    // A server can get another address, and is still the same one.
+    fs::remove_file(a.place.join("3.md")).unwrap();
+    let link = Link { address: format!("localhost:{}", two.server.port), ..two.link() };
+    a.client = a.again(&link);
+    assert_eq!(a.sync().removed, 1);
+    assert_eq!(visible(&two.place).len(), 20);
+}
+
+#[test]
 fn other_programs_can_write_into_the_folder_of_the_server() {
     let host = Host::new("direct");
     let mut a = host.device("direct-a");
