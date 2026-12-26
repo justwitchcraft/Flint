@@ -473,10 +473,13 @@ impl Inner {
                 let put = shelf.put(&gift.path, draft, gift.was.as_ref());
                 match put {
                     Ok(entry) => book.note(&gift.path, Some(entry)),
-                    // Another program changed the note, and the device should know that soon.
+                    // Another program changed the note, and the device should know that soon. If
+                    // it is empty or gone, that may only be for a moment.
                     Err(Refusal::Changed) if is_note(Path::new(&gift.path)) => {
-                        if let Ok(now) = shelf.look(&gift.path) {
-                            book.note(&gift.path, now);
+                        if let Ok(Some(now)) = shelf.look(&gift.path)
+                            && now.size > 0
+                        {
+                            book.note(&gift.path, Some(now));
                         }
                     }
                     Err(_) => {}

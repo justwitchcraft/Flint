@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Other programs write large files in many steps, and until this long after the last of them
-/// they are left alone. Notes are written at once.
+/// they are left alone. Notes are written at once, so only empty ones wait.
 const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 2000 });
 /// Files that another program is still writing are looked at again after this.
 pub const SOON: Duration = Duration::from_millis(if cfg!(test) { 70 } else { 2500 });
@@ -398,7 +398,7 @@ impl Shelf {
                 unclear(path, "It is a link to something else");
                 continue;
             }
-            if !is_note(rel) && self.unfinished(&path, &entry, &known) {
+            if self.unfinished(&path, &entry, &known) {
                 unclear(path, "");
                 continue;
             }
@@ -412,9 +412,10 @@ impl Shelf {
         Ok(out)
     }
 
-    /// Whether a file may still be written by another program. The system also calls it a change if
-    /// a file only gets another name, but then its body is one of those that are known. What is in
-    /// it is read again all the same, as programs can hide from its date that they wrote into it.
+    /// Whether a file may still be written by another program. Notes are written at once, but some
+    /// programs empty them before that. The system also calls it a change if a file only gets
+    /// another name, but then its body is one of those that are known. What is in it is read again
+    /// all the same, as programs can hide from its date that they wrote into it.
     fn unfinished(
         &self,
         path: &str,
@@ -423,6 +424,9 @@ impl Shelf {
     ) -> bool {
         let Ok(meta) = fs::symlink_metadata(entry.path()) else { return false };
         let stamp = Stamp::of(&meta);
+        if stamp.size > 0 && is_note(Path::new(path)) {
+            return false;
+        }
         // Not every system can tell files apart without their names.
         let renamed = stamp.file != 0 && known.contains(&stamp.body());
         !renamed
@@ -813,6 +817,23 @@ pub mod tests {
         assert_eq!((read("note.md"), read("Note.md")), ("a".into(), "b".into()));
         assert!(shelf.rename("note.md", "NOTE.md", &sum).is_ok());
         assert_eq!((read("NOTE.md"), d.join("note.md").exists()), ("a".into(), false));
+    }
+
+    #[test]
+    fn empty_notes_may_be_about_to_be_written() {
+        let d = Place::new("empty");
+        d.write("A.md", "text");
+        let mut shelf = d.shelf();
+        assert_eq!(shelf.scan().unwrap().files["A.md"].size, 4);
+        d.write("A.md", "");
+        let found = shelf.scan().unwrap();
+        assert!(found.files.is_empty() && found.unclear.covers("A.md") && found.unclear.busy());
+        d.write("A.md", "more text");
+        assert_eq!(shelf.scan().unwrap().files["A.md"].sum, Sum::of(b"more text"));
+        // After a while it is certain that somebody wants it to be empty.
+        d.write("A.md", "");
+        std::thread::sleep(PAUSE * 2);
+        assert_eq!(shelf.scan().unwrap().files["A.md"].size, 0);
     }
 
     #[test]
