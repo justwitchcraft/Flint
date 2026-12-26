@@ -1281,6 +1281,74 @@ fn tasks_get_due_dates() {
 }
 
 #[test]
+fn the_tasks_of_all_notes_are_on_one_page() {
+    use chrono::{Days, Local};
+    let today = Local::now().date_naive();
+    let day = |n: u64| (today + Days::new(n)).format("%Y-%m-%d").to_string();
+    let late =
+        format!("- [ ] late one \u{1f4c5} {}\n- [ ] late two [due:: 2020-02-03]\n", "2020-01-02");
+    let other = format!("# B\n\n- [ ] soon #garden \u{1f4c5} {}\n- [x] past\n", day(3));
+    let files = [("A.md", "text"), ("Late.md", late.as_str()), ("B.md", other.as_str())];
+    let (d, mut h) = harness("tasks", &files, Look::Live);
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::A);
+    h.run_steps(3);
+    let row = |h: &Ui, name: &str| h.query_by_role_and_label(Role::ListItem, name).is_some();
+    assert!(row(&h, "late one") && row(&h, "soon #garden") && !row(&h, "past"));
+    let button = |h: &Ui| h.get_by_role_and_label(Role::Button, "Hide right panel").rect().left();
+    let before = button(&h);
+    // What is typed goes to the note of the day, which did not exist.
+    typed(&mut h, "Call Ann @tomorrow");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    let daily = format!("Daily/{}.md", day(0));
+    let call = format!("- [ ] Call Ann \u{1f4c5} {}\n", day(1));
+    assert_eq!(read(&d, &daily), call);
+    typed(&mut h, "Read");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(read(&d, &daily), format!("{call}- [ ] Read\n"));
+    assert!(row(&h, "Call Ann") && row(&h, "Read"));
+    // The keys go through the list. A task that was ticked stays there until the page is left.
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    key(&mut h, Modifiers::NONE, Key::Space);
+    assert!(read(&d, "Late.md").ends_with("- [x] late two [due:: 2020-02-03]\n"));
+    assert!(row(&h, "late two"));
+    key(&mut h, CTRL, Key::Z);
+    assert_eq!(read(&d, "Late.md"), late, "it can be taken back");
+    key(&mut h, Modifiers::ALT, Key::D);
+    h.run_steps(3);
+    typed(&mut h, "in 2 days");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    h.run_steps(3);
+    assert!(read(&d, "Late.md").contains(&format!("late two [due:: {}]", day(2))));
+    key(&mut h, Modifiers::NONE, Key::Space);
+    assert!(read(&d, "Late.md").contains("- [x] late two"), "it is still the chosen one");
+    // Everything that is late can move to today, also in a note that is open.
+    h.get_by_role_and_label(Role::Button, "Move to today").click();
+    h.run_steps(3);
+    assert!(read(&d, "Late.md").contains(&format!("- [ ] late one \u{1f4c5} {}", day(0))));
+    h.state_mut().undo_files();
+    assert!(read(&d, "Late.md").contains("late one \u{1f4c5} 2020-01-02"));
+    // A filter looks at the text and at the name of the note.
+    key(&mut h, CTRL, Key::F);
+    h.run_steps(2);
+    typed(&mut h, "garden");
+    assert!(row(&h, "soon #garden") && !row(&h, "Read"));
+    h.state_mut().tasks.filter.clear();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::Button, "Done 2").click();
+    h.run_steps(3);
+    assert!(row(&h, "past") && row(&h, "late two") && !row(&h, "Read"));
+    assert_eq!(button(&h), before);
+    // A click opens the note at the task.
+    let past = h.get_by_role_and_label(Role::ListItem, "past").rect();
+    click(&mut h, past.center(), PointerButton::Primary, 1);
+    h.run_steps(3);
+    assert_eq!(current(&h), "B.md");
+    let at = h.state_mut().tab_mut().unwrap().view.sels[0].head;
+    assert!(text(&mut h)[..at].ends_with("- [x] past"));
+}
+
+#[test]
 fn the_calendar_leads_to_daily_notes() {
     use chrono::{Days, Local};
     let today = Local::now().date_naive();
@@ -1513,6 +1581,25 @@ fn every_view_draws() {
     let place = spot(&mut h, 19);
     click(&mut h, place, PointerButton::Primary, 1);
     shot(&mut h, "due");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    let log = "Notes from the garden\n\n- [ ] Sharpen the tools\n- [ ] Bring back the ladder\n\
+         - [ ] Write to [[Seeds|the seed shop]] about the *late* order of beans, peas and the \
+         three kinds of squash that did not arrive with the others\n- [x] Feed the birds\n";
+    let daily = h.state().daily_path(today);
+    fs::write(d.0.join("Notes").join(&daily), log).unwrap();
+    h.state_mut().rescan();
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Tasks, &ctx);
+    h.run_steps(5);
+    typed(&mut h, "Order compost @next monday");
+    h.event(Event::PointerMoved(pos2(520.0, 340.0)));
+    h.run_steps(30);
+    shot(&mut h, "tasks");
+    h.state_mut().config.tasks_by_note = true;
+    h.state_mut().tasks.new.clear();
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    h.run_steps(10);
+    shot(&mut h, "tasks-by-note");
     h.state_mut().due = None;
     h.state_mut().set_theme(&ctx, false);
     h.state_mut().run(Cmd::Calendar, &ctx);

@@ -6,8 +6,8 @@ use crate::app::App;
 use crate::buffer::{Change, Edit};
 use crate::date;
 use crate::moves::Text;
-use crate::tasks;
-use crate::vault::stem;
+use crate::tasks::{self, Changes};
+use crate::workspace::Page;
 use chrono::{Days, Local, NaiveDate};
 use eframe::egui::{
     self, Area, Button, Context, Frame, Id, Key, Label, Margin, Modifiers, Order, PointerButton,
@@ -51,7 +51,7 @@ fn understand(typed: &str, today: NaiveDate) -> Option<NaiveDate> {
 
 impl App {
     /// The line of a note at a position, and its text.
-    fn line_at(&self, path: &Path, at: usize) -> Option<(Range<usize>, String)> {
+    pub(super) fn line_at(&self, path: &Path, at: usize) -> Option<(Range<usize>, String)> {
         let text = match self.files.get(path) {
             Some(f) => f.doc.text(),
             None => &self.vault.as_ref()?.notes.get(path)?.text,
@@ -83,28 +83,26 @@ impl App {
     }
 
     /// Changes one line of a note, whether it is open or not.
-    pub fn change_line(
-        &mut self,
-        path: &Path,
-        line: usize,
-        before: &str,
-        new: (Range<usize>, String),
-    ) {
+    pub fn change_line(&mut self, path: &Path, line: usize, before: &str, changes: Changes) {
+        // The list of all tasks shows what is in the files, and can take changes back there.
+        let listed = self.on_page(&Page::Tasks);
+        if listed && !self.save_all() {
+            return;
+        }
         let Some((place, now)) = self.line_at(path, line) else { return };
         if now != before || place.start != line {
             return self.say("The note has changed in the meantime");
         }
-        let (r, new) = new;
-        let r = line + r.start..line + r.end;
-        let Some(file) = self.files.get_mut(path) else {
+        let changes: Changes =
+            changes.into_iter().map(|(r, new)| (line + r.start..line + r.end, new)).collect();
+        let Some(file) = self.files.get_mut(path).filter(|_| !listed) else {
             let Some(note) = self.vault.as_ref().and_then(|v| v.notes.get(path)) else { return };
-            let mut after = note.text.clone();
-            after.replace_range(r, &new);
+            let after = tasks::apply(&note.text, &changes);
             let text = Text { path: path.to_owned(), before: note.text.clone(), after };
-            let name = stem(path);
-            return self.rewrite(vec![text], |_| format!("Changed \"{name}\""));
+            self.tasks.follow_changes(path, &changes);
+            return self.rewrite(vec![text], |_| String::new());
         };
-        let edit = Edit::new(vec![Change::replace(r, new)]);
+        let edit = Edit::new(changes.into_iter().map(|(r, new)| Change::replace(r, new)).collect());
         let mut tabs = self.panes.iter_mut().flat_map(|p| &mut p.tabs);
         match tabs.find(|t| t.page.note() == Some(path)) {
             Some(tab) => tab.view.quiet(&mut file.doc, self.now, edit),
@@ -145,6 +143,7 @@ impl App {
         }
 
         self.find_days();
+        self.find_tasks();
         let screen = ctx.content_rect().shrink(8.0);
         let size = due.size.unwrap_or(vec2(WIDTH, 0.0));
         let below = due.anchor.bottom() + 6.0 + size.y <= screen.bottom();
@@ -197,7 +196,10 @@ impl App {
                 ui.add_space(4.0);
                 let picked = due.picked(today);
                 let look = Month { palette: &p, today, chosen: picked };
-                let marks = |day| Marks { note: self.days.notes.contains_key(&day), tasks: false };
+                let marks = |day| Marks {
+                    note: self.days.notes.contains_key(&day),
+                    tasks: self.tasks.days.contains(&day),
+                };
                 if let Some(f) = look.show(ui, &mut due.month, marks)
                     && f.response.clicked()
                 {
@@ -236,7 +238,7 @@ impl App {
         });
         if let Some(day) = done {
             if let Some(change) = tasks::set_due(&due.text, day) {
-                self.change_line(&due.path, due.line.start, &due.text, change);
+                self.change_line(&due.path, due.line.start, &due.text, vec![change]);
             }
             self.focus_editor = true;
         } else if known && outside {

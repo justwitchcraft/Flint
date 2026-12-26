@@ -13,6 +13,7 @@ mod pane;
 pub mod pick;
 pub mod search;
 mod side;
+pub mod tasks;
 #[cfg(test)]
 mod tests;
 

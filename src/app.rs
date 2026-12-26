@@ -15,7 +15,7 @@ use crate::theme::{self, Palette};
 use crate::ui::search::Search;
 use crate::ui::{
     Links, Outline, card::Cards, complete::Complete, due::Due, files::Tree, find::Find,
-    history::Past, month, pick::Picks,
+    history::Past, month, pick::Picks, tasks::Tasks,
 };
 use crate::vault::{Vault, is_note, name, stem};
 use crate::watch::Watch;
@@ -57,6 +57,7 @@ pub enum Overlay {
 pub enum Cmd {
     NewNote,
     QuickOpen,
+    Tasks,
     Calendar,
     DayBefore,
     DayAfter,
@@ -163,6 +164,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::DayBefore, "Go to the daily note before this one", None),
     (Cmd::DayAfter, "Go to the daily note after this one", None),
     (Cmd::Calendar, "Show or hide the calendar", None),
+    (Cmd::Tasks, "Show the tasks of all notes", Some((CTRL_SHIFT, Key::A))),
     (Cmd::Search, "Search in all notes", Some((CTRL_SHIFT, Key::F))),
     (Cmd::Palette, "Show all commands", Some((CTRL, Key::P))),
     (Cmd::Files, "Go to the file tree", None),
@@ -241,6 +243,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::DayBefore => "previous yesterday journal",
         Cmd::DayAfter => "next tomorrow journal",
         Cmd::Calendar => "month journal days",
+        Cmd::Tasks => "todo list agenda planner due",
         Cmd::Search => "find everywhere",
         Cmd::Palette => "palette actions",
         Cmd::Files => "explorer sidebar",
@@ -361,6 +364,7 @@ pub struct App {
     pub link_text: Option<String>,
     pub cards: Cards,
     pub due: Option<Due>,
+    pub tasks: Tasks,
     /// Asks for the date of the task at the cursor in the next frame.
     pub ask_due: bool,
     pub toast: Option<Toast>,
@@ -448,6 +452,7 @@ impl App {
             link_text: None,
             cards: Cards::default(),
             due: None,
+            tasks: Tasks::default(),
             ask_due: false,
             toast: None,
             changes: Vec::new(),
@@ -497,6 +502,7 @@ impl App {
         self.clear_workspace();
         self.images.clear();
         self.graph = Graph::default();
+        self.tasks = Tasks::default();
         self.revision += 1;
         if !self.read_session() {
             for path in std::mem::take(&mut self.config.open) {
@@ -743,7 +749,7 @@ impl App {
     }
 
     /// Creates a note that nobody asked for directly, so it can be taken back.
-    fn add(&mut self, dir: &Path, name: &str, text: &str, say: bool) -> Option<PathBuf> {
+    pub fn add(&mut self, dir: &Path, name: &str, text: &str, say: bool) -> Option<PathBuf> {
         let made = self.vault.as_ref()?.missing_folders(&dir.join(name));
         let path = self.create(dir, name, text)?;
         let words = if say { format!("Created \"{}\"", stem(&path)) } else { String::new() };
@@ -826,6 +832,19 @@ impl App {
         (before, after.or((day < today).then_some(today)))
     }
 
+    /// What the note of a day starts with, and where the cursor goes.
+    pub fn daily_text(&self, day: NaiveDate) -> (String, Option<usize>) {
+        let named = self.setup.daily_template.as_ref().map(|t| {
+            let t = t.trim().trim_matches('/');
+            PathBuf::from(if t.ends_with(".md") { t.to_owned() } else { format!("{t}.md") })
+        });
+        let template = named.unwrap_or_else(|| self.template_folder().join("Daily.md"));
+        let template = self.vault.as_ref().and_then(|v| v.notes.get(&template));
+        let when = if day == Local::now().date_naive() { Local::now() } else { date::noon(day) };
+        let text = template.map_or("", |n| n.text.as_str());
+        self.fill(text, &stem(&self.daily_path(day)), &when)
+    }
+
     pub fn open_daily(&mut self, day: NaiveDate, to: To) {
         let path = self.daily_path(day);
         let Some(vault) = &self.vault else { return };
@@ -833,14 +852,7 @@ impl App {
             self.open_note(&path, to);
             return;
         }
-        let named = self.setup.daily_template.as_ref().map(|t| {
-            let t = t.trim().trim_matches('/');
-            PathBuf::from(if t.ends_with(".md") { t.to_owned() } else { format!("{t}.md") })
-        });
-        let template = named.unwrap_or_else(|| self.template_folder().join("Daily.md"));
-        let template = vault.notes.get(&template).map(|n| n.text.clone()).unwrap_or_default();
-        let when = if day == Local::now().date_naive() { Local::now() } else { date::noon(day) };
-        let (text, cursor) = self.fill(&template, &stem(&path), &when);
+        let (text, cursor) = self.daily_text(day);
         let dir = path.parent().unwrap_or(Path::new("")).to_owned();
         let today = day == Local::now().date_naive();
         let Some(p) = self.add(&dir, &stem(&path), &text, !today) else { return };
@@ -1169,6 +1181,9 @@ impl App {
                 self.side = Side::Search;
                 self.search.focus = true;
             }
+            Cmd::Find if self.on_page(&Page::Tasks) => {
+                self.tasks.focus_filter = true;
+            }
             Cmd::Find | Cmd::Replace => self.open_find(cmd == Cmd::Replace),
             Cmd::FindNext | Cmd::FindPrevious => self.find_next(cmd == Cmd::FindPrevious),
             Cmd::Daily => self.open_daily(Local::now().date_naive(), To::Reuse),
@@ -1185,12 +1200,13 @@ impl App {
                 self.config.calendar = !(self.config.calendar && self.config.left);
                 self.config.left |= self.config.calendar;
             }
-            Cmd::Graph => {
+            Cmd::Graph | Cmd::Tasks => {
+                let page = if cmd == Cmd::Graph { Page::Graph } else { Page::Tasks };
                 // The same key goes back to the note.
-                if self.tab().is_some_and(|t| t.page == Page::Graph) {
+                if self.on_page(&page) {
                     self.close_tab(self.focus, self.panes[self.focus].active);
                 } else {
-                    self.open(Page::Graph, To::NewTab);
+                    self.open(page, To::NewTab);
                 }
             }
             // New tabs look like the one before, so this is also remembered for the first one.
@@ -1280,14 +1296,17 @@ impl App {
             Cmd::Quote => self.edit(|n, s| ops::turn(n, s, Turn::Quote)),
             Cmd::Task => self.edit(ops::toggle_task),
             Cmd::Due => {
-                self.write();
+                if current.is_some() {
+                    self.write();
+                }
                 self.edit(|n, s| match s.last().map(|s| n.model.line_of(s.head)) {
                     Some(i) if !matches!(n.model.lines[i].role, Role::Item(m) if m.task.is_some()) => {
                         ops::turn(n, s, Turn::Task)
                     }
                     _ => Edit::new(Vec::new()),
                 });
-                self.ask_due = self.tab().is_some_and(|t| t.page.note().is_some());
+                let page = self.tab().map(|t| &t.page);
+                self.ask_due = page.is_some_and(|p| matches!(p, Page::Note(_) | Page::Tasks));
             }
             Cmd::CodeBlock => self.edit(ops::code_block),
             Cmd::Callout => self.insert_block("> [!note] \n> ", 10),

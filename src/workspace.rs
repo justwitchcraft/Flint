@@ -31,6 +31,7 @@ pub enum Page {
     Start,
     Note(PathBuf),
     Graph,
+    Tasks,
 }
 
 impl Page {
@@ -46,6 +47,7 @@ impl Page {
             Page::Start => "New tab".into(),
             Page::Note(p) => stem(p),
             Page::Graph => "Graph".into(),
+            Page::Tasks => "Tasks".into(),
         }
     }
 }
@@ -247,6 +249,10 @@ impl App {
     /// Path of the note in front.
     pub fn current(&self) -> Option<&Path> {
         self.tab()?.page.note()
+    }
+
+    pub fn on_page(&self, page: &Page) -> bool {
+        self.tab().is_some_and(|t| t.page == *page)
     }
 
     /// The tab in front together with its note.

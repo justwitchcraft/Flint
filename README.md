@@ -22,7 +22,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **At home in a vault:** daily notes, templates and attachments use the folders and date formats set in Obsidian
 - **Appearance:** light and dark themes, any accent color, adjustable window opacity and blur
 - **Writing:** type `/` for a menu of blocks, plus several cursors, folding, autosave and templates
-- **Dates:** `@friday` gives a task a due date, compatible with the Tasks plugin for Obsidian
+- **Tasks:** one page with the tasks of all notes, by date or by note, and `@friday` for a due date that the Tasks plugin for Obsidian understands
 - **Days:** daily notes with a calendar that shows previews, and arrows from one day to the next
 
 ## Install
@@ -52,7 +52,9 @@ Flint remembers the folder, so next time run `flint` alone.
 | Ctrl+F, Ctrl+H | Find, find and replace in the note |
 | Ctrl+Shift+F | Search in all notes |
 | Ctrl+Shift+D | Today's note |
+| Ctrl+Shift+A | The tasks of all notes, and a place to add one |
 | Ctrl+L | Create or check a task |
+| Alt+D | Set the due date of a task |
 | Ctrl+1 to Ctrl+6 | Headings |
 | Ctrl+B, Ctrl+I, Ctrl+K | Bold, italic, link |
 | Ctrl+D | Select the next occurrence |
@@ -93,6 +95,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/edit/` | The editor: blocks, inline formatting, layout, commands and input |
 | `src/render.rs` | Images, and what clicks on links ask for |
 | `src/math.rs` | Typeset formulas |
+| `src/tasks.rs` | Tasks of all notes and their dates |
 | `src/search.rs` | Search in all notes, its query language and snippets |
 | `src/system.rs` | Opening files with other applications |
 | `src/names.rs`, `src/moves.rs` | Where links lead, and changes to files that can be undone |

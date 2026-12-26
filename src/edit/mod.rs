@@ -15,7 +15,8 @@ mod view;
 pub use {
     doc::Doc,
     embed::{Inner, file_kind, part},
-    layout::{Env, mix},
+    layout::{Env, brief, mix},
+    paint::checkbox,
     shown::Look,
     view::{Output, Place, View},
 };

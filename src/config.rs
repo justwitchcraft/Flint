@@ -33,6 +33,10 @@ pub struct Config {
     pub calendar: bool,
     /// Whether weeks begin on Sunday. Without this it depends on the country.
     pub sunday: Option<bool>,
+    /// Lists tasks under their notes instead of by date.
+    pub tasks_by_note: bool,
+    /// The note that new tasks go to. If this is empty, it is the one for today.
+    pub inbox: String,
     /// Folders in the vault. Empty ones follow Obsidian or a default.
     pub daily_notes: String,
     pub templates: String,
@@ -65,6 +69,8 @@ impl Default for Config {
             right: true,
             calendar: false,
             sunday: None,
+            tasks_by_note: false,
+            inbox: String::new(),
             daily_notes: String::new(),
             templates: String::new(),
             attachments: String::new(),

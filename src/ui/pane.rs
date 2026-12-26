@@ -149,6 +149,7 @@ impl App {
             None | Some(Page::Start) => self.start(&mut child),
             Some(Page::Note(path)) => self.note(&mut child, i, page, path),
             Some(Page::Graph) => self.graph_page(&mut child),
+            Some(Page::Tasks) => self.tasks_page(&mut child, i),
         }
         self.drop_on_page(ui, i, page);
         match act {
@@ -422,6 +423,7 @@ impl App {
                         (Cmd::NewNote, icon::NOTE_PENCIL),
                         (Cmd::QuickOpen, icon::MAGNIFYING_GLASS),
                         (Cmd::Daily, icon::CALENDAR_BLANK),
+                        (Cmd::Tasks, icon::LIST_CHECKS),
                         (Cmd::Palette, icon::COMMAND),
                     ] {
                         let label = COMMANDS.iter().find(|c| c.0 == cmd).map_or("", |c| c.1);

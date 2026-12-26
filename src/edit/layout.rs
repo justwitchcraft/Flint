@@ -233,6 +233,87 @@ fn sign_icon(sign: Sign) -> &'static str {
     }
 }
 
+/// A text for a list, with its formatting but without the symbols.
+pub fn brief(text: &str, size: f32, color: Color32, done: bool, p: &Palette) -> LayoutJob {
+    let row = (size * 1.45).round();
+    let base = Base { size, weight: 400.0, color, row, mono: false, done };
+    let mut elems = inline::parse(text, &HashMap::new());
+    for e in &mut elems {
+        if let Kind::Sign(sign) = e.kind {
+            e.shown = Some(sign_icon(sign).to_owned());
+        }
+    }
+    let all = 0..text.len();
+    let s = shown::show(Shown::default(), text, &elems, all, 0, Look::Read, |_| false);
+    let mut job = LayoutJob::default();
+    for (r, style) in &s.runs {
+        let f = format(*style, &base, p);
+        if style & shown::DATE != 0 {
+            date(&mut job, &s.text[r.clone()], f);
+        } else {
+            job.append(&s.text[r.clone()], 0.0, f);
+        }
+    }
+    job
+}
+
+/// Adds a date or a sign, whose icon comes from another font.
+fn date(job: &mut LayoutJob, text: &str, mut f: TextFormat) {
+    let own = |c: &char| ('\u{e000}'..='\u{f8ff}').contains(c);
+    let end = text.chars().next().filter(own).map_or(0, char::len_utf8);
+    if end > 0 {
+        let icon = TextFormat {
+            font_id: theme::icons(f.font_id.size),
+            coords: Default::default(),
+            ..f.clone()
+        };
+        job.append(&text[..end], 0.0, icon);
+        f.font_id.size *= 0.92;
+    }
+    job.append(&text[end..], if end > 0 { 3.0 } else { 0.0 }, f);
+}
+
+fn format(s: Style, b: &Base, p: &Palette) -> TextFormat {
+    let has = |x: Style| s & x != 0;
+    let color = match () {
+        _ if has(shown::FAINT) => p.faint,
+        _ if has(shown::MISSING) => p.accent.gamma_multiply(0.6),
+        _ if has(shown::LINK | shown::TAG) => p.accent,
+        _ if b.done => p.faint,
+        _ if has(shown::LATE) => p.red,
+        _ if has(shown::SOON) => p.accent,
+        _ if has(shown::DATE) => p.muted,
+        _ => b.color,
+    };
+    let small = has(shown::SUB | shown::SUP);
+    let size = if small { b.size * 0.72 } else { b.size };
+    let mut f = if b.mono {
+        theme::mono(size, color)
+    } else if has(shown::CODE | shown::MATH | shown::KEY) {
+        theme::mono(size * 0.88, color)
+    } else {
+        let weight = if has(shown::BOLD) { b.weight.max(700.0) } else { b.weight };
+        theme::text(size, weight, has(shown::ITALIC), color)
+    };
+    f.italics = has(shown::MATH);
+    f.line_height = Some(b.row);
+    if has(shown::SUP) {
+        f.valign = eframe::egui::Align::TOP;
+        f.line_height = Some((b.row * 0.8).round());
+    }
+    if has(shown::SUB) {
+        f.valign = eframe::egui::Align::BOTTOM;
+        f.line_height = Some((b.row * 0.8).round());
+    }
+    if has(shown::STRIKE) || b.done && !has(shown::FAINT | shown::DATE) {
+        f.strikethrough = Stroke::new(1.0, color);
+    }
+    if has(shown::UNDERLINE) {
+        f.underline = Stroke::new(1.0, color);
+    }
+    f
+}
+
 /// Style shared by a whole piece of text.
 #[derive(Clone, Copy)]
 struct Base {
@@ -276,45 +357,7 @@ impl Layouter<'_, '_> {
     }
 
     fn format(&self, s: Style, b: &Base) -> TextFormat {
-        let p = self.env.palette;
-        let has = |x: Style| s & x != 0;
-        let color = match () {
-            _ if has(shown::FAINT) => p.faint,
-            _ if has(shown::MISSING) => p.accent.gamma_multiply(0.6),
-            _ if has(shown::LINK | shown::TAG) => p.accent,
-            _ if b.done => p.faint,
-            _ if has(shown::LATE) => p.red,
-            _ if has(shown::SOON) => p.accent,
-            _ if has(shown::DATE) => p.muted,
-            _ => b.color,
-        };
-        let small = has(shown::SUB | shown::SUP);
-        let size = if small { b.size * 0.72 } else { b.size };
-        let mut f = if b.mono {
-            theme::mono(size, color)
-        } else if has(shown::CODE | shown::MATH | shown::KEY) {
-            theme::mono(size * 0.88, color)
-        } else {
-            let weight = if has(shown::BOLD) { b.weight.max(700.0) } else { b.weight };
-            theme::text(size, weight, has(shown::ITALIC), color)
-        };
-        f.italics = has(shown::MATH);
-        f.line_height = Some(b.row);
-        if has(shown::SUP) {
-            f.valign = eframe::egui::Align::TOP;
-            f.line_height = Some((b.row * 0.8).round());
-        }
-        if has(shown::SUB) {
-            f.valign = eframe::egui::Align::BOTTOM;
-            f.line_height = Some((b.row * 0.8).round());
-        }
-        if has(shown::STRIKE) || b.done && !has(shown::FAINT | shown::DATE) {
-            f.strikethrough = Stroke::new(1.0, color);
-        }
-        if has(shown::UNDERLINE) {
-            f.underline = Stroke::new(1.0, color);
-        }
-        f
+        format(s, b, self.env.palette)
     }
 
     fn frag(&self, s: Shown, base: &Base, pos: Vec2, wrap: f32) -> Frag {
@@ -348,7 +391,7 @@ impl Layouter<'_, '_> {
                 next = set.next();
             }
             if from < r.end && style & shown::DATE != 0 {
-                self.date(&mut job, &s.text[from..r.end], self.format(*style, base));
+                date(&mut job, &s.text[from..r.end], self.format(*style, base));
             } else if from < r.end {
                 job.append(&s.text[from..r.end], gap, self.format(*style, base));
             }
@@ -378,22 +421,6 @@ impl Layouter<'_, '_> {
         f.formulas = formulas.into_iter().map(|(r, m)| (count(r.start), m)).collect();
         f.feet = feet;
         f
-    }
-
-    /// Adds a date or a sign, whose icon comes from another font.
-    fn date(&self, job: &mut LayoutJob, text: &str, mut f: TextFormat) {
-        let own = |c: &char| ('\u{e000}'..='\u{f8ff}').contains(c);
-        let end = text.chars().next().filter(own).map_or(0, char::len_utf8);
-        if end > 0 {
-            let icon = TextFormat {
-                font_id: theme::icons(f.font_id.size),
-                coords: Default::default(),
-                ..f.clone()
-            };
-            job.append(&text[..end], 0.0, icon);
-            f.font_id.size *= 0.92;
-        }
-        job.append(&text[end..], if end > 0 { 3.0 } else { 0.0 }, f);
     }
 
     /// Dates are shown by how near they are, and signs as icons.

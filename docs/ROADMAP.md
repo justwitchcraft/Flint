@@ -39,7 +39,7 @@ Items are checked off in the commit that finishes them.
 
 ## 4. Planning
 
-- [ ] Tasks from all notes in one list
+- [x] Tasks from all notes in one list
 - [x] Calendar for daily notes
 - [ ] Bookmarks
 

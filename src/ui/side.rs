@@ -9,7 +9,7 @@ use crate::edit::{self, Heading};
 use crate::moves::Text;
 use crate::render::Dest;
 use crate::theme;
-use crate::workspace::To;
+use crate::workspace::{Page, To};
 use crate::{mentions, search};
 use chrono::Local;
 use eframe::egui::{
@@ -94,8 +94,12 @@ impl App {
             self.month = chosen.map_or(self.month, month::first);
         }
         let mut shown = self.month;
+        self.find_tasks();
         let look = Month { palette: &self.palette, today: Local::now().date_naive(), chosen };
-        let marks = |day| Marks { note: self.days.notes.contains_key(&day), tasks: false };
+        let marks = |day| Marks {
+            note: self.days.notes.contains_key(&day),
+            tasks: self.tasks.days.contains(&day),
+        };
         let found = look.show(ui, &mut shown, marks);
         self.month = shown;
         let Some(Field { day, response: r }) = found else { return };
@@ -145,6 +149,7 @@ impl App {
                 for (cmd, glyph, tip, on) in [
                     (Cmd::Settings, icon::GEAR_SIX, "Settings", false),
                     (Cmd::Calendar, icon::CALENDAR_BLANK, "Calendar", calendar),
+                    (Cmd::Tasks, icon::LIST_CHECKS, "Tasks", false),
                     (Cmd::Graph, icon::GRAPH, "Graph", false),
                 ] {
                     if self.icon_button(ui, glyph, tip, on).clicked() {
@@ -167,9 +172,14 @@ impl App {
             });
         });
         ui.add_space(BAR - 4.0);
-        // Other pages are about the note that was open before.
-        let path = self.current().or(self.recent.first().map(PathBuf::as_path));
-        let Some(path) = path.map(Path::to_owned) else { return };
+        // Other pages are about the note beside them, and most are about the one before as well.
+        let beside = || self.panes.iter().find_map(|p| p.tab()?.page.note());
+        let before = || self.recent.first().filter(|_| !self.on_page(&Page::Tasks));
+        let path = self.current().or_else(beside).or_else(|| before().map(PathBuf::as_path));
+        let Some(path) = path.map(Path::to_owned) else {
+            // An empty panel would become narrower and move the page.
+            return ui.take_available_width();
+        };
         self.outline(ui, &path);
         self.links(ui, &path);
     }

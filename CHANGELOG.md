@@ -43,6 +43,8 @@
 - Templates understand formats such as `{{date:dddd D MMMM}}`, and also `{{yesterday}}`, `{{tomorrow}}` and `{{cursor}}`.
 - Settings that cannot be read no longer reset all the others.
 - Tasks can have dates. Type `@` and a day, such as `@tomorrow`, `@fri` or `@5 jan`, press Alt+D, or click a date to move it. Dates are kept as `📅 2026-12-30`, the notation of the Tasks plugin, and shown as Today, Friday or Sat 2 Jan. Late ones are red.
+- A page with the tasks of all notes (Ctrl+Shift+A), sorted by date or by note, with a filter and a list of what is done. Ticking a box there changes the note, everything overdue can move to today with one click, and Ctrl+Z takes it back. What you type at the top goes to today's note or to another one of your choice, and `@friday` works there too.
+- Days with open tasks have a colored dot in the calendar.
 - `@` and a day outside of a task writes a link to the note of that day.
 - A calendar in the left panel, opened with the button below the file tree. Days with a note have a dot, a preview shows up under the pointer, and a click opens the note or creates it. The wheel goes through the months.
 - Daily notes show their date in full, with arrows to the ones before and after.

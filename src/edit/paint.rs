@@ -763,7 +763,7 @@ fn bullet(painter: &Painter, at: Pos2, depth: u8, p: &Palette) {
 }
 
 /// Draws a task box. `t` runs from 0 to 1 right after it was clicked.
-fn checkbox(painter: &Painter, rect: Rect, mark: char, t: f32, hover: bool, p: &Palette) {
+pub fn checkbox(painter: &Painter, rect: Rect, mark: char, t: f32, hover: bool, p: &Palette) {
     let round = CornerRadius::same(5);
     let edge = if hover { p.accent } else { p.faint };
     let glyph = |glyph: &str, color: Color32| {
