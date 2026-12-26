@@ -99,7 +99,8 @@ cargo clippy --all-targets -- -D warnings
 | `src/md.rs` | Links, tags, headings, tasks and properties |
 | `src/buffer.rs` | Text with undo and several cursors |
 | `src/edit/` | The editor: blocks, inline formatting, layout, commands and input |
-| `src/render.rs` | Images, and what clicks on links ask for |
+| `src/images.rs` | Pictures, read in the background |
+| `src/render.rs` | What clicks on links ask for |
 | `src/math.rs` | Typeset formulas |
 | `src/diagram.rs`, `src/svg.rs` | Mermaid diagrams, and drawings in SVG |
 | `src/tasks.rs`, `src/repeat.rs` | Tasks of all notes, their dates, and how often they come back |

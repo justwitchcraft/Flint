@@ -7,19 +7,18 @@ use super::table::cell_text;
 use crate::code::{self, Carry};
 use crate::date;
 use crate::diagram::{self, Diagram};
+use crate::images::Images;
 use crate::math::{self, Formula};
 use crate::md::Dest;
-use crate::render::{Images, is_image};
+use crate::render::is_image;
 use crate::tasks::{Sign, Ticking, When};
 use crate::theme::{self, Palette};
 use crate::vault::Vault;
-use eframe::egui::{
-    Color32, Rect, Stroke, TextFormat, TextureHandle, Ui, Vec2, pos2, text::LayoutJob, vec2,
-};
+use eframe::egui::{Color32, Rect, Stroke, TextFormat, Ui, Vec2, pos2, text::LayoutJob, vec2};
 use egui_phosphor::regular as icon;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Indentation of one list level.
@@ -116,7 +115,7 @@ pub struct Link {
 }
 
 pub struct Picture {
-    pub texture: TextureHandle,
+    pub path: PathBuf,
     pub rect: Rect,
 }
 
@@ -745,19 +744,18 @@ impl Layouter<'_, '_> {
         let (mut x, mut row) = (left, 0.0f32);
         for e in images {
             let Kind::Image { dest, alt } = &e.kind else { continue };
-            let texture = match dest {
+            let picture = match dest {
                 Dest::Note { target, .. } if is_image(target) => {
                     let file = self.env.vault.resolve_file(target, self.env.note);
                     let path = file.map(|f| self.env.vault.abs(&f));
-                    path.and_then(|p| self.env.images.get(self.ui.ctx(), &p))
+                    path.and_then(|p| Some((self.env.images.size(&p)?, p)))
                 }
                 _ => None,
             };
-            let Some(texture) = texture else {
+            let Some((full, path)) = picture else {
                 laid.embeds.push((dest.clone(), alt.clone()));
                 continue;
             };
-            let full = texture.resolution_vec2();
             let wanted =
                 alt.rsplit('|').next().and_then(|a| a.split('x').next()?.trim().parse().ok());
             let fit = (640.0 / full.y.max(1.0)).min(1.0) * full.x;
@@ -767,8 +765,8 @@ impl Layouter<'_, '_> {
                 *y += row;
                 (x, row) = (left, 0.0);
             }
-            laid.pictures
-                .push(Picture { texture, rect: Rect::from_min_size(pos2(x, *y + 6.0), size) });
+            let rect = Rect::from_min_size(pos2(x, *y + 6.0), size);
+            laid.pictures.push(Picture { path, rect });
             x += size.x + 8.0;
             row = row.max(size.y + 12.0);
         }

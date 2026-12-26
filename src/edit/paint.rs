@@ -93,8 +93,9 @@ impl View {
             }
             for picture in &laid.pictures {
                 let rect = picture.rect.translate(at.to_vec2());
-                let image = (picture.texture.id(), rect.size());
-                egui::Image::new(image).corner_radius(6).paint_at(cx.ui, rect);
+                if rect.intersects(view) {
+                    cx.env.images.paint(cx.ui, &picture.path, rect, &p);
+                }
             }
             self.marks(cx, &painter, at, *i, laid, &mut click);
         }

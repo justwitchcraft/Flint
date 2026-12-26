@@ -583,7 +583,7 @@ impl View {
         for f in &mut self.folds {
             *f = m.lines[m.line_of(*f)].start;
         }
-        let news = cx.env.images.diagrams.news(cx.ui.ctx());
+        let news = cx.env.images.news(cx.ui.ctx());
         let key = (cx.doc.version(), looks, mix((&self.folds, news)));
         if self.geo.key != key || self.geo.slots.is_empty() {
             self.geo.key = key;
@@ -626,7 +626,7 @@ impl View {
                 }
             }
             let draws = m.draws(l.block);
-            if draws {
+            if draws || body.contains("![") {
                 news.hash(&mut h);
             }
             if l.inline() || l.table() || l.role == Role::Math || draws {

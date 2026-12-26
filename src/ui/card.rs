@@ -9,8 +9,8 @@ use crate::theme;
 use crate::vault::{Vault, name, stem};
 use chrono::Local;
 use eframe::egui::{
-    self, Area, Context, CursorIcon, Event, Frame, Id, Image, Order, Popup, Rect, ScrollArea,
-    Sense, TextureHandle, Ui, Vec2, pos2, text::TextWrapping, vec2,
+    self, Area, Context, CursorIcon, Event, Frame, Id, Order, Popup, Rect, ScrollArea, Sense, Ui,
+    Vec2, pos2, text::TextWrapping, vec2,
 };
 use egui_phosphor::regular as icon;
 use std::path::{Path, PathBuf};
@@ -47,7 +47,7 @@ impl Over {
 
 enum What {
     Note(Box<Inner>),
-    Picture(TextureHandle, String),
+    Picture(PathBuf, Vec2, String),
     Words { glyph: &'static str, text: String, detail: String },
 }
 
@@ -148,7 +148,7 @@ fn words(vault: &Vault, dest: &Dest, from: &Path) -> (&'static str, String, Stri
 }
 
 impl App {
-    fn look_at(&mut self, ctx: &Context, link: &Over) -> Option<What> {
+    fn look_at(&mut self, link: &Over) -> Option<What> {
         let vault = self.vault.as_ref()?;
         if let Dest::Note { target, heading } = &link.dest {
             let heading = heading.as_deref().filter(|h| !h.is_empty());
@@ -162,9 +162,10 @@ impl App {
             }
             let file = vault.resolve_file(target, &link.from).filter(|_| is_image(target));
             if let Some(file) = file
-                && let Some(picture) = self.images.get(ctx, &vault.abs(&file))
+                && let path = vault.abs(&file)
+                && let Some(size) = self.images.size(&path)
             {
-                return Some(What::Picture(picture, name(&file)));
+                return Some(What::Picture(path, size, name(&file)));
             }
         }
         let (glyph, text, detail) = words(vault, &link.dest, &link.from);
@@ -217,7 +218,7 @@ impl App {
                         soon(left);
                     } else if let Some((link, _)) = cards.wait.take() {
                         let rect = link.rect;
-                        let what = self.look_at(ctx, &link);
+                        let what = self.look_at(&link);
                         self.cards.open = what.map(|what| Card {
                             link,
                             what,
@@ -337,14 +338,15 @@ impl App {
                         ui.advance_cursor_after_rect(all);
                     });
                 }
-                What::Picture(picture, name) => {
-                    let full = picture.resolution_vec2() / ui.pixels_per_point();
+                What::Picture(path, size, name) => {
+                    let full = *size / ui.pixels_per_point();
                     let fit = ((width - 16.0) / full.x).min((room - 50.0) / full.y).min(1.0);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
                         let shown = (full * fit).max(vec2(40.0, 20.0));
-                        ui.add(Image::new((picture.id(), shown)).corner_radius(6));
+                        let (rect, _) = ui.allocate_exact_size(shown, Sense::hover());
+                        self.images.paint(ui, path, rect, &p);
                         ui.add_space(8.0 - ui.spacing().item_spacing.x);
                     });
                     ui.horizontal(|ui| {

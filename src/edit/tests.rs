@@ -3,7 +3,8 @@
 use super::doc::Doc;
 use super::*;
 use crate::buffer::Sel;
-use crate::render::{Action, Dest, Images};
+use crate::images::Images;
+use crate::render::{Action, Dest};
 use crate::theme::{self, Palette};
 use crate::vault::Vault;
 use eframe::egui::accesskit::Role;
@@ -76,6 +77,7 @@ fn pad_with(
         image::Rgb([90 + (x / 4) as u8, 80 + (y / 2) as u8, 170])
     });
     pixels.save(dir.join("photo.png")).unwrap();
+    std::fs::write(dir.join("broken.png"), "This is not a picture").unwrap();
     let doc = Doc::new(text.to_owned());
     let mut view = View::new(Id::unique("pad"), &doc);
     view.fold_marked(&doc);
@@ -712,4 +714,22 @@ fn moving_through_a_diagram() {
         })
         .collect();
     assert_eq!(walk, [1, 2, 3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn pictures_take_the_space_they_need() {
+    let text = "![[photo.png]]\n\nText with ![[photo.png|80]] in it.\n\n![[broken.png]]\n\nEnd";
+    let mut h = pad("pictures", text, Look::Read);
+    shot(&mut h, "pictures");
+    let height = |h: &Harness<'static, Pad>| h.state().view.text_height();
+    let before = height(&h);
+    let path = h.state().dir.join("photo.png");
+    image::RgbImage::new(300, 60).save(&path).unwrap();
+    h.run_steps(2);
+    assert_eq!(height(&h), before);
+    h.state_mut().images.forget(&path);
+    h.run_steps(2);
+    // The second one is 80 points wide.
+    let less = 100.0 + (160.0 * 80.0 / 300.0_f32).round() - (60.0 * 80.0 / 300.0_f32).round();
+    assert_eq!(height(&h), before - less);
 }

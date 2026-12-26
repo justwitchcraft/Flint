@@ -1,56 +1,13 @@
-//! Pictures, and what clicks on links ask for.
+//! What clicks on links ask for, and what their targets are.
 
-use crate::diagram::Diagrams;
-use crate::math::Formulas;
 use crate::vault::is_note;
-use eframe::egui::{self, TextureHandle};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub use crate::md::Dest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Open { dest: Dest, new_tab: bool },
-}
-
-/// Decoded images, kept as textures. `None` marks a file that could not be decoded.
-#[derive(Default)]
-pub struct Images {
-    files: HashMap<PathBuf, Option<TextureHandle>>,
-    pub formulas: Formulas,
-    pub diagrams: Diagrams,
-}
-
-impl Images {
-    pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
-        if let Some(t) = self.files.get(path) {
-            return t.clone();
-        }
-        let load = || {
-            let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-            let mut img = img.decode().ok()?;
-            if img.width().max(img.height()) > 2048 {
-                img = img.thumbnail(2048, 2048);
-            }
-            let rgba = img.to_rgba8();
-            let size = [rgba.width() as usize, rgba.height() as usize];
-            let pixels = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-            Some(ctx.load_texture(path.to_string_lossy(), pixels, egui::TextureOptions::LINEAR))
-        };
-        let texture = load();
-        self.files.insert(path.to_owned(), texture.clone());
-        texture
-    }
-
-    pub fn clear(&mut self) {
-        self.files.clear();
-    }
-
-    /// Reads a picture again the next time it is shown.
-    pub fn forget(&mut self, path: &Path) {
-        self.files.remove(path);
-    }
 }
 
 /// Compares headings loosely, since links often drop punctuation.

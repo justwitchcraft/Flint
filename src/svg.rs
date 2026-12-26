@@ -4,6 +4,7 @@ use crate::theme;
 use eframe::egui::epaint::text::{FallbackRequest, FontData as Found, FontProvider as _};
 use eframe::egui::{Color32, ColorImage, FontFamily, Vec2, vec2};
 use egui_system_font_provider::SystemFontProvider;
+use regex::Regex;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{
     self, FontData, FontFamily as Family, FontKey, FontResolver, FontStyle, Resolvers,
@@ -149,6 +150,51 @@ impl Drawing {
     }
 }
 
+/// The size that a drawing says it has. Only its first tag is needed for this.
+pub fn size(svg: &str) -> Option<Vec2> {
+    static COMMENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("(?s)<!--.*?-->").expect("a valid pattern"));
+    let svg = COMMENT.replace_all(svg, "");
+    let tag = &svg[svg.find("<svg")?..];
+    let tag = &tag[..tag.find('>')?];
+    let value = |name: &str| {
+        let at = tag.match_indices(name).find(|(i, _)| {
+            let after = tag[i + name.len()..].trim_start();
+            tag[..*i].ends_with(char::is_whitespace) && after.starts_with('=')
+        });
+        let rest = tag[at?.0 + name.len()..].trim_start().strip_prefix('=')?.trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        rest[1..].split(quote).next()
+    };
+    let length = |name: &str| {
+        let text = value(name)?.trim();
+        let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+        let number: f32 = text[..text.len() - unit.len()].parse().ok()?;
+        let points = match unit {
+            "" | "px" => 1.0,
+            "pt" => 4.0 / 3.0,
+            "pc" => 16.0,
+            "in" => 96.0,
+            "cm" => 96.0 / 2.54,
+            "mm" => 96.0 / 25.4,
+            _ => return None,
+        };
+        Some(number * points)
+    };
+    let view: Vec<f32> = value("viewBox")
+        .map(|v| v.split([' ', ',']).filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_default();
+    let view = (view.len() == 4).then(|| vec2(view[2], view[3]));
+    let size = match (length("width"), length("height"), view) {
+        (Some(w), Some(h), _) => vec2(w, h),
+        (Some(w), None, Some(v)) => vec2(w, w * v.y / v.x),
+        (None, Some(h), Some(v)) => vec2(h * v.x / v.y, h),
+        (None, None, Some(v)) => v,
+        _ => return None,
+    };
+    Some(size).filter(|s| s.is_finite() && s.min_elem() >= 1.0)
+}
+
 /// A color as it is written in SVG: by name, as numbers or as `#f80`.
 pub fn color(text: &str) -> Option<Color32> {
     if let Ok(c) = Color32::from_hex(text) {
@@ -184,6 +230,26 @@ mod tests {
         assert_eq!(picture[(0, 0)], Color32::TRANSPARENT);
         assert!(Drawing::new("<svg", false).is_err());
         assert!(Drawing::new(r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#, true).is_err());
+    }
+
+    #[test]
+    fn the_first_tag_tells_the_size() {
+        let same = |tag: &str, w: f32, h: f32| {
+            let svg =
+                format!("<!-- <svg width='1'> --><svg xmlns='http://www.w3.org/2000/svg' {tag}>");
+            let quick = size(&svg).unwrap();
+            assert!((quick - vec2(w, h)).length() < 0.01, "{tag}: {quick}");
+            let whole = Drawing::new(&(svg + "<rect width='1' height='1'/></svg>"), false).unwrap();
+            assert!((whole.size - quick).length() < 0.01, "{tag}: {}", whole.size);
+        };
+        same("width='30' height=\"20px\"", 30.0, 20.0);
+        same("viewBox='0 0 40 10'", 40.0, 10.0);
+        same("viewBox='0,0,40,10' width='20'", 20.0, 5.0);
+        same("viewBox='0 0 40 10' height='20' stroke-width='3'", 80.0, 20.0);
+        same("width='1in' height='2.54cm'", 96.0, 96.0);
+        same("width = '72pt' height='6pc' viewBox='0 0 1 1'", 96.0, 96.0);
+        assert_eq!(size("<svg width='50%'>"), None);
+        assert_eq!(size("text"), None);
     }
 
     #[test]

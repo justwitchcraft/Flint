@@ -18,6 +18,7 @@ mod fit;
 mod graph;
 mod history;
 mod html;
+mod images;
 mod math;
 mod mathml;
 mod md;
