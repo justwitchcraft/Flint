@@ -34,7 +34,7 @@ impl Drop for Pad {
 
 fn draw(ui: &mut Ui, pad: &mut Pad) {
     if !std::mem::replace(&mut pad.ready, true) {
-        theme::install_fonts(ui.ctx());
+        theme::install_fonts(ui.ctx(), "", "");
         theme::apply(ui.ctx(), &pad.palette);
         return; // Fonts become available on the next frame.
     }

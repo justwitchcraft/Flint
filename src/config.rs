@@ -1,6 +1,7 @@
 //! User settings, stored outside the vault so notes folders stay clean.
 
-use crate::edit::Look;
+use crate::edit::{Look, mix};
+use crate::theme::{Palette, Prose};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -22,6 +23,9 @@ pub struct Config {
     pub blur: bool,
     /// How large everything is, with 1 as the usual size.
     pub zoom: f32,
+    /// The fonts for the text and the code in notes. Empty ones are those that Flint always has.
+    pub text_font: String,
+    pub code_font: String,
     pub font_size: f32,
     pub line_width: f32,
     /// How notes are shown in new tabs.
@@ -72,6 +76,8 @@ impl Default for Config {
             opacity: 1.0,
             blur: true,
             zoom: 1.0,
+            text_font: String::new(),
+            code_font: String::new(),
             font_size: 15.5,
             line_width: 740.0,
             look: Look::Live,
@@ -127,6 +133,17 @@ impl Config {
             }
         }
         config
+    }
+
+    /// Tells the chosen fonts apart from others.
+    pub fn fonts(&self) -> u64 {
+        mix((&self.text_font, &self.code_font))
+    }
+
+    /// All colors, and how text looks. `slant` is what installing the fonts returned.
+    pub fn palette(&self, slant: bool) -> Palette {
+        let prose = Prose { font: self.fonts(), slant };
+        Palette { prose, ..Palette::new(self.dark, self.accent, self.opacity) }
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {

@@ -168,8 +168,8 @@ enum Picked {
 
 impl App {
     pub fn new(ctx: &egui::Context, config: Config, paths: Paths) -> Self {
-        let palette = Palette::new(config.dark, config.accent, config.opacity);
-        theme::install_fonts(ctx);
+        let palette =
+            config.palette(theme::install_fonts(ctx, &config.text_font, &config.code_font));
         theme::apply(ctx, &palette);
         // Flint has commands for this, whose keys can be changed.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -851,7 +851,11 @@ impl App {
     /// Applies the appearance settings.
     pub fn restyle(&mut self, ctx: &egui::Context) {
         let c = &self.config;
-        self.palette = Palette::new(c.dark, c.accent, c.opacity);
+        let mut slant = self.palette.prose.slant;
+        if self.palette.prose.font != c.fonts() {
+            slant = theme::install_fonts(ctx, &c.text_font, &c.code_font);
+        }
+        self.palette = c.palette(slant);
         theme::apply(ctx, &self.palette);
         ctx.set_zoom_factor(self.config.zoom.clamp(0.6, 2.0));
     }

@@ -107,7 +107,7 @@ impl View {
             let read = cx.env.look == Look::Read;
             let hint = if read { "This note is empty" } else { "Start writing" };
             let mut job = egui::text::LayoutJob::default();
-            job.append(hint, 0.0, theme::text(cx.env.size, 400.0, false, p.faint));
+            job.append(hint, 0.0, theme::prose(&p, cx.env.size, 400.0, false, p.faint));
             let row = layout::row_height(cx.env.size);
             let y = ((row * 0.6).round() - row) / 2.0;
             painter.galley(origin + vec2(0.0, y.round()), cx.galley(&job), p.faint);
@@ -537,7 +537,7 @@ impl View {
         let source = cx.env.look == Look::Source;
         let label = |text: &str, right: f32| {
             let mut job = egui::text::LayoutJob::default();
-            job.append(text, 0.0, theme::text(size, 400.0, false, p.muted));
+            job.append(text, 0.0, theme::prose(p, size, 400.0, false, p.muted));
             let galley = cx.galley(&job);
             let y = laid.middle - galley.size().y / 2.0;
             painter.galley(pos2(right - galley.size().x, at.y + y), galley, p.muted);
@@ -555,7 +555,7 @@ impl View {
 
         if let Some(name) = &laid.label {
             let mut job = egui::text::LayoutJob::default();
-            let mut f = theme::text(size * 0.92, 400.0, false, p.muted);
+            let mut f = theme::prose(p, size * 0.92, 400.0, false, p.muted);
             f.line_height = Some(height);
             theme::append(&mut job, name, 0.0, f);
             painter.galley(at, cx.galley(&job), p.muted);
@@ -635,7 +635,7 @@ impl View {
                     if cx.doc.text()[l.content..l.end].trim().is_empty() {
                         let mut job = egui::text::LayoutJob::default();
                         let title = capitalize(&c.kind);
-                        let format = theme::text(size, 650.0, false, color);
+                        let format = theme::prose(p, size, 650.0, false, color);
                         theme::append(&mut job, &title, 0.0, format);
                         let y = laid.frags.last().map_or(0.0, |f| f.pos.y);
                         painter.galley(pos2(left, at.y + y), cx.galley(&job), color);
@@ -718,7 +718,7 @@ impl View {
             if main && !self.preedit.is_empty() {
                 // Text that is still being composed is not part of the note yet.
                 let mut job = egui::text::LayoutJob::default();
-                let mut f = theme::text(cx.env.size, 400.0, false, p.text);
+                let mut f = theme::prose(&p, cx.env.size, 400.0, false, p.text);
                 f.underline = Stroke::new(1.0, p.accent);
                 job.append(&self.preedit, 0.0, f);
                 let galley = cx.galley(&job);

@@ -47,7 +47,8 @@ fn start(dir: &Path, config: Config) -> Ui {
         Harness::builder().with_size(vec2(1200.0, 780.0)).with_step_dt(1.0 / 60.0).build_ui_state(
             move |ui, app: &mut App| {
                 if std::mem::take(&mut first) {
-                    crate::theme::install_fonts(ui.ctx());
+                    let c = &app.config;
+                    crate::theme::install_fonts(ui.ctx(), &c.text_font, &c.code_font);
                     crate::theme::apply(ui.ctx(), &app.palette);
                     return; // Fonts become available on the next frame.
                 }
@@ -1139,6 +1140,79 @@ fn appearance_settings_apply_and_survive_a_restart() {
 }
 
 #[test]
+fn fonts_are_chosen_from_a_list() {
+    let note = "# Words\n\nSome *slanted* and **strong** ones, `code` and more.";
+    let (_d, mut h) = harness("fonts", &[("A.md", note)], Look::Read);
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Settings, &ctx);
+    h.state_mut().settings.part = super::settings::Part::Text;
+    h.run_steps(4);
+    shot(&mut h, "fonts-usual");
+    let wide = |h: &Ui| {
+        let p = h.state().palette;
+        let job = |bold, italic| {
+            let mut j = eframe::egui::text::LayoutJob::default();
+            j.append(
+                "A walk in the garden",
+                0.0,
+                crate::theme::prose(&p, 20.0, bold, italic, p.text),
+            );
+            h.ctx.fonts_mut(|f| f.layout_job(j)).size().x
+        };
+        [job(400.0, false), job(700.0, false), job(400.0, true)]
+    };
+    let usual = wide(&h);
+    let chosen = |h: &Ui| h.state().config.text_font.clone();
+    h.get_by_label("Font: Inter").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::ListItem, "Lora").click();
+    h.run_steps(4);
+    assert_eq!(chosen(&h), "Lora");
+    let serif = wide(&h);
+    assert!(serif != usual && serif[0] < serif[1] && serif[0] != serif[2]);
+    shot(&mut h, "fonts-list");
+    // The list is still open, so another one can be tried with the arrows.
+    key(&mut h, Modifiers::NONE, Key::ArrowUp);
+    assert_eq!((chosen(&h).as_str(), wide(&h)), ("", usual));
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    assert_eq!(chosen(&h), "Lora");
+    // Escape brings back what was chosen before, and only closes the list.
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(chosen(&h), "");
+    assert!(h.state().overlay.is_some() && h.query_by_label("Lora").is_none());
+    h.get_by_label("Font: Inter").click();
+    h.run_steps(4);
+    typed(&mut h, "lor");
+    assert_eq!(chosen(&h), "Lora");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(h.state().overlay.is_some() && h.query_by_label("Lora").is_none());
+    // One that this computer does not have is remembered for the others, but not used.
+    h.state_mut().config.text_font = "No Such Font".into();
+    h.state_mut().restyle(&ctx);
+    h.run_steps(4);
+    assert_eq!(wide(&h), usual);
+    h.get_by_label("Font: No Such Font").click();
+    for _ in 0..100 {
+        h.run_steps(1);
+        if h.query_by_label("Looking for fonts\u{2026}").is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::ListItem, "No Such Font").is_some());
+    shot(&mut h, "fonts-missing");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(h.state().overlay.is_none());
+    assert_eq!(chosen(&h), "No Such Font");
+    h.state_mut().config.text_font = "Lora".into();
+    h.state_mut().restyle(&ctx);
+    h.run_steps(4);
+    shot(&mut h, "fonts-page");
+}
+
+#[test]
 fn shortcuts_can_be_changed() {
     let (_d, mut h) = harness("keys", &[("A.md", "word")], Look::Live);
     let ctx = h.ctx.clone();
@@ -1914,7 +1988,9 @@ fn every_view_draws() {
     shot(&mut h, "start");
     h.state_mut().run(Cmd::Settings, &ctx);
     shot(&mut h, "settings");
-    for part in ["Writing", "Notes and folders", "Tasks and days", "Shortcuts", "About Flint"] {
+    for part in
+        ["Text", "Writing", "Notes and folders", "Tasks and days", "Shortcuts", "About Flint"]
+    {
         h.get_by_role_and_label(Role::ListItem, part).click();
         shot(&mut h, &format!("settings-{}", part.to_lowercase().replace(' ', "-")));
     }

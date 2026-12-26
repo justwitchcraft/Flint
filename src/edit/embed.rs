@@ -129,6 +129,14 @@ impl Inner {
         Some(Self { path: path.to_owned(), name, whole, part, doc, view })
     }
 
+    /// Text that belongs to no note.
+    pub fn loose(id: Id, text: &str) -> Self {
+        let doc = Doc::new(text.to_owned());
+        let view = View::new(id, &doc);
+        let (whole, part) = (text.to_owned(), 0..text.len());
+        Self { path: PathBuf::new(), name: None, whole, part, doc, view }
+    }
+
     /// True if all of the note is shown because there is no part with the name in the link.
     pub fn lost(&self) -> bool {
         let part = self.name.as_deref().map(|n| part(&Doc::new(self.whole.clone()), n));

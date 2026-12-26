@@ -21,7 +21,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
 - **Finding things:** bookmarks, quick open, search in all notes with operators such as `tag:` and `line:`, find and replace, tags and outline
 - **At home in a vault:** daily notes, templates and attachments use the folders and date formats set in Obsidian
-- **Appearance:** light and dark themes, any accent color, adjustable window opacity and blur
+- **Appearance:** light and dark themes, any accent color, the fonts you like, adjustable window opacity and blur
 - **Writing:** type `/` for a menu of blocks and `:tada` for an emoji, paste web pages as Markdown, plus several cursors, folding, autosave and templates
 - **Tasks:** one page with the tasks of all notes, by date or by note, with due dates (`@friday`) and tasks that come back (`@every 2 weeks`), in the notation of the Tasks plugin for Obsidian
 - **Days:** daily notes with a calendar that shows previews, and arrows from one day to the next
@@ -100,6 +100,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/buffer.rs` | Text with undo and several cursors |
 | `src/edit/` | The editor: blocks, inline formatting, layout, commands and input |
 | `src/images.rs` | Pictures, read in the background |
+| `src/theme.rs`, `src/fonts.rs` | Colors, and the fonts that can be chosen |
 | `src/render.rs` | What clicks on links ask for |
 | `src/math.rs` | Typeset formulas |
 | `src/diagram.rs`, `src/svg.rs` | Mermaid diagrams, and drawings in SVG |
@@ -113,4 +114,4 @@ cargo clippy --all-targets -- -D warnings
 | `src/workspace.rs` | Open notes, tabs, panes and saving |
 | `src/app.rs`, `src/ui/` | Commands and interface |
 
-Flint is an independent project and is not affiliated with Obsidian. It bundles the Inter typeface and, for formulas, the KaTeX typefaces, both under the SIL Open Font License ([Inter](assets/fonts/Inter-OFL.txt), [KaTeX](assets/fonts/KaTeX-OFL.txt)). Emoji are drawn with [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in the [font made by Mozilla](https://github.com/mozilla/twemoji-colr) ([license](assets/fonts/Twemoji-LICENSE.md)).
+Flint is an independent project and is not affiliated with Obsidian. It bundles the Inter and Lora typefaces and, for formulas, those of KaTeX, all under the SIL Open Font License ([Inter](assets/fonts/Inter-OFL.txt), [Lora](assets/fonts/Lora-OFL.txt), [KaTeX](assets/fonts/KaTeX-OFL.txt)). Emoji are drawn with [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in the [font made by Mozilla](https://github.com/mozilla/twemoji-colr) ([license](assets/fonts/Twemoji-LICENSE.md)).

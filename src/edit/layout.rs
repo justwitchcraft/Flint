@@ -182,7 +182,8 @@ impl Env<'_> {
     /// Hash of everything here that affects how lines look.
     pub fn key(&self) -> u64 {
         let p = self.palette;
-        let looks = (self.size.to_bits(), p.dark, p.accent.to_array(), self.look);
+        let prose = (p.prose.font, p.prose.slant);
+        let looks = (self.size.to_bits(), p.dark, p.accent.to_array(), prose, self.look);
         mix((looks, self.note, self.revision, self.ticking.today))
     }
 }
@@ -311,9 +312,9 @@ fn format(s: Style, b: &Base, p: &Palette) -> TextFormat {
         theme::mono(size * 0.88, color)
     } else {
         let weight = if has(shown::BOLD) { b.weight.max(700.0) } else { b.weight };
-        theme::text(size, weight, has(shown::ITALIC), color)
+        theme::prose(p, size, weight, has(shown::ITALIC), color)
     };
-    f.italics = has(shown::MATH);
+    f.italics |= has(shown::MATH);
     f.line_height = Some(b.row);
     if has(shown::SUP) {
         f.valign = eframe::egui::Align::TOP;

@@ -3,22 +3,42 @@
 use super::job;
 use crate::app::App;
 use crate::cmd::{self, COMMANDS, Cmd, Shortcut, also, shortcut_text};
-use crate::edit::Look;
+use crate::edit::{Env, Inner, Look, Output};
 use crate::fit::{GUESS, Query};
+use crate::fonts;
 use crate::theme::{self, Palette};
+use crate::vault::Vault;
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Event, Key, Layout, Margin, Rect, Response, Role,
-    ScrollArea, Sense, Slider, Stroke, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, Event, Key, Layout, Margin, Modifiers, Popup,
+    PopupCloseBehavior, Rect, RectAlign, Response, Role, ScrollArea, Sense, Slider, Stroke,
+    TextEdit, Ui, UiBuilder, WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 use egui_phosphor::regular as icon;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 const HEIGHT: f32 = 470.0;
+
+/// Shows what the settings do to a note. The accents tell whether a font has letters with them,
+/// and the end of the code whether similar ones can be told apart.
+const SAMPLE: &str = "\
+## A walk in the garden
+
+The quick **brown** fox jumps over the *lazy* dog and takes a train from Łódź to São Paulo. \
+It is 2026-12-26, 09:41.
+
+```rust
+let notes = [\"plain\", \"files\"]; // 0O 1lI
+```
+";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Part {
     #[default]
     Look,
+    Text,
     Writing,
     Notes,
     Tasks,
@@ -26,8 +46,9 @@ pub enum Part {
     About,
 }
 
-const PARTS: [(Part, &str, &str); 6] = [
+const PARTS: [(Part, &str, &str); 7] = [
     (Part::Look, icon::PAINT_BRUSH, "Appearance"),
+    (Part::Text, icon::TEXT_AA, "Text"),
     (Part::Writing, icon::PENCIL_LINE, "Writing"),
     (Part::Notes, icon::FOLDER_SIMPLE, "Notes and folders"),
     (Part::Tasks, icon::CHECK_SQUARE, "Tasks and days"),
@@ -44,6 +65,18 @@ pub struct Settings {
     waiting: Option<Cmd>,
     /// What changing the last shortcut did, and how all of them were before.
     said: Option<(String, Option<BTreeMap<String, String>>)>,
+    fonts: FontList,
+    sample: Option<Box<Inner>>,
+}
+
+/// The list of fonts that is open, if there is one.
+#[derive(Default)]
+struct FontList {
+    query: String,
+    /// What was chosen when it was opened.
+    before: Option<String>,
+    /// The chosen font was not seen yet.
+    scroll: bool,
 }
 
 /// A line with a name, what it is about and something to change it with.
@@ -107,6 +140,8 @@ fn slider(ui: &mut Ui, slider: Slider<'_>) {
     let size = vec2(ui.spacing().slider_width + 62.0, 24.0);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_width(size.x);
+        // All values are equally wide, so they end where everything else does.
+        ui.spacing_mut().interact_size.x = 54.0;
         ui.add(slider);
     });
 }
@@ -130,7 +165,7 @@ fn caps(ui: &Ui, p: &Palette, keys: &[&str], right: f32, y: f32, color: Color32)
 impl App {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         let p = self.palette;
-        let look = |c: &crate::config::Config| (c.dark, c.accent, c.opacity, c.zoom);
+        let look = |c: &crate::config::Config| (c.dark, c.accent, c.opacity, c.zoom, c.fonts());
         let before = look(&self.config);
         let height = HEIGHT.min(ui.ctx().content_rect().height() - 190.0).max(200.0);
         let parts = Rect::from_min_size(ui.cursor().min, vec2(170.0, height));
@@ -159,6 +194,7 @@ impl App {
                 ui.add_space(4.0);
                 match part {
                     Part::Look => self.look_part(ui),
+                    Part::Text => self.text_part(ui),
                     Part::Writing => self.writing_part(ui),
                     Part::Notes => self.notes_part(ui),
                     Part::Tasks => self.tasks_part(ui),
@@ -253,12 +289,177 @@ impl App {
                 c.zoom = (percent - 10) as f32 / 100.0;
             }
         });
-        setting(ui, &p, "Text size", "In notes", |ui| {
+    }
+
+    fn text_part(&mut self, ui: &mut Ui) {
+        let p = self.palette;
+        self.sample(ui);
+        ui.add_space(18.0);
+        setting(ui, &p, "Font", "For everything in notes but code", |ui| self.font(ui, false));
+        setting(ui, &p, "Font for code", "", |ui| self.font(ui, true));
+        let c = &mut self.config;
+        setting(ui, &p, "Size", "", |ui| {
             slider(ui, Slider::new(&mut c.font_size, 12.0..=24.0).step_by(0.5).fixed_decimals(1));
         });
         setting(ui, &p, "Line width", "Shorter lines are easier to read", |ui| {
             slider(ui, Slider::new(&mut c.line_width, 480.0..=1200.0).step_by(20.0));
         });
+    }
+
+    /// A piece of a note. Its height stays the same, so nothing moves while a slider is dragged.
+    fn sample(&mut self, ui: &mut Ui) {
+        let p = self.palette;
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 196.0), Sense::hover());
+        let edge = Stroke::new(1.0, p.line);
+        ui.painter().rect(rect, CornerRadius::same(10), p.page, edge, egui::StrokeKind::Inside);
+        let area = rect.shrink2(vec2(18.0, 8.0));
+        let ticking = self.ticking();
+        let none = Vault::default();
+        let mut env = Env {
+            vault: &none,
+            images: &mut self.images,
+            palette: &p,
+            size: self.config.font_size,
+            line_width: area.width(),
+            note: Path::new(""),
+            look: Look::Read,
+            revision: 0,
+            depth: 0,
+            ticking,
+        };
+        let id = egui::Id::unique("sample");
+        let inner = self.settings.sample.get_or_insert_with(|| Inner::loose(id, SAMPLE).into());
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
+        let clip = rect.shrink(1.0).intersect(ui.clip_rect());
+        ui.set_clip_rect(clip);
+        inner.show(&mut ui, area, clip, &mut env, &mut Output::default());
+    }
+
+    /// A button with the name of a font that opens a list of them.
+    fn font(&mut self, ui: &mut Ui, code: bool) {
+        let p = self.palette;
+        let usual = if code { fonts::CODE } else { fonts::TEXT };
+        let now = if code { &self.config.code_font } else { &self.config.text_font };
+        let now = if now.is_empty() { usual.to_owned() } else { now.clone() };
+        let (rect, r) = ui.allocate_exact_size(vec2(212.0, 28.0), Sense::click());
+        let what = if code { "Font for code" } else { "Font" };
+        r.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("{what}: {now}")));
+        let popup = Popup::from_toggle_button_response(&r);
+        let open = popup.is_open();
+        let fill = if open || r.hovered() { p.hover } else { p.inset };
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+        let caret = pos2(rect.right() - 10.0, rect.center().y);
+        ui.painter().text(
+            caret,
+            Align2::RIGHT_CENTER,
+            icon::CARET_DOWN,
+            theme::icons(12.0),
+            p.faint,
+        );
+        let mut name = LayoutJob::default();
+        let mut format = theme::prose(&p, 13.5, 450.0, false, p.text);
+        if code {
+            format = theme::mono(12.5, p.text);
+        }
+        format.line_height = None;
+        name.append(&now, 0.0, format);
+        name.wrap = TextWrapping::truncate_at_width(rect.width() - 40.0);
+        let name = ui.fonts_mut(|f| f.layout_job(name));
+        let at = pos2(rect.left() + 10.0, rect.center().y - name.size().y / 2.0);
+        ui.painter().galley(at, name, p.text);
+        let fresh = r.clicked() && !open;
+        if fresh {
+            self.settings.fonts =
+                FontList { before: Some(now.clone()), scroll: true, ..FontList::default() };
+        }
+        let popup = popup.close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let popup = popup.align(RectAlign::BOTTOM_END).width(250.0);
+        let chosen = popup.show(|ui| self.font_list(ui, code, usual, &now, fresh));
+        if let Some(name) = chosen.and_then(|c| c.inner) {
+            let name = if name == usual { String::new() } else { name };
+            *(if code { &mut self.config.code_font } else { &mut self.config.text_font }) = name;
+        }
+    }
+
+    /// Returns the font that was chosen.
+    fn font_list(
+        &mut self,
+        ui: &mut Ui,
+        code: bool,
+        usual: &str,
+        now: &str,
+        fresh: bool,
+    ) -> Option<String> {
+        let p = self.palette;
+        ui.set_width(250.0);
+        let mut all = vec![(usual, "usual")];
+        if !code {
+            all.push((fonts::SERIF, "with serifs"));
+        }
+        let found = fonts::installed(ui.ctx());
+        let installed = found.unwrap_or_default().iter().filter(|f| f.mono || !code);
+        all.extend(installed.map(|f| (f.name.as_str(), "")));
+        if all.iter().all(|f| f.0 != now) && found.is_some() {
+            all.insert(0, (now, "not installed"));
+        }
+        let field = TextEdit::singleline(&mut self.settings.fonts.query)
+            .hint_text("Find a font")
+            .margin(Margin::symmetric(8, 6))
+            .desired_width(f32::INFINITY);
+        // The arrow keys try one font after another.
+        let (mut step, mut chosen) = (0, None);
+        ui.input_mut(|i| {
+            step += i.count_and_consume_key(Modifiers::NONE, Key::ArrowDown) as isize;
+            step -= i.count_and_consume_key(Modifiers::NONE, Key::ArrowUp) as isize;
+        });
+        let field = ui.add(field);
+        if fresh {
+            field.request_focus();
+        }
+        let typed = self.settings.fonts.query.trim().to_lowercase();
+        all.retain(|(name, _)| name.to_lowercase().contains(&typed));
+        let at = all.iter().position(|f| f.0 == now);
+        if field.changed() && !typed.is_empty() && at.is_none() {
+            chosen = all.first().map(|f| f.0.to_owned());
+        }
+        if step != 0 && !all.is_empty() {
+            let last = all.len() as isize - 1;
+            let to = at.map_or(0, |at| (at as isize + step).clamp(0, last));
+            chosen = Some(all[to as usize].0.to_owned());
+        }
+        ui.add_space(4.0);
+        // More fonts may be found while the list is open already.
+        let area = ScrollArea::vertical().id_salt("fonts").max_height(230.0);
+        let area = area.min_scrolled_height(230.0);
+        area.auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for (name, note) in &all {
+                let r = self.row(ui, "", name, 0.0, *name == now);
+                if !note.is_empty() {
+                    let at = pos2(r.rect.right() - 8.0, r.rect.center().y);
+                    let font = theme::text(11.5, 400.0, false, p.faint).font_id;
+                    ui.painter().text(at, Align2::RIGHT_CENTER, note, font, p.faint);
+                }
+                if r.clicked() {
+                    chosen = Some((*name).to_owned());
+                }
+                if *name == now && std::mem::take(&mut self.settings.fonts.scroll) {
+                    r.scroll_to_me(Some(Align::Center));
+                }
+            }
+            let none = if found.is_none() { "Looking for fonts\u{2026}" } else { "Nothing found" };
+            if all.is_empty() || found.is_none() {
+                ui.label(job(none, 12.5, 420.0, p.faint));
+            }
+        });
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            chosen = self.settings.fonts.before.take();
+        }
+        if ui.input(|i| i.key_pressed(Key::Enter)) {
+            ui.close();
+        }
+        self.settings.fonts.scroll |= chosen.is_some();
+        chosen
     }
 
     fn writing_part(&mut self, ui: &mut Ui) {
@@ -362,7 +563,7 @@ impl App {
         if let Some(path) = &self.paths.config {
             say(ui, "These settings", &path.to_string_lossy());
         }
-        let thanks = "The Inter and KaTeX typefaces, Phosphor icons, and Twemoji, \u{a9} Twitter, \
+        let thanks = "The Inter, Lora and KaTeX typefaces, Phosphor icons, and Twemoji, \u{a9} Twitter, \
                       Inc and other contributors, CC BY 4.0. Everything else that helps is listed \
                       with the source code.";
         say(ui, "Made with", thanks);

@@ -11,7 +11,7 @@ use crate::date;
 use crate::edit::{Asked, Env, Look};
 use crate::graph::Kind;
 use crate::render::{Dest, same_heading};
-use crate::theme;
+use crate::theme::{self, Palette};
 use crate::vault::stem;
 use crate::workspace::{Page, Tab, To};
 use chrono::{Local, NaiveDate};
@@ -577,7 +577,7 @@ impl App {
             edited: &mut tab.title,
             focus: if front { &mut self.focus_title } else { &mut None },
             size: self.config.font_size * 2.0,
-            color: p.text,
+            palette: &p,
             locked: tab.look == Look::Read,
             down: false,
             name: None,
@@ -728,7 +728,7 @@ struct Title<'a> {
     edited: &'a mut Option<String>,
     focus: &'a mut Option<bool>,
     size: f32,
-    color: egui::Color32,
+    palette: &'a Palette,
     locked: bool,
     /// The cursor left for the text below.
     down: bool,
@@ -738,14 +738,18 @@ struct Title<'a> {
 
 impl Title<'_> {
     fn show(&mut self, ui: &mut Ui) {
-        let look = |text: &str, width: f32| {
-            let mut j = job(text, self.size, 720.0, self.color);
+        let (p, size) = (self.palette, self.size);
+        let look = |text: &str, color, width: f32| {
+            let mut f = theme::prose(p, size, 720.0, false, color);
+            f.line_height = None;
+            let mut j = egui::text::LayoutJob::default();
+            theme::append(&mut j, text, 0.0, f);
             j.wrap.max_width = width;
             j
         };
         if self.locked {
             *self.edited = None;
-            ui.add(Label::new(look(&stem(self.path), ui.available_width())).wrap());
+            ui.add(Label::new(look(&stem(self.path), p.text, ui.available_width())).wrap());
             ui.add_space(12.0);
             return;
         }
@@ -764,7 +768,7 @@ impl Title<'_> {
             self.down = true;
         }
         let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
-            ui.fonts_mut(|f| f.layout_job(look(text.as_str(), width)))
+            ui.fonts_mut(|f| f.layout_job(look(text.as_str(), p.text, width)))
         };
         let out = TextEdit::multiline(&mut name)
             .id(id)
@@ -773,7 +777,7 @@ impl Title<'_> {
             .desired_rows(1)
             .desired_width(f32::INFINITY)
             .return_key(None)
-            .hint_text(job("Untitled", self.size, 720.0, self.color.gamma_multiply(0.3)))
+            .hint_text(look("Untitled", p.text.gamma_multiply(0.3), f32::INFINITY))
             .layouter(&mut layouter)
             .show(ui);
         if let Some(all) = self.focus.take() {

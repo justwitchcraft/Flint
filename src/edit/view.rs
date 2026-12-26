@@ -685,7 +685,7 @@ impl View {
             let key = h.finish();
             let hidden = hidden[i];
             let known = geo.known.get(&key).copied();
-            let guess = || estimate(l, geo.width, cx.env.size, cx.env.look);
+            let guess = || estimate(l, geo.width, cx.env);
             let height = if hidden { 0.0 } else { known.unwrap_or_else(guess) };
             geo.slots.push(Slot { key, height, exact: known.is_some() || hidden, hidden });
         }
@@ -1211,7 +1211,8 @@ pub(super) fn column(laid: &Laid, x: f32) -> Option<usize> {
 }
 
 /// A guess at the height of a line, good enough for the scroll bar.
-fn estimate(l: &Line, width: f32, size: f32, look: Look) -> f32 {
+fn estimate(l: &Line, width: f32, env: &Env) -> f32 {
+    let (size, look) = (env.size, env.look);
     let row = row_height(size);
     let rows = |len: usize, size: f32, width: f32| {
         (len as f32 * size * 0.5 / width.max(60.0)).ceil().max(1.0)

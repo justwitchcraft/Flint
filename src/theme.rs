@@ -1,5 +1,6 @@
 //! Flint's look: quiet neutrals tinted by one accent the user picks, and the Inter typeface.
 
+use crate::fonts;
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
     Stroke, TextFormat,
@@ -11,6 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
     pub dark: bool,
+    pub prose: Prose,
     /// Opacity of the window background, from 0 to 1.
     pub opacity: f32,
     /// Window background, visible around the page.
@@ -31,6 +33,15 @@ pub struct Palette {
     pub green: Color32,
     pub red: Color32,
     pub blue: Color32,
+}
+
+/// What the text of notes looks like.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Prose {
+    /// Tells fonts apart.
+    pub font: u64,
+    /// The font has no italic letters of its own.
+    pub slant: bool,
 }
 
 const fn rgb(v: u32) -> Color32 {
@@ -74,6 +85,7 @@ impl Palette {
             .unwrap_or(toward);
         let shared = Self {
             dark,
+            prose: Prose::default(),
             opacity: opacity.clamp(0.0, 1.0),
             base: grey(0x13),
             page,
@@ -146,6 +158,21 @@ pub fn text(size: f32, weight: f32, italic: bool, color: Color32) -> TextFormat 
     }
 }
 
+/// Text in a note, in the font that was chosen for it.
+pub fn prose(p: &Palette, size: f32, weight: f32, italic: bool, color: Color32) -> TextFormat {
+    static FAMILIES: LazyLock<[FontFamily; 4]> = LazyLock::new(|| {
+        ["prose", "prose-bold", "prose-italic", "prose-both"].map(|n| FontFamily::Name(n.into()))
+    });
+    // Fonts without weights in between only have two of them.
+    let bold = weight >= 575.0;
+    let slant = italic && p.prose.slant;
+    let family = usize::from(bold) + if italic && !slant { 2 } else { 0 };
+    let mut f = text(size, weight, false, color);
+    f.font_id.family = FAMILIES[family].clone();
+    f.italics = slant;
+    f
+}
+
 pub fn mono(size: f32, color: Color32) -> TextFormat {
     TextFormat {
         font_id: FontId::monospace(size),
@@ -203,7 +230,9 @@ pub fn inter() -> &'static ttf_parser::Face<'static> {
     &FACE
 }
 
-pub fn install_fonts(ctx: &egui::Context) {
+/// Makes the fonts known, among them the ones for text and code in notes. Those are the usual ones
+/// if their names are empty or nobody knows them. Returns true if the text has no italic letters.
+pub fn install_fonts(ctx: &egui::Context, text: &str, code: &str) -> bool {
     let mut fonts = FontDefinitions::default();
     let inter = FontData::from_static(INTER);
     let italic = FontData::from_static(INTER_ITALIC);
@@ -228,10 +257,40 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
     let pictures = vec!["emoji".into(), "inter".into()];
     fonts.families.insert(FontFamily::Name("emoji".into()), pictures);
-    let mut family = fonts.families[&FontFamily::Proportional].clone();
-    family.insert(0, "inter-italic".into());
-    fonts.families.insert(FontFamily::Name("italic".into()), family);
+    let usual = fonts.families[&FontFamily::Proportional].clone();
+    let mut add = |family: &str, first: String| {
+        let all = std::iter::once(first).chain(usual.iter().cloned()).collect();
+        fonts.families.insert(FontFamily::Name(family.into()), all);
+    };
+    add("italic", "inter-italic".into());
+    add("serif", "serif".into());
+    let chosen = fonts::faces(text);
+    let slant = chosen.as_ref().is_some_and(|f| f.italic.is_none());
+    let mut data = vec![("serif", FontData::from_static(fonts::LORA))];
+    let mut own = |name: &'static str, file: FontData| {
+        data.push((name, file));
+        name.to_owned()
+    };
+    let (mut plain, mut bold) = ("inter".to_owned(), "inter".to_owned());
+    let (mut italic, mut both) = ("inter-italic".to_owned(), "inter-italic".to_owned());
+    if let Some(f) = chosen {
+        (plain, bold) = (own("text", f.plain), own("text-bold", f.bold));
+        if let Some((i, b)) = f.italic {
+            (italic, both) = (own("text-italic", i), own("text-both", b));
+        }
+    }
+    add("prose", plain);
+    add("prose-bold", bold);
+    add("prose-italic", italic);
+    add("prose-both", both);
+    if let Some(f) = fonts::faces(code) {
+        data.push(("code", f.plain));
+        let family = fonts.families.entry(FontFamily::Monospace).or_default();
+        family.insert(0, "code".into());
+    }
+    fonts.font_data.extend(data.into_iter().map(|(name, file)| (name.to_owned(), file.into())));
     ctx.set_fonts(fonts);
+    slant
 }
 
 pub fn apply(ctx: &egui::Context, p: &Palette) {

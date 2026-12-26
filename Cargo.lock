@@ -1268,6 +1268,7 @@ dependencies = [
  "egui_kittest",
  "egui_system_font_provider",
  "emojis",
+ "fontique",
  "htmd",
  "image",
  "katex-native",

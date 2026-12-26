@@ -15,6 +15,7 @@ mod edit;
 mod emoji;
 mod find;
 mod fit;
+mod fonts;
 mod graph;
 mod history;
 mod html;
