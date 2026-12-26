@@ -1102,6 +1102,83 @@ pub fn paste_plain(sels: &[Sel], text: &str) -> Edit {
     plan.edit(Kind::Other)
 }
 
+/// Moves what is selected to another place, or copies it there, where it is selected again.
+/// `None` if that would change nothing.
+pub fn carry(n: &Note, sels: &[Sel], to: usize, copied: bool) -> Option<Edit> {
+    let full: Vec<Sel> = sels.iter().copied().filter(|s| !s.is_empty()).collect();
+    let mut text = copy(n, &full).0;
+    let mut gone: Vec<Range<usize>> = full.iter().map(|s| from_marker(n, s)).collect();
+    // Words keep a space between them and what is around, and do not leave two behind.
+    let (mut pad, mut tail) = (0, 0);
+    if let [sel] = full[..]
+        && let Some(whole) = as_words(n, sel)
+    {
+        gone = vec![whole];
+        let before = n.text[..to].chars().next_back();
+        let after = n.text[to..].chars().next();
+        let opens = |c: char| c.is_whitespace() || "([{\"'*_=~`".contains(c);
+        if !n.line_at(to).1.verbatim() {
+            pad = usize::from(before.is_some_and(|c| !opens(c)));
+            tail = usize::from(after.is_some_and(char::is_alphanumeric));
+        }
+        text = format!("{}{text}{}", &" "[..pad], &" "[..tail]);
+    }
+    if full.is_empty() || gone.iter().any(|r| r.start <= to && to <= r.end) {
+        return None;
+    }
+    if copied {
+        gone.clear();
+    }
+    let mut edit = paste(n, &[Sel::at(to)], &text);
+    let clear = |c: &Change| gone.iter().all(|g| c.range.end <= g.start || g.end <= c.range.start);
+    if !edit.changes.iter().all(clear) {
+        edit = Edit::new(vec![Change::insert(to, &*text)]).then(vec![Sel::at(to + text.len())]);
+    }
+    let end = edit.after.as_ref()?.last()?.head;
+    // Cells of a table are pasted without the spaces around them.
+    let new = match &edit.changes[..] {
+        [c] if c.range.is_empty() && c.range.start + c.text.len() == end => c.text.as_str(),
+        _ => "",
+    };
+    let len = new.len();
+    pad *= usize::from(new.starts_with(' '));
+    tail *= usize::from(new.ends_with(' '));
+    let before: usize = gone.iter().filter(|g| g.end <= to).map(Range::len).sum();
+    let end = end - before;
+    edit.changes.extend(gone.into_iter().map(Change::delete));
+    edit.changes.sort_by_key(|c| (c.range.start, c.range.end));
+    Some(edit.then(vec![Sel::new(end - len + pad, end - tail)]))
+}
+
+/// What is selected, together with the marker of the first line if there are several.
+fn from_marker(n: &Note, s: &Sel) -> Range<usize> {
+    let (_, l) = n.line_at(s.start());
+    if s.start() == l.content && s.end() > l.end { l.start..s.end() } else { s.range() }
+}
+
+/// Whole words that are selected, together with the space that would be left over without them.
+fn as_words(n: &Note, s: Sel) -> Option<Range<usize>> {
+    let (r, (_, l)) = (s.range(), n.line_at(s.start()));
+    let text = n.src(r.clone());
+    let trimmed = text.trim() == text && !text.contains('\n');
+    if !trimmed || l.verbatim() || r.start < l.content {
+        return None;
+    }
+    let before = n.src(l.content..r.start).chars().next_back();
+    let after = n.src(r.end..l.end).chars().next();
+    let apart = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    if !apart(before) || !apart(after) {
+        return None;
+    }
+    Some(match (before, after) {
+        (Some(' '), None | Some(' ' | ',' | '.' | ';' | ':' | '!' | '?' | ')')) => {
+            r.start - 1..r.end
+        }
+        (None, Some(' ')) => r.start..r.end + 1,
+        _ => r,
+    })
+}
+
 /// Pastes Markdown that can have several blocks. Those that are more than a paragraph get lines
 /// of their own.
 pub fn paste_blocks(n: &Note, sel: Sel, text: &str) -> Edit {
@@ -1316,6 +1393,28 @@ mod tests {
 
     fn backspace(s: &str) -> String {
         run(s, |n, s| Some(delete(n, s, Unit::Char, false)))
+    }
+
+    #[test]
+    fn selected_text_can_be_carried() {
+        let carried = |s: &str, to: &str, copied| {
+            let to = s.replace(['«', '»'], "").rfind(to).unwrap() + to.len();
+            run(s, |n, s| carry(n, s, to, copied))
+        };
+        assert_eq!(carried("one «two »three.", ".", false), "one three.«two »");
+        assert_eq!(carried("one «two »three.", ".", true), "one two three.«two »");
+        assert_eq!(carried("a «b» c", "b", false), "nothing");
+        // Words take care of the spaces around them.
+        assert_eq!(carried("one «two» three four.", "three", false), "one three «two» four.");
+        assert_eq!(carried("one «two» three four.", "three ", false), "one three «two» four.");
+        assert_eq!(carried("one three, «two».", "one", false), "one «two» three,.");
+        assert_eq!(carried("«two» one (three)", " (", false), "one («two» three)");
+        assert_eq!(carried("t«w»o one", "one", false), "to one«w»");
+        assert_eq!(carried("`a` «b» c\n\n```\nxy\n```", "x", false), "`a` c\n\n```\nx«b»y\n```");
+        assert_eq!(carried("- «a\n- b»\n\nend.", ".", false), "\n\nend.«- a\n- b»");
+        // A line of a table stays in one piece.
+        let row = carried("| x | y |\n|---|---|\n| a | b |\n\n«p|q»", "a", false);
+        assert!(row.contains("| a«p\\|q» | b |"), "{row}");
     }
 
     #[test]

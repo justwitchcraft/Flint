@@ -153,6 +153,8 @@ pub struct View {
     pub(super) clicks: (f64, Pos2, u32),
     /// The selection was made with the mouse, so symbols stay hidden.
     pub(super) by_mouse: bool,
+    /// The selection that was handed to the desktop last.
+    pub(super) offered: Vec<Sel>,
     /// Time of the last activity, which keeps the caret from blinking.
     pub(super) active: f64,
     /// Text an input method is still composing.
@@ -333,6 +335,7 @@ impl View {
             press: None,
             clicks: (-1.0, Pos2::ZERO, 0),
             by_mouse: false,
+            offered: Vec::new(),
             active: 0.0,
             preedit: String::new(),
             toggled: (usize::MAX, 0.0),
@@ -1006,6 +1009,9 @@ impl View {
         self.tidy(cx.doc, now);
         out.edited = cx.doc.version() != version;
         let focused = cx.ui.memory(|m| m.has_focus(self.id));
+        if focused {
+            self.offer(&cx);
+        }
         if cx.env.look != Look::Live || !focused || self.calm {
             self.points.clear();
         } else if self.press.is_none()

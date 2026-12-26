@@ -423,7 +423,7 @@ impl View {
     }
 
     /// Rectangles that cover a part of the note, for the visible lines.
-    fn areas(
+    pub(super) fn areas(
         &self,
         cx: &Cx,
         origin: Pos2,

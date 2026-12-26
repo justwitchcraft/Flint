@@ -26,6 +26,8 @@ pub(super) struct Press {
     /// A picture that was pressed, as its place in the text.
     sight: Option<usize>,
     dragged: bool,
+    /// Selected text was pressed. It moves if the pointer does.
+    lifted: bool,
     /// Cursors that stay while another one is added.
     others: Vec<Sel>,
 }
@@ -137,6 +139,8 @@ impl View {
                 }
             } else if !dragging && r.hovered() && self.sight_at(cx, at, read).is_some() {
                 ui.set_cursor_icon(CursorIcon::ZoomIn);
+            } else if !read && self.press.is_none() && self.on_selected(cx, at) {
+                ui.set_cursor_icon(CursorIcon::Default);
             } else if at.y >= 0.0 {
                 ui.set_cursor_icon(CursorIcon::Text);
             }
@@ -196,10 +200,12 @@ impl View {
                 self.put(cx.now, others);
                 return;
             }
-            let stay = link.is_some() || sight.is_some();
+            let lifted = !read && count == 1 && plain && self.on_selected(cx, at);
+            let stay = link.is_some() || sight.is_some() || lifted;
             self.calm = false;
             let dragged = m.shift;
-            self.press = Some(Press { count, origin, at: pos, link, sight, dragged, others });
+            let press = Press { count, origin, at: pos, link, sight, dragged, lifted, others };
+            self.press = Some(press);
             if !stay {
                 self.drag(cx, hit);
             }
@@ -214,9 +220,20 @@ impl View {
                 p.dragged = true;
                 (p.link, p.sight) = (None, None);
             }
-            if p.dragged {
-                let hit = self.hit(cx, at);
-                self.drag(cx, hit);
+            let (dragged, lifted) = (p.dragged, p.lifted);
+            if dragged {
+                if lifted {
+                    // The page shows where the text would go.
+                    self.drop = view.contains(pos).then_some(pos);
+                    ui.set_cursor_icon(match self.drop {
+                        None => CursorIcon::NoDrop,
+                        Some(_) if m.command => CursorIcon::Copy,
+                        Some(_) => CursorIcon::Grabbing,
+                    });
+                } else {
+                    let hit = self.hit(cx, at);
+                    self.drag(cx, hit);
+                }
                 // Scroll when the pointer leaves the visible part.
                 let over = (pos.y - view.bottom()).max(0.0) + (pos.y - view.top()).min(0.0);
                 if over != 0.0 {
@@ -226,7 +243,13 @@ impl View {
             }
         }
         if !down && let Some(p) = self.press.take() {
-            if let Some(l) = p.link {
+            if p.lifted && p.dragged {
+                let to = self.hit(cx, at).pos;
+                let edit = ops::carry(&cx.doc.note(), &self.sels, to, m.command);
+                if let Some(edit) = edit.filter(|_| view.contains(pos)) {
+                    self.edit(cx.doc, cx.now, |_, _| edit);
+                }
+            } else if let Some(l) = p.link {
                 let rule = matches!(l.dest, Dest::Rule { .. });
                 if rule || matches!(l.dest, Dest::Day(_)) && !m.command {
                     let rect = l.rect.translate(origin.to_vec2());
@@ -237,10 +260,35 @@ impl View {
                 }
             } else if let Some(pos) = p.sight {
                 out.actions.extend(self.look_at(cx, pos));
-            } else if self.sels.iter().any(|s| !s.is_empty()) {
-                let text = ops::copy(&cx.doc.note(), &self.sels).0;
-                ui.send_cmd(OutputCommand::TextSelectionSettled(text));
+            } else if p.lifted {
+                // It was only a click.
+                self.put(cx.now, vec![Sel::at(p.origin.start)]);
+                self.by_mouse = true;
             }
+        }
+    }
+
+    /// True if there is selected text at a point, which is relative to the start of the text.
+    fn on_selected(&mut self, cx: &mut Cx, at: Vec2) -> bool {
+        if self.sels.iter().all(Sel::is_empty) {
+            return false;
+        }
+        let Some(i) = self.line_under(at.y) else { return false };
+        let line = [(i, self.laid(cx, i))];
+        let full = self.sels.iter().filter(|s| !s.is_empty());
+        let on = |s: &Sel| self.areas(cx, Pos2::ZERO, &line, s.range());
+        full.flat_map(on).any(|r| r.contains(at.to_pos2()))
+    }
+
+    /// Hands selected text to the desktop, where a click with the middle button inserts it.
+    pub(super) fn offer(&mut self, cx: &Cx) {
+        if self.offered == self.sels || cx.ui.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        self.offered.clone_from(&self.sels);
+        if self.sels.iter().any(|s| !s.is_empty()) {
+            let text = ops::copy(&cx.doc.note(), &self.sels).0;
+            cx.ui.send_cmd(OutputCommand::TextSelectionSettled(text));
         }
     }
 
@@ -402,6 +450,10 @@ impl View {
                 self.sels = vec![Sel::new(0, cx.doc.len())];
                 self.active = now;
                 self.by_mouse = true;
+                return;
+            }
+            Key::Escape if self.press.as_ref().is_some_and(|p| p.lifted && p.dragged) => {
+                self.press = None;
                 return;
             }
             Key::Escape => {

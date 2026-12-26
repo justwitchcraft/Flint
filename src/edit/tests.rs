@@ -225,6 +225,69 @@ fn the_mouse_places_and_selects() {
 }
 
 #[test]
+fn selected_text_moves_with_the_mouse() {
+    let text = "alpha beta gamma\n\nsecond line";
+    let mut h = pad("carry", text, Look::Live);
+    let doc = |h: &Harness<'static, Pad>| h.state().doc.text().to_owned();
+    let carry = |h: &mut Harness<'static, Pad>, m: Modifiers| {
+        wait(h);
+        h.state_mut().view.sels = vec![Sel::new(6, 10)];
+        let (from, to) = (find(h, 8), find(h, 24));
+        button(h, from, true, m);
+        h.event(Event::PointerMoved(to));
+        h.run_steps(2);
+        to
+    };
+    let to = carry(&mut h, Modifiers::NONE);
+    assert_eq!(h.state().view.sels, [Sel::new(6, 10)], "it stays selected on its way");
+    button(&mut h, to, false, Modifiers::NONE);
+    assert_eq!(doc(&h), "alpha gamma\n\nsecond beta line");
+    assert_eq!(h.state().view.sels, [Sel::new(20, 24)]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    assert_eq!(doc(&h), text, "it is one step to undo");
+    let to = carry(&mut h, Modifiers::COMMAND);
+    button(&mut h, to, false, Modifiers::COMMAND);
+    assert_eq!(doc(&h), "alpha beta gamma\n\nsecond beta line", "Ctrl copies");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    // Escape leaves everything where it was.
+    let to = carry(&mut h, Modifiers::NONE);
+    h.key_press(Key::Escape);
+    h.run_steps(1);
+    button(&mut h, to, false, Modifiers::NONE);
+    assert_eq!(doc(&h), text);
+    // A click without a movement places the cursor, and next to the selection a new one begins.
+    wait(&mut h);
+    let at = find(&mut h, 8);
+    click(&mut h, at, Modifiers::NONE);
+    assert_eq!(h.state().view.sels, [Sel::at(8)]);
+    h.state_mut().view.sels = vec![Sel::new(6, 16)];
+    let (from, to) = (find(&mut h, 16) + vec2(80.0, 0.0), find(&mut h, 11));
+    wait(&mut h);
+    button(&mut h, from, true, Modifiers::NONE);
+    h.event(Event::PointerMoved(to));
+    h.run_steps(2);
+    button(&mut h, to, false, Modifiers::NONE);
+    assert_eq!((doc(&h).as_str(), &h.state().view.sels[..]), (text, &[Sel::new(16, 11)][..]));
+}
+
+#[test]
+fn the_middle_button_inserts_what_is_selected() {
+    let mut h = pad("middle", "alpha beta gamma", Look::Live);
+    focus(&mut h, 6);
+    h.key_press_modifiers(Modifiers::SHIFT | Modifiers::COMMAND, Key::ArrowRight);
+    h.run_steps(2);
+    let sels = h.state().view.sels.clone();
+    assert!(!sels[0].is_empty() && h.state().view.offered == sels, "the keyboard does it as well");
+    let pos = find(&mut h, 16);
+    h.event(Event::PointerMoved(pos));
+    h.event(Event::MiddleClickPaste { pos, text: " beta".into() });
+    h.run_steps(2);
+    assert_eq!(h.state().doc.text(), "alpha beta gamma beta");
+}
+
+#[test]
 fn links_open_until_the_cursor_is_in_them() {
     let text = "see [[Garden]] and #tag here";
     let mut h = pad("links", text, Look::Live);
