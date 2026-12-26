@@ -189,7 +189,7 @@ impl App {
             let text = match overlay {
                 Overlay::Templates => format!(
                     "No templates. Put notes in the \"{}\" folder to use them here.",
-                    self.config.template_folder
+                    self.template_folder().display()
                 ),
                 _ => "No matches".to_owned(),
             };
@@ -303,12 +303,22 @@ impl App {
             ui.label("Formatting bar");
             ui.checkbox(&mut self.config.format_bar, "Show buttons above selected text");
             ui.end_row();
-            ui.label("Daily notes folder");
-            ui.text_edit_singleline(&mut self.config.daily_folder);
-            ui.end_row();
-            ui.label("Templates folder");
-            ui.text_edit_singleline(&mut self.config.template_folder);
-            ui.end_row();
+            // An empty field follows Obsidian, and the hint tells what that means.
+            let s = &self.setup;
+            for (label, value, set, default) in [
+                ("Daily notes", &mut self.config.daily_notes, &s.daily_folder, "Daily"),
+                ("Templates", &mut self.config.templates, &s.templates, "Templates"),
+                ("Pictures and files", &mut self.config.attachments, &s.attachments, "Attachments"),
+            ] {
+                ui.label(label);
+                let hint = match set {
+                    Some(folder) => format!("{folder} (as in Obsidian)"),
+                    None => default.to_owned(),
+                };
+                let field = TextEdit::singleline(value).hint_text(hint);
+                ui.add(field.desired_width(260.0)).on_hover_text("Folder in this vault");
+                ui.end_row();
+            }
         });
         if look(&self.config) != before {
             self.restyle(ui.ctx());

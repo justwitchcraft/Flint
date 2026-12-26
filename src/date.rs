@@ -1,0 +1,251 @@
+//! Dates in the notation of Moment.js, which Obsidian uses for daily notes and templates.
+
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Timelike};
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const WEEKDAYS: [&str; 7] =
+    ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/// Name of a month from 1 to 12.
+pub fn month(n: u32) -> &'static str {
+    MONTHS[(n.clamp(1, 12) - 1) as usize]
+}
+
+/// Weeks begin on Sunday in a few countries and on Monday in most.
+pub fn sunday_first() -> bool {
+    let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let locale = set("LC_ALL").or_else(|| set("LC_TIME")).or_else(|| set("LANG"));
+    let locale = locale.unwrap_or_default();
+    ["_US", "_CA", "_MX", "_BR", "_JP", "_IL", "_KR", "_TW", "_AU"]
+        .iter()
+        .any(|c| locale.contains(c))
+}
+
+/// Year and number of the week that a day belongs to.
+fn week(day: NaiveDate, sunday: bool) -> (i32, u32) {
+    if !sunday {
+        let w = day.iso_week();
+        return (w.year(), w.week());
+    }
+    // The first week is the one with January 1.
+    let first = |year| {
+        let start = NaiveDate::from_ymd_opt(year, 1, 1).unwrap_or(day);
+        start - Days::new(start.weekday().num_days_from_sunday().into())
+    };
+    let year = if day >= first(day.year() + 1) { day.year() + 1 } else { day.year() };
+    (year, ((day - first(year)).num_days() / 7 + 1) as u32)
+}
+
+fn ordinal(n: u32) -> String {
+    let end = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{end}")
+}
+
+/// Writes the token made of `n` letters `c`. Returns `None` if there is no such token.
+fn token(t: &DateTime<Local>, c: char, n: usize) -> Option<String> {
+    let day = t.date_naive();
+    let hour = t.hour();
+    let short = |v: u32| Some(v.to_string());
+    let padded = |v: u32| Some(format!("{v:02}"));
+    let twelve = (hour + 11) % 12 + 1;
+    let night = if hour == 0 { 24 } else { hour };
+    let weekday = day.weekday().num_days_from_sunday();
+    let years = |y: i32| Some(if n == 4 { format!("{y:04}") } else { format!("{:02}", y % 100) });
+    match (c, n) {
+        ('Y', 1) => Some(day.year().to_string()),
+        ('Y', 2 | 4) => years(day.year()),
+        ('G', 2 | 4) => years(week(day, false).0),
+        ('g', 2 | 4) => years(week(day, sunday_first()).0),
+        ('Q', 1) => short(day.month().div_ceil(3)),
+        ('M', 1) => short(day.month()),
+        ('M', 2) => padded(day.month()),
+        ('M', 3) => Some(month(day.month())[..3].to_owned()),
+        ('M', 4) => Some(month(day.month()).to_owned()),
+        ('D', 1) => short(day.day()),
+        ('D', 2) => padded(day.day()),
+        ('D', 3) => short(day.ordinal()),
+        ('D', 4) => Some(format!("{:03}", day.ordinal())),
+        ('d', 1) => short(weekday),
+        ('d', 2 | 3) => Some(WEEKDAYS[weekday as usize][..n].to_owned()),
+        ('d', 4) => Some(WEEKDAYS[weekday as usize].to_owned()),
+        ('E', 1) => short(day.weekday().number_from_monday()),
+        ('W', 1) => short(week(day, false).1),
+        ('W', 2) => padded(week(day, false).1),
+        ('w', 1) => short(week(day, sunday_first()).1),
+        ('w', 2) => padded(week(day, sunday_first()).1),
+        ('H', 1) => short(hour),
+        ('H', 2) => padded(hour),
+        ('h', 1) => short(twelve),
+        ('h', 2) => padded(twelve),
+        ('k', 1) => short(night),
+        ('k', 2) => padded(night),
+        ('m', 1) => short(t.minute()),
+        ('m', 2) => padded(t.minute()),
+        ('s', 1) => short(t.second()),
+        ('s', 2) => padded(t.second()),
+        ('S', 3) => Some(format!("{:03}", t.timestamp_subsec_millis())),
+        ('A', 1) => Some(if hour < 12 { "AM" } else { "PM" }.into()),
+        ('a', 1) => Some(if hour < 12 { "am" } else { "pm" }.into()),
+        ('Z', 1) => Some(t.format("%:z").to_string()),
+        ('Z', 2) => Some(t.format("%z").to_string()),
+        ('X', 1) => Some(t.timestamp().to_string()),
+        ('x', 1) => Some(t.timestamp_millis().to_string()),
+        _ => None,
+    }
+}
+
+pub fn format(t: &DateTime<Local>, pattern: &str) -> String {
+    let (mut out, mut rest) = (String::new(), pattern);
+    while let Some(c) = rest.chars().next() {
+        if c == '['
+            && let Some(end) = rest.find(']')
+        {
+            out += &rest[1..end];
+            rest = &rest[end + 1..];
+            continue;
+        }
+        // Tokens with an ordinal, such as 1st.
+        let number = match c {
+            'M' => Some(t.month()),
+            'D' => Some(t.day()),
+            'Q' => Some(t.month().div_ceil(3)),
+            'W' => Some(week(t.date_naive(), false).1),
+            'w' => Some(week(t.date_naive(), sunday_first()).1),
+            _ => None,
+        };
+        if let Some(n) = number.filter(|_| rest[1..].starts_with('o')) {
+            out += &ordinal(n);
+            rest = &rest[2..];
+            continue;
+        }
+        let run = rest.chars().take_while(|x| *x == c).count();
+        let found = (1..=run.min(4)).rev().find_map(|n| Some((n, token(t, c, n)?)));
+        match found {
+            Some((n, text)) => {
+                out += &text;
+                rest = &rest[n..];
+            }
+            None => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
+/// Noon of a day, which exists even where clocks change.
+pub fn noon(day: NaiveDate) -> DateTime<Local> {
+    let noon = day.and_hms_opt(12, 0, 0).unwrap_or_default();
+    noon.and_local_timezone(Local).earliest().unwrap_or_else(Local::now)
+}
+
+/// Fills in a template. Returns the text and where the cursor belongs, if the template says so.
+///
+/// `{{title}}`, `{{date}}` and `{{time}}` work as in Obsidian, also with a format such as
+/// `{{date:YYYY}}`. `{{yesterday}}`, `{{tomorrow}}` and `{{cursor}}` are additions.
+pub fn fill(
+    template: &str,
+    title: &str,
+    now: &DateTime<Local>,
+    formats: (&str, &str),
+) -> (String, Option<usize>) {
+    let (mut out, mut cursor, mut rest) = (String::new(), None, template);
+    while let Some(i) = rest.find("{{") {
+        out += &rest[..i];
+        rest = &rest[i..];
+        let end = rest.find("}}").filter(|e| !rest[..*e].contains('\n'));
+        let Some(end) = end else {
+            out += "{{";
+            rest = &rest[2..];
+            continue;
+        };
+        let inside = &rest[2..end];
+        let (name, pattern) = inside.split_once(':').unwrap_or((inside, ""));
+        let or = |default| if pattern.is_empty() { default } else { pattern };
+        let other = |days: i64| *now + chrono::Duration::days(days);
+        match name.trim().to_lowercase().as_str() {
+            "title" => out += title,
+            "date" => out += &format(now, or(formats.0)),
+            "time" => out += &format(now, or(formats.1)),
+            "yesterday" => out += &format(&other(-1), or(formats.0)),
+            "tomorrow" => out += &format(&other(1), or(formats.0)),
+            "cursor" => cursor = Some(out.len()),
+            _ => out += &rest[..end + 2],
+        }
+        rest = &rest[end + 2..];
+    }
+    out += rest;
+    (out, cursor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Local> {
+        Local.with_ymd_and_hms(y, m, d, h, min, 5).unwrap()
+    }
+
+    #[test]
+    fn formats_like_moment() {
+        let t = at(2026, 3, 2, 15, 4);
+        for (pattern, want) in [
+            ("YYYY-MM-DD", "2026-03-02"),
+            ("YY M D", "26 3 2"),
+            ("dddd, Do MMMM YYYY", "Monday, 2nd March 2026"),
+            ("ddd dd d E", "Mon Mo 1 1"),
+            ("GGGG-[W]WW", "2026-W10"),
+            ("DDD DDDD Q Qo", "61 061 1 1st"),
+            ("HH:mm:ss", "15:04:05"),
+            ("h:mm A, hh a", "3:04 PM, 03 pm"),
+            ("[Notes of] YYYY/MM/DD", "Notes of 2026/03/02"),
+            ("YYYYMMDDHHmm", "202603021504"),
+            ("D. MMM \u{17c}", "2. Mar \u{17c}"),
+            ("[open", "[open"),
+        ] {
+            assert_eq!(format(&t, pattern), want, "{pattern}");
+        }
+        assert_eq!(format(&at(2026, 11, 13, 0, 0), "Do k h"), "13th 24 12");
+    }
+
+    #[test]
+    fn weeks_follow_the_country() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(week(day(2027, 1, 1), false), (2026, 53));
+        assert_eq!(week(day(2027, 1, 1), true), (2027, 1));
+        assert_eq!(week(day(2026, 12, 27), true), (2027, 1));
+        assert_eq!(week(day(2026, 1, 4), true), (2026, 2));
+        assert_eq!(week(day(2026, 1, 4), false), (2026, 1));
+    }
+
+    #[test]
+    fn templates_are_filled_in() {
+        let t = at(2026, 1, 1, 9, 30);
+        let f = |s| fill(s, "Name", &t, ("YYYY-MM-DD", "HH:mm"));
+        assert_eq!(f("# {{title}} {{date}} {{ time }}").0, "# Name 2026-01-01 09:30");
+        assert_eq!(f("{{date:dddd}} [[{{yesterday}}]]").0, "Thursday [[2025-12-31]]");
+        assert_eq!(f("a {{cursor}}b"), ("a b".into(), Some(2)));
+        assert_eq!(f("{{unknown}} {{ {{\n}}"), ("{{unknown}} {{ {{\n}}".into(), None));
+    }
+}

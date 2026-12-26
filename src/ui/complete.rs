@@ -108,7 +108,8 @@ fn blocks() -> Vec<(Item, &'static str)> {
         let text = format!("> [!{kind}] ");
         item(icon, label, Put::Block(text.clone() + "\n> ", text.len()))
     };
-    let (date, time) = crate::app::now();
+    let now = |pattern| crate::date::format(&chrono::Local::now(), pattern);
+    let (date, time) = (now("YYYY-MM-DD"), now("HH:mm"));
     let (grid, at) = table::blank(3, 2);
     vec![
         (item(icon::TEXT_H_ONE, "Heading 1", Put::Turn(Turn::Heading(1))), "h1 title"),

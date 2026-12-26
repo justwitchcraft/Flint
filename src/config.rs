@@ -25,11 +25,17 @@ pub struct Config {
     pub format_bar: bool,
     pub left: bool,
     pub right: bool,
-    pub daily_folder: String,
-    pub template_folder: String,
-    /// Open notes, as written by versions that did not keep sessions yet.
+    /// Folders in the vault. Empty ones follow Obsidian or a default.
+    pub daily_notes: String,
+    pub templates: String,
+    pub attachments: String,
+    /// Written by older versions and only read to take them over.
     #[serde(skip_serializing)]
     pub open: Vec<PathBuf>,
+    #[serde(skip_serializing)]
+    pub daily_folder: String,
+    #[serde(skip_serializing)]
+    pub template_folder: String,
 }
 
 impl Default for Config {
@@ -47,9 +53,12 @@ impl Default for Config {
             format_bar: true,
             left: true,
             right: true,
-            daily_folder: "Daily".into(),
-            template_folder: "Templates".into(),
+            daily_notes: String::new(),
+            templates: String::new(),
+            attachments: String::new(),
             open: Vec::new(),
+            daily_folder: String::new(),
+            template_folder: String::new(),
         }
     }
 }
@@ -69,6 +78,16 @@ impl Config {
                     all.remove(&key);
                     all.extend(old.map(|v| (key, v)));
                 }
+            }
+        }
+        // Older versions always wrote these, so only keep what differs from their defaults.
+        for (old, new, default) in [
+            (&mut config.daily_folder, &mut config.daily_notes, "Daily"),
+            (&mut config.template_folder, &mut config.templates, "Templates"),
+        ] {
+            let old = std::mem::take(old);
+            if new.is_empty() && old != default {
+                *new = old;
             }
         }
         config
@@ -113,12 +132,14 @@ mod tests {
     fn one_bad_setting_does_not_reset_the_others() {
         let path = std::env::temp_dir().join(format!("flint-config-{}.json", std::process::id()));
         let old = r#"{"dark": false, "mode": "Split", "font_size": "big", "open": ["A.md"],
-            "opacity": 0.5, "look": "Upside down"}"#;
+            "opacity": 0.5, "look": "Upside down",
+            "daily_folder": "Daily", "template_folder": "Forms"}"#;
         fs::write(&path, old).unwrap();
         let c = Config::load(&path);
         fs::remove_file(&path).unwrap();
         assert_eq!((c.dark, c.opacity, c.font_size), (false, 0.5, 15.5));
         assert_eq!((c.look, c.open), (Look::Live, vec![PathBuf::from("A.md")]));
+        assert_eq!((c.daily_notes, c.templates), (String::new(), "Forms".into()));
         assert_eq!(Config::load(Path::new("/nowhere")).opacity, 1.0);
     }
 }

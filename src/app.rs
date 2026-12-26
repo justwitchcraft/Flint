@@ -2,14 +2,17 @@
 
 use crate::buffer::{Edit, Sel};
 use crate::config::{Config, Paths};
+use crate::date;
 use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
 use crate::graph::Graph;
+use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::theme::{self, Palette};
 use crate::ui::{Outline, complete::Complete};
 use crate::vault::{Hit, Vault, stem};
 use crate::workspace::{File, Memory, Page, Pane, To};
+use chrono::{DateTime, Local, NaiveDate};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -227,6 +230,8 @@ pub struct App {
     pub paths: Paths,
     pub palette: Palette,
     pub vault: Option<Vault>,
+    /// What was set up for this vault in Obsidian.
+    pub setup: Setup,
     /// Increases whenever the index changes, to invalidate derived views.
     pub revision: u64,
     /// Notes in memory, whether or not a tab shows them.
@@ -278,6 +283,7 @@ impl App {
             paths,
             palette,
             vault: None,
+            setup: Setup::default(),
             revision: 0,
             files: HashMap::new(),
             panes: Vec::new(),
@@ -338,6 +344,7 @@ impl App {
         self.config.recent.insert(0, v.root.clone());
         self.config.recent.truncate(8);
         self.config.vault = Some(v.root.clone());
+        self.setup = Setup::read(&v.root);
         self.vault = Some(v);
         self.clear_workspace();
         self.images.clear();
@@ -505,41 +512,80 @@ impl App {
         self.focus_editor = true;
     }
 
-    fn daily(&mut self) {
-        let (date, _) = now();
-        let dir = PathBuf::from(self.config.daily_folder.trim().trim_matches('/'));
-        let path = dir.join(format!("{date}.md"));
-        let exists = self.vault.as_ref().is_some_and(|v| v.notes.contains_key(&path));
-        let path = if exists {
-            Some(path)
-        } else {
-            let template = self.vault.as_ref().and_then(|v| {
-                let t = Path::new(self.config.template_folder.trim()).join("Daily.md");
-                v.notes.get(&t).map(|n| n.text.clone())
-            });
-            let text = template.map_or(String::new(), |t| fill_template(&t, &date));
-            self.create(&dir, &date, &text)
-        };
-        if let Some(p) = path {
-            self.open_note(&p, To::Reuse);
+    /// The folder for something: what the user chose here, or else in Obsidian, or a default.
+    fn folder(&self, chosen: &str, setup: &Option<String>, default: &str, note: &Path) -> PathBuf {
+        let chosen = Some(chosen.trim()).filter(|c| !c.is_empty());
+        obsidian::folder(chosen.or(setup.as_deref()).unwrap_or(default), note)
+    }
+
+    pub fn template_folder(&self) -> PathBuf {
+        let chosen = &self.config.templates;
+        self.folder(chosen, &self.setup.templates, "Templates", Path::new(""))
+    }
+
+    /// Where the daily note of a day is or would be.
+    pub fn daily_path(&self, day: NaiveDate) -> PathBuf {
+        let chosen = &self.config.daily_notes;
+        let dir = self.folder(chosen, &self.setup.daily_folder, "Daily", Path::new(""));
+        let format = self.setup.daily_format.as_deref().unwrap_or("YYYY-MM-DD");
+        dir.join(format!("{}.md", date::format(&date::noon(day), format)))
+    }
+
+    pub fn open_daily(&mut self, day: NaiveDate, to: To) {
+        let path = self.daily_path(day);
+        let Some(vault) = &self.vault else { return };
+        if vault.notes.contains_key(&path) {
+            self.open_note(&path, to);
+            return;
+        }
+        let named = self.setup.daily_template.as_ref().map(|t| {
+            let t = t.trim().trim_matches('/');
+            PathBuf::from(if t.ends_with(".md") { t.to_owned() } else { format!("{t}.md") })
+        });
+        let template = named.unwrap_or_else(|| self.template_folder().join("Daily.md"));
+        let template = vault.notes.get(&template).map(|n| n.text.clone()).unwrap_or_default();
+        let when = if day == Local::now().date_naive() { Local::now() } else { date::noon(day) };
+        let (text, cursor) = self.fill(&template, &stem(&path), &when);
+        let dir = path.parent().unwrap_or(Path::new("")).to_owned();
+        let Some(p) = self.create(&dir, &stem(&path), &text) else { return };
+        self.open_note(&p, to);
+        self.write();
+        if let Some((tab, file)) = self.front() {
+            let end = cursor.unwrap_or(file.doc.len());
+            tab.view.select(&file.doc, end..end);
         }
     }
 
+    fn fill(&self, text: &str, title: &str, when: &DateTime<Local>) -> (String, Option<usize>) {
+        let formats = (
+            self.setup.date_format.as_deref().unwrap_or("YYYY-MM-DD"),
+            self.setup.time_format.as_deref().unwrap_or("HH:mm"),
+        );
+        date::fill(text, title, when, formats)
+    }
+
     pub fn templates(&self) -> Vec<PathBuf> {
-        let dir = Path::new(self.config.template_folder.trim());
+        let dir = self.template_folder();
         let Some(v) = &self.vault else { return Vec::new() };
         if dir.as_os_str().is_empty() {
             return Vec::new();
         }
-        v.notes.keys().filter(|p| p.starts_with(dir)).cloned().collect()
+        v.notes.keys().filter(|p| p.starts_with(&dir)).cloned().collect()
     }
 
     pub fn insert_template(&mut self, path: &Path) {
         let Some(note) = self.vault.as_ref().and_then(|v| v.notes.get(path)) else { return };
         let Some(title) = self.current().map(stem) else { return };
-        let text = fill_template(&note.text, &title);
+        let (text, cursor) = self.fill(&note.text, &title, &Local::now());
         self.write();
+        let before = self.front().map_or(0, |(t, _)| t.view.sels.last().map_or(0, |s| s.start()));
         self.edit(|n, s| ops::paste(n, s, &text));
+        if let Some((tab, file)) = self.front()
+            && let Some(at) = cursor
+        {
+            let at = before + at;
+            tab.view.select(&file.doc, at..at);
+        }
     }
 
     pub fn rename(&mut self, from: &Path, name: &str) {
@@ -694,7 +740,15 @@ impl App {
         match cmd {
             Cmd::NewNote => {
                 let last = current.or_else(|| self.recent.first().cloned()).unwrap_or_default();
-                self.new_note(last.parent().unwrap_or(Path::new("")));
+                let dir = match self.setup.new_notes.as_deref() {
+                    Some("root") => PathBuf::new(),
+                    Some("folder") => {
+                        let folder = self.setup.new_notes_folder.as_deref().unwrap_or("/");
+                        obsidian::folder(folder, &last)
+                    }
+                    _ => last.parent().unwrap_or(Path::new("")).to_owned(),
+                };
+                self.new_note(&dir);
             }
             Cmd::QuickOpen => self.show(Overlay::Switcher),
             Cmd::Palette => self.show(Overlay::Commands),
@@ -705,7 +759,7 @@ impl App {
                 self.side = Side::Search;
                 self.focus_search = true;
             }
-            Cmd::Daily => self.daily(),
+            Cmd::Daily => self.open_daily(Local::now().date_naive(), To::Reuse),
             Cmd::Graph => {
                 // The same key goes back to the note.
                 if self.tab().is_some_and(|t| t.page == Page::Graph) {
@@ -798,17 +852,6 @@ impl App {
             Cmd::OpenVault => self.pick_folder(ctx),
         }
     }
-}
-
-/// Local date and time as `YYYY-MM-DD` and `HH:MM`.
-pub fn now() -> (String, String) {
-    let t = chrono::Local::now();
-    (t.format("%Y-%m-%d").to_string(), t.format("%H:%M").to_string())
-}
-
-fn fill_template(text: &str, title: &str) -> String {
-    let (date, time) = now();
-    text.replace("{{title}}", title).replace("{{date}}", &date).replace("{{time}}", &time)
 }
 
 /// Ranks fuzzy matches: prefix, then substring, then scattered letters. Lower is better.

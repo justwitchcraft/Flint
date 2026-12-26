@@ -16,6 +16,8 @@
 - Several cursors: Ctrl+D selects the next occurrence, Alt+click adds a cursor.
 - Commands to move, duplicate and delete lines, and to turn lines into headings, lists, tasks and quotes.
 - Changed shortcuts: today's note is now Ctrl+Shift+D, and Ctrl+\ opens the note to the side.
+- Daily notes and templates use the folders, date formats and template set in Obsidian. The settings of Flint can override the folders.
+- Templates understand formats such as `{{date:dddd D MMMM}}`, and also `{{yesterday}}`, `{{tomorrow}}` and `{{cursor}}`.
 - Settings that cannot be read no longer reset all the others.
 - Code blocks are colored by language, for about 60 language names.
 - Custom title bar that holds the tabs, view buttons and window buttons.

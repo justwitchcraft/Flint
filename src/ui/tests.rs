@@ -512,6 +512,30 @@ fn reading_leaves_every_file_untouched() {
     println!("{} notes, {} files, nothing changed", notes.len(), before.len());
 }
 
+#[test]
+fn daily_notes_follow_the_folders_set_in_obsidian() {
+    let files = [
+        ("A.md", "x"),
+        (".obsidian/daily-notes.json", r#"{"folder": "Log", "format": "YYYY/MM-DD"}"#),
+        (".obsidian/templates.json", r#"{"folder": "Forms"}"#),
+        ("Forms/Daily.md", "# {{date:YYYY}}\n- [ ] {{cursor}}\nend"),
+    ];
+    let (d, mut h) = harness("daily", &files, Look::Read);
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 2, 3).unwrap();
+    h.state_mut().open_daily(day, To::Reuse);
+    h.run_steps(3);
+    typed(&mut h, "plan");
+    assert!(h.state_mut().save_all());
+    assert_eq!(read(&d, "Log/2026/02-03.md"), "# 2026\n- [ ] plan\nend");
+    // The second time it is only opened.
+    h.state_mut().open_note(Path::new("A.md"), To::Reuse);
+    h.state_mut().open_daily(day, To::Reuse);
+    assert_eq!(current(&h), "Log/2026/02-03.md");
+    assert!(text(&mut h).contains("plan"));
+    h.state_mut().config.daily_notes = "Mine".into();
+    assert_eq!(h.state().daily_path(day), Path::new("Mine/2026/02-03.md"));
+}
+
 /// Run with `cargo test --release large -- --ignored --nocapture` to measure frame times.
 #[test]
 #[ignore = "timing depends on the machine"]
