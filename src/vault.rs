@@ -286,6 +286,44 @@ impl Vault {
         Err(io::Error::other("Too many notes with this name"))
     }
 
+    /// Adds a file that is not a note, with a number when the name is taken. Returns its path.
+    pub fn attach(&mut self, dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+        // Some characters have a meaning in links, others are not allowed in file names.
+        let clean = |s: &str| s.replace(|c| "[]#^|\\/:*?\"<>".contains(c), " ");
+        let name = PathBuf::from(clean(name).split_whitespace().collect::<Vec<_>>().join(" "));
+        let ext = name.extension().map(|e| format!(".{}", e.to_string_lossy()));
+        let (stem, ext) = (stem(&name), ext.unwrap_or_default());
+        for i in 0..10_000 {
+            let file = if i == 0 { format!("{stem}{ext}") } else { format!("{stem} {i}{ext}") };
+            let rel = dir.join(file);
+            safe(&rel)?;
+            let abs = self.abs(&rel);
+            fs::create_dir_all(abs.parent().unwrap_or(&self.root))?;
+            match fs::OpenOptions::new().write(true).create_new(true).open(&abs) {
+                Ok(mut f) => {
+                    io::Write::write_all(&mut f, bytes).inspect_err(|_| {
+                        let _ = fs::remove_file(&abs);
+                    })?;
+                    self.refresh()?;
+                    return Ok(rel);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::Error::other("Too many files with this name"))
+    }
+
+    /// The link that shows a file or note at the place where it is written.
+    pub fn mention(&self, path: &Path) -> String {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        match name {
+            _ if is_note(path) => format!("[[{}]]", self.link_to(path)),
+            n if crate::render::is_image(&n) => format!("![[{n}]]"),
+            n => format!("[[{n}]]"),
+        }
+    }
+
     pub fn create_folder(&mut self, rel: &Path) -> io::Result<()> {
         safe(rel)?;
         fs::create_dir_all(self.abs(rel))?;
@@ -434,6 +472,19 @@ mod tests {
         v.trash(Path::new("N.md")).unwrap();
         assert_eq!(fs::read_to_string(d.0.join(".trash/N.md")).unwrap(), "keep");
         assert!(!v.notes.contains_key(Path::new("N.md")));
+    }
+
+    #[test]
+    fn attachments_get_a_free_and_clean_name() {
+        let (d, mut v) = vault("attach", &[("N.md", "")]);
+        let dir = Path::new("Files");
+        assert_eq!(v.attach(dir, "a [b]/c.png", b"1").unwrap(), Path::new("Files/a b c.png"));
+        assert_eq!(v.attach(dir, "a b c.png", b"2").unwrap(), Path::new("Files/a b c 1.png"));
+        assert_eq!(fs::read(d.0.join("Files/a b c.png")).unwrap(), b"1");
+        assert_eq!(v.mention(Path::new("Files/a b c.png")), "![[a b c.png]]");
+        assert_eq!(v.mention(Path::new("x/r.pdf")), "[[r.pdf]]");
+        assert!(v.attach(Path::new("../out"), "x.png", b"").is_err());
+        assert_eq!(v.files.len(), 2);
     }
 
     #[test]

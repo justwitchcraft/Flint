@@ -99,10 +99,29 @@ impl App {
                             ui.copy_text(format!("[[{}]]", link.unwrap_or_default()));
                         }
                         ui.separator();
+                        if entry(ui, icon::FOLDER_OPEN, "Show in its folder", "").clicked() {
+                            self.reveal(&path);
+                        }
                         if entry(ui, icon::TRASH, "Move to trash", "").clicked() {
                             self.confirm_trash = Some(path.clone());
                         }
                     });
+                } else {
+                    r.dnd_set_drag_payload(Drag::Path(path.clone()));
+                    let mut open = r.double_clicked();
+                    r.context_menu(|ui| {
+                        open |= entry(ui, icon::ARROW_SQUARE_OUT, "Open", "").clicked();
+                        if entry(ui, icon::COPY, "Copy link", "").clicked() {
+                            let text = self.vault.as_ref().map(|v| v.mention(&path));
+                            ui.copy_text(text.unwrap_or_default());
+                        }
+                        if entry(ui, icon::FOLDER_OPEN, "Show in its folder", "").clicked() {
+                            self.reveal(&path);
+                        }
+                    });
+                    if open {
+                        self.follow(&path.to_string_lossy(), None, To::Here);
+                    }
                 }
             }
             // Dropping on the empty space below moves a note to the top level.

@@ -2,6 +2,7 @@
 
 use super::blocks::{Line, Marker, Model, Role, list_marker};
 use super::inline::{self, Elem, Kind as Inline};
+use super::table;
 use crate::buffer::{self, Change, Edit, Kind, Sel};
 use crate::md;
 use std::ops::Range;
@@ -968,6 +969,16 @@ fn is_address(s: &str) -> bool {
 
 pub fn paste(n: &Note, sels: &[Sel], text: &str) -> Edit {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    if let [sel] = *sels
+        && !n.line_at(sel.start()).1.verbatim()
+    {
+        if let Some(edit) = table::fill(n, sel.head, &text) {
+            return edit;
+        }
+        if let Some(cells) = table::from_cells(&text).filter(|_| sel.is_empty()) {
+            return insert_block(n, sel, &cells, cells.len());
+        }
+    }
     let mut plan = Plan::default();
     let rows: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
     // One line for every cursor, as when copied from several cursors.

@@ -13,6 +13,7 @@ mod graph;
 mod md;
 mod obsidian;
 mod render;
+mod system;
 mod theme;
 mod ui;
 mod vault;

@@ -127,6 +127,7 @@ fn blocks() -> Vec<(Item, &'static str)> {
         (callout(icon::QUESTION, "Question callout", "question"), "box faq"),
         (item(icon::MINUS, "Divider", Put::Block("---\n".into(), 4)), "line rule hr"),
         (item(icon::LINK, "Link to a note", Put::Run(Cmd::Link)), "wikilink"),
+        (item(icon::IMAGE, "Picture or file", Put::Run(Cmd::Attach)), "image attachment pdf"),
         (item(icon::FUNCTION, "Math block", Put::Block("$$\n\n$$".into(), 3)), "latex formula"),
         (item(icon::CALENDAR_BLANK, "Today's date", Put::Text(date)), "now"),
         (item(icon::CLOCK, "Current time", Put::Text(time)), "now"),

@@ -8,6 +8,7 @@ use crate::edit::{Look, table};
 use crate::graph::Graph;
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment, same_heading};
+use crate::system;
 use crate::theme::{self, Palette};
 use crate::ui::{Outline, complete::Complete};
 use crate::vault::{Hit, Vault, stem};
@@ -88,6 +89,7 @@ pub enum Cmd {
     FoldAll,
     UnfoldAll,
     Template,
+    Attach,
     LeftPanel,
     RightPanel,
     Theme,
@@ -102,7 +104,7 @@ impl Cmd {
         matches!(
             self,
             Bold | Italic | Strike | Highlight | Code | Link | Text | Heading(_) | Bullets
-        ) || matches!(self, Underline | Math | Comment | Callout)
+        ) || matches!(self, Underline | Math | Comment | Callout | Attach)
             || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
             || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
     }
@@ -171,6 +173,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Table, "Insert table", None),
     (Cmd::Divider, "Insert divider", None),
     (Cmd::Template, "Insert template", Some((ALT, Key::T))),
+    (Cmd::Attach, "Insert picture or file", None),
     (Cmd::MoveUp, "Move lines up", Some((ALT, Key::ArrowUp))),
     (Cmd::MoveDown, "Move lines down", Some((ALT, Key::ArrowDown))),
     (Cmd::Duplicate, "Duplicate lines", Some((ALT_SHIFT, Key::ArrowDown))),
@@ -270,7 +273,13 @@ pub struct App {
     #[cfg(target_os = "linux")]
     pub wayland_blur: Option<crate::blur::Blur>,
     scanned: Instant,
-    picker: Option<mpsc::Receiver<Option<PathBuf>>>,
+    picker: Option<mpsc::Receiver<Picked>>,
+}
+
+/// What was chosen in a file dialog, if it was not cancelled.
+enum Picked {
+    Folder(Option<PathBuf>),
+    Files(Option<Vec<PathBuf>>),
 }
 
 impl App {
@@ -389,14 +398,21 @@ impl App {
         }
         if let Some(rx) = &self.picker {
             match rx.try_recv() {
-                Ok(Some(path)) => {
+                Ok(picked) => {
                     self.picker = None;
-                    self.open_vault(&path);
+                    match picked {
+                        Picked::Folder(Some(path)) => self.open_vault(&path),
+                        Picked::Files(Some(paths)) => self.attach_files(&paths),
+                        Picked::Folder(None) | Picked::Files(None) => {}
+                    }
                 }
-                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.picker = None,
+                Err(mpsc::TryRecvError::Disconnected) => self.picker = None,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
+        let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        let dropped: Vec<PathBuf> = dropped.into_iter().map(|f| f.path().to_owned()).collect();
+        self.attach_files(&dropped);
         if self.scanned.elapsed() >= RESCAN {
             self.rescan();
         }
@@ -443,10 +459,12 @@ impl App {
         let Some(vault) = &self.vault else { return };
         let path = match vault.resolve(target, &from) {
             Some(p) => p,
-            None if vault.resolve_file(target, &from).is_some() || is_attachment(target) => {
-                self.say("Flint only opens notes and shows images");
+            None if let Some(file) = vault.resolve_file(target, &from) => {
+                let opened = system::open(&vault.abs(&file));
+                self.check("Could not open the file", opened);
                 return;
             }
+            None if is_attachment(target) => return self.say(format!("There is no {target}")),
             None => {
                 let path = PathBuf::from(target);
                 let dir = match path.parent() {
@@ -487,6 +505,69 @@ impl App {
         }
         if let Some((tab, file)) = self.front() {
             tab.view.select(&file.doc, at);
+        }
+    }
+
+    /// Shows a file in the file manager.
+    pub fn reveal(&mut self, path: &Path) {
+        let Some(vault) = &self.vault else { return };
+        let shown = system::reveal(&vault.abs(path));
+        self.check("Could not open the folder", shown);
+    }
+
+    /// Writes text at the cursor, as if it was pasted.
+    pub fn insert(&mut self, text: &str) {
+        self.edit(|n, s| ops::paste(n, s, text));
+    }
+
+    /// Adds a file to the vault and shows it at the cursor.
+    pub fn attach(&mut self, name: &str, bytes: &[u8]) {
+        let Some(note) = self.current().map(Path::to_owned) else {
+            return self.say("Open a note first, the file will be added to it");
+        };
+        let (chosen, setup) = (&self.config.attachments, &self.setup.attachments);
+        let dir = self.folder(chosen, setup, "Attachments", &note);
+        let Some(vault) = &mut self.vault else { return };
+        let added = vault.attach(&dir, name, bytes);
+        self.revision += 1;
+        if let Some(path) = self.check("Could not add the file", added) {
+            let text = self.vault.as_ref().map(|v| v.mention(&path)).unwrap_or_default();
+            self.write();
+            self.insert(&text);
+        }
+    }
+
+    /// Adds a picture from the clipboard, named after the note.
+    pub fn attach_image(&mut self, image: &egui::ColorImage) {
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+        let Some(name) = self.current().map(stem) else { return };
+        let pixels: Vec<u8> =
+            image.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+        let (w, h) = (image.resolution()[0] as u32, image.resolution()[1] as u32);
+        let mut png = Vec::new();
+        let writer = PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Up);
+        let color = image::ExtendedColorType::Rgba8;
+        match image::ImageEncoder::write_image(writer, &pixels, w, h, color) {
+            Ok(()) => self.attach(&format!("{name}.png"), &png),
+            Err(e) => self.say(format!("Could not add the picture: {e}")),
+        }
+    }
+
+    /// Adds files from elsewhere. Files that are in the vault already are only linked.
+    pub fn attach_files(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            let known = self.vault.as_ref().and_then(|v| {
+                let rel = path.canonicalize().ok()?.strip_prefix(&v.root).ok()?.to_owned();
+                (v.files.contains(&rel) || v.notes.contains_key(&rel)).then(|| v.mention(&rel))
+            });
+            if let Some(text) = known {
+                self.write();
+                self.insert(&text);
+                continue;
+            }
+            let read = std::fs::read(path);
+            let Some(bytes) = self.check("Could not read the file", read) else { continue };
+            self.attach(&path.file_name().unwrap_or_default().to_string_lossy(), &bytes);
         }
     }
 
@@ -662,6 +743,17 @@ impl App {
     }
 
     pub fn pick_folder(&mut self, ctx: &egui::Context) {
+        self.pick(ctx, |dialog| {
+            Picked::Folder(dialog.set_title("Open a folder of notes").pick_folder())
+        });
+    }
+
+    /// Shows a file dialog without blocking the window.
+    fn pick(
+        &mut self,
+        ctx: &egui::Context,
+        f: impl FnOnce(rfd::FileDialog) -> Picked + Send + 'static,
+    ) {
         if self.picker.is_some() {
             return;
         }
@@ -669,8 +761,7 @@ impl App {
         self.picker = Some(rx);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let picked = rfd::FileDialog::new().set_title("Open a folder of notes").pick_folder();
-            let _ = tx.send(picked);
+            let _ = tx.send(f(rfd::FileDialog::new()));
             ctx.request_repaint();
         });
     }
@@ -846,6 +937,9 @@ impl App {
                     tab.view.fold_all(&file.doc, cmd == Cmd::FoldAll);
                 }
             }
+            Cmd::Attach => self.pick(ctx, |dialog| {
+                Picked::Files(dialog.set_title("Insert a picture or file").pick_files())
+            }),
             Cmd::LeftPanel => self.config.left = !self.config.left,
             Cmd::RightPanel => self.config.right = !self.config.right,
             Cmd::Theme => self.set_theme(ctx, !self.config.dark),

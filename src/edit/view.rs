@@ -162,6 +162,8 @@ pub struct View {
     pub typewriter: bool,
     /// The link that was under the last right click.
     pub clicked: Option<Dest>,
+    /// Something is being dragged over the text and is here now.
+    pub drop: Option<Pos2>,
     /// Buttons that float over the text. Pressing them leaves the caret where it is.
     pub guard: Option<Rect>,
     geo: Geo,
@@ -193,6 +195,8 @@ pub struct Output {
     /// A link under the pointer.
     pub hover: Option<(Dest, Rect)>,
     pub image: Option<Arc<egui::ColorImage>>,
+    /// Where something that is dragged over the text would go.
+    pub landing: Option<(usize, Rect)>,
     /// The cursor was moved up from the first row, to whatever is above the text.
     pub above: bool,
     pub response: Option<Response>,
@@ -289,6 +293,7 @@ impl View {
             current: None,
             typewriter: false,
             clicked: None,
+            drop: None,
             guard: None,
             geo: Geo::default(),
             aim: None,
@@ -927,6 +932,11 @@ impl View {
         {
             let at = self.probe.0.min(cx.doc.len());
             self.probe.1 = self.caret(&mut cx, at).translate(origin.to_vec2());
+        }
+        if let Some(at) = self.drop.take() {
+            let pos = self.hit(&mut cx, at - origin).pos;
+            let caret = self.caret(&mut cx, pos).translate(origin.to_vec2());
+            out.landing = Some((pos, caret));
         }
         self.visible = match (lines.first(), lines.last()) {
             (Some(a), Some(b)) => cx.line(a.0).start..cx.line(b.0).end + 1,

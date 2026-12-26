@@ -2,6 +2,7 @@
 
 use super::{BAR, Drag, job, menu::entry};
 use crate::app::{App, COMMANDS, Cmd, shortcut_text};
+use crate::buffer::Sel;
 use crate::edit::{Env, Look};
 use crate::graph::Kind;
 use crate::render::{Dest, same_heading};
@@ -10,7 +11,7 @@ use crate::vault::stem;
 use crate::workspace::{Page, To};
 use eframe::egui::{
     self, Align, Align2, CornerRadius, CursorIcon, DragAndDrop, FontId, Frame, Key, Label, Layout,
-    Margin, Modifiers, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    Margin, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
     UiBuilder, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
@@ -30,6 +31,11 @@ enum Act {
     Pin(usize),
     Split(usize),
     Run(Cmd),
+}
+
+/// Whether something is dragged to where it opens beside the page.
+fn at_side(page: Rect, pos: Pos2) -> bool {
+    pos.x > page.right() - (page.width() * 0.25).min(180.0)
 }
 
 /// Finds the greatest width that lets all tabs fit into `room`.
@@ -344,10 +350,15 @@ impl App {
         let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| page.contains(*p)) else {
             return;
         };
-        if matches!(&*drag, Drag::Path(p) if !crate::vault::is_note(p)) {
-            return;
+        let side = at_side(page, pos);
+        if let Drag::Path(p) = &*drag {
+            let text = self.panes[pane].tab();
+            let text = text.is_some_and(|t| t.page.note().is_some() && t.look != Look::Read);
+            // Over text it becomes a link.
+            if !crate::vault::is_note(p) || text && !side {
+                return;
+            }
         }
-        let side = pos.x > page.left() + page.width() * 0.66;
         let zone = if side { page.split_left_right_at_fraction(0.5).1 } else { page };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -526,6 +537,14 @@ impl App {
             down: false,
             name: None,
         };
+        // Notes and files from the tree become links where they are dropped.
+        let dragged = DragAndDrop::payload::<Drag>(ui.ctx()).filter(|_| tab.look != Look::Read);
+        let over = ui.ctx().pointer_interact_pos().filter(|p| body.contains(*p));
+        let over = over.filter(|p| !at_side(page, *p));
+        tab.view.drop = match dragged.as_deref() {
+            Some(Drag::Path(p)) if !p.extension().is_none_or(|e| e.is_empty()) => over,
+            _ => None,
+        };
         let mut child = ui.new_child(UiBuilder::new().max_rect(body).id_salt(tab.view.id));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         let out = tab.view.show(&mut child, &mut file.doc, &mut env, |ui| {
@@ -538,6 +557,20 @@ impl App {
             file.touch();
             // Suggestions follow the text in the next frame.
             ui.ctx().request_repaint();
+        }
+        if let Some((at, caret)) = out.landing {
+            let line = Stroke::new(2.0, p.accent);
+            ui.painter().vline(caret.center().x, caret.y_range(), line);
+            if ui.input(|i| i.pointer.any_released())
+                && let Some(Drag::Path(from)) = dragged.as_deref()
+            {
+                DragAndDrop::clear_payload(ui.ctx());
+                let text = vault.mention(from);
+                tab.view.sels = vec![Sel::at(at)];
+                self.focus = pane;
+                self.insert(&text);
+                return;
+            }
         }
         if front && out.above && !twice && tab.look != Look::Read {
             self.focus_title = Some(false);
@@ -559,6 +592,10 @@ impl App {
         }
         if front && let Some(r) = out.selection.filter(|_| self.config.format_bar) {
             self.format_bar(ui.ctx(), body, r.intersect(body));
+        }
+        if let Some(image) = &out.image {
+            self.focus = pane;
+            self.attach_image(image);
         }
         for a in out.actions {
             self.focus = pane;

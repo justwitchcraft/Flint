@@ -380,23 +380,47 @@ pub fn blank(columns: usize, rows: usize) -> (String, usize) {
     (text, at.start)
 }
 
+/// Cells copied from a spreadsheet, or `None` if the text is something else.
+fn copied(text: &str) -> Option<Vec<Vec<String>>> {
+    let cell = |c: &str| c.trim().replace('|', "\\|");
+    let rows = text.trim_end_matches('\n').split('\n');
+    let rows: Vec<Vec<String>> = rows.map(|r| r.split('\t').map(cell).collect()).collect();
+    let even = rows.iter().all(|r| r.len() == rows[0].len());
+    (even && rows[0].len() > 1).then_some(rows)
+}
+
 /// Turns cells copied from a spreadsheet into a table.
-#[allow(dead_code)] // For pasting.
-pub fn from_tabs(text: &str) -> Option<String> {
-    let rows: Vec<Vec<String>> = text
-        .trim_end_matches('\n')
-        .split('\n')
-        .map(|r| r.split('\t').map(|c| c.trim().replace('|', "\\|")).collect())
-        .collect();
-    let columns = rows[0].len();
-    if rows.len() < 2 || columns < 2 || rows.iter().any(|r| r.len() != columns) {
-        return None;
-    }
+pub fn from_cells(text: &str) -> Option<String> {
+    let rows = copied(text)?;
     // Indented code has tabs as well, but only at the start of its lines.
-    if rows.iter().any(|r| r.iter().all(String::is_empty)) || rows[0][0].is_empty() {
+    if rows.len() < 2
+        || rows.iter().any(|r| r.iter().all(String::is_empty))
+        || rows[0][0].is_empty()
+    {
         return None;
     }
-    Some(Grid { align: vec![Align::Left; columns], rows }.write("", (0, 0)).0)
+    Some(Grid { align: vec![Align::Left; rows[0].len()], rows }.write("", (0, 0)).0)
+}
+
+/// Puts copied cells into the table at `pos`, starting at that cell. It grows as needed.
+pub fn fill(n: &Note, pos: usize, text: &str) -> Option<Edit> {
+    let s = spot(n, pos)?;
+    let cells = copied(text)?;
+    let mut g = Grid::read(n, s.block);
+    let (rows, columns) = (s.row + cells.len(), s.column + cells[0].len());
+    if columns > g.align.len() {
+        g.align.resize(columns, Align::Left);
+        g.rows.iter_mut().for_each(|r| r.resize(columns, String::new()));
+    }
+    while g.rows.len() < rows {
+        g.rows.push(g.blank_row());
+    }
+    for (r, row) in cells.into_iter().enumerate() {
+        for (c, cell) in row.into_iter().enumerate() {
+            g.rows[s.row + r][s.column + c] = cell;
+        }
+    }
+    Some(g.edit(n, s.block, (rows - 1, columns - 1)))
 }
 
 #[cfg(test)]
@@ -523,10 +547,10 @@ mod tests {
         let quoted = "> |a|\n> |-|\n> |1¦|";
         let more = "> | a   |\n> | --- |\n> | 1   |\n> | ¦    |";
         assert_eq!(run(quoted, |n, p| tab(n, p, false)), more);
-        let pasted = from_tabs("a\tb|c\n1\t2\n").unwrap();
+        let pasted = from_cells("a\tb|c\n1\t2\n").unwrap();
         assert_eq!(pasted, "| a   | b\\|c |\n| --- | ---- |\n| 1   | 2    |");
         for no in ["a\tb", "a\nb", "a\tb\n1", "\tx\n\ty"] {
-            assert_eq!(from_tabs(no), None, "{no:?}");
+            assert_eq!(from_cells(no), None, "{no:?}");
         }
     }
 }

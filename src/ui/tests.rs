@@ -260,26 +260,26 @@ fn tabs_open_close_and_come_back() {
     );
 }
 
+fn drag(h: &mut Ui, from: Pos2, to: Pos2) {
+    let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+    h.event(Event::PointerMoved(from));
+    h.run_steps(1);
+    h.event(Event::PointerButton { pos: from, button, pressed: true, modifiers });
+    h.run_steps(1);
+    for i in 1..=4 {
+        h.event(Event::PointerMoved(from + (to - from) * (i as f32 / 4.0)));
+        h.run_steps(1);
+    }
+    h.event(Event::PointerButton { pos: to, button, pressed: false, modifiers });
+    h.run_steps(3);
+}
+
 #[test]
 fn tabs_can_be_dragged_to_another_pane() {
     let (_d, mut h) = harness("drag", &[("A.md", "a"), ("B.md", "b")], Look::Live);
     h.state_mut().open_note(Path::new("B.md"), To::NewTab);
     h.run_steps(3);
     let from = h.get_by_label("Tab B").rect().center() - vec2(10.0, 0.0);
-    let drag = |h: &mut Ui, from: Pos2, to: Pos2| {
-        let button = PointerButton::Primary;
-        let modifiers = Modifiers::NONE;
-        h.event(Event::PointerMoved(from));
-        h.run_steps(1);
-        h.event(Event::PointerButton { pos: from, button, pressed: true, modifiers });
-        h.run_steps(1);
-        for i in 1..=4 {
-            h.event(Event::PointerMoved(from + (to - from) * (i as f32 / 4.0)));
-            h.run_steps(1);
-        }
-        h.event(Event::PointerButton { pos: to, button, pressed: false, modifiers });
-        h.run_steps(3);
-    };
     // The right edge of the page makes a new pane.
     drag(&mut h, from, Pos2::new(900.0, 400.0));
     let names = |h: &Ui, p: usize| -> Vec<String> {
@@ -510,6 +510,48 @@ fn reading_leaves_every_file_untouched() {
     drop(h);
     assert!(before == files());
     println!("{} notes, {} files, nothing changed", notes.len(), before.len());
+}
+
+#[test]
+fn pictures_files_and_notes_land_in_the_text() {
+    let files = [("d/A.md", "one two"), ("d/B.md", "b"), ("Pic.png", "")];
+    let (d, mut h) = harness("attach", &files, Look::Live);
+    let image = eframe::egui::ColorImage::filled([3, 2], eframe::egui::Color32::RED);
+    key(&mut h, CTRL, Key::End);
+    h.event(Event::PasteImage(std::sync::Arc::new(image)));
+    h.run_steps(4);
+    assert_eq!(text(&mut h), "one two![[A.png]]");
+    let png = image::open(d.0.join("Notes/Attachments/A.png")).unwrap();
+    assert_eq!((png.width(), png.to_rgba8()[(0, 0)]), (3, image::Rgba([255, 0, 0, 255])));
+    // Dragging from the tree writes a link where it is dropped.
+    let from = h.get_by_role_and_label(Role::ListItem, "B").rect().center();
+    let to = spot(&mut h, 4) - vec2(3.0, 0.0);
+    drag(&mut h, from, to);
+    assert_eq!(text(&mut h), "one [[B]]two![[A.png]]");
+    assert_eq!(current(&h), "d/A.md");
+    // Files from outside are copied, files of the vault only linked.
+    let report = d.0.join("Report.pdf");
+    fs::write(&report, "pdf").unwrap();
+    key(&mut h, CTRL, Key::End);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    h.state_mut().attach_files(&[report, d.0.join("Notes/Pic.png")]);
+    assert!(text(&mut h).ends_with("\n[[Report.pdf]]![[Pic.png]]"), "{}", text(&mut h));
+    assert_eq!(read(&d, "Attachments/Report.pdf"), "pdf");
+}
+
+#[test]
+fn cells_from_a_spreadsheet_become_a_table() {
+    let (_d, mut h) = harness("cells", &[("A.md", "")], Look::Live);
+    let paste = |h: &mut Ui, s: &str| {
+        h.event(Event::Paste(s.into()));
+        h.run_steps(3);
+    };
+    paste(&mut h, "Name\tAge\nAnn\t30\n");
+    assert_eq!(text(&mut h), "| Name | Age |\n| ---- | --- |\n| Ann  | 30  |");
+    // Inside the table they fill the cells, and the table grows.
+    paste(&mut h, "31\tyes\n32\tno|t");
+    let want = "| Name | Age |       |\n| ---- | --- | ----- |\n| Ann  | 31  | yes   |\n|      | 32  | no\\|t |";
+    assert_eq!(text(&mut h), want);
 }
 
 #[test]

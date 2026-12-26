@@ -123,6 +123,7 @@ impl App {
         more(ui, icon::PLUS, "Insert", |ui| {
             for (cmd, glyph, label) in [
                 (Cmd::Link, icon::LINK, "Link to a note"),
+                (Cmd::Attach, icon::PAPERCLIP, "Picture or file"),
                 (Cmd::Table, icon::TABLE, "Table"),
                 (Cmd::CodeBlock, icon::CODE_BLOCK, "Code block"),
                 (Cmd::Callout, icon::INFO, "Callout"),

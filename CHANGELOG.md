@@ -16,6 +16,10 @@
 - Several cursors: Ctrl+D selects the next occurrence, Alt+click adds a cursor.
 - Commands to move, duplicate and delete lines, and to turn lines into headings, lists, tasks and quotes.
 - Changed shortcuts: today's note is now Ctrl+Shift+D, and Ctrl+\ opens the note to the side.
+- Paste pictures from the clipboard, or insert, drop and link files. They go to the attachment folder set in Obsidian or to `Attachments`.
+- Drag notes and files from the tree into the text to link them.
+- Cells copied from a spreadsheet become a table, or fill the cells of one.
+- Links to PDF and other files open them in the application the desktop has for them.
 - Daily notes and templates use the folders, date formats and template set in Obsidian. The settings of Flint can override the folders.
 - Templates understand formats such as `{{date:dddd D MMMM}}`, and also `{{yesterday}}`, `{{tomorrow}}` and `{{cursor}}`.
 - Settings that cannot be read no longer reset all the others.

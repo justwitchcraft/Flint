@@ -50,8 +50,8 @@ Items are checked off in the commit that finishes them.
 
 ## 6. Fitting in
 
-- [ ] Follow the daily note, template and attachment folders already set in Obsidian (read only)
-- [ ] Paste images into the vault
+- [x] Follow the daily note, template and attachment folders already set in Obsidian (read only)
+- [x] Paste images into the vault
 - [ ] Shortcuts that can be changed
 - [ ] Typeset math
 - [ ] Mermaid diagrams

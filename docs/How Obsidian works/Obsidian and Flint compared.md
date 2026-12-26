@@ -17,7 +17,7 @@ tags: [obsidian, flint, reference]
 | Typeset math and diagrams | Yes | Shown as source |
 | Embedding a single paragraph (`#^id`) | Yes | Shows the whole note |
 | Search operators | Many | Words and `#tag` |
-| Embedded PDF, audio and video | Yes | No |
+| PDF, audio and video | Shown in the note | Opened in another application |
 | Canvas, bases, plugins, mobile | Yes | No |
 
 Flint never writes to `.obsidian/`. Deleted notes go to `.trash/` in the vault.
