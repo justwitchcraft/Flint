@@ -374,6 +374,70 @@ fn formatting_keys_leave_other_fields_alone() {
     assert_eq!((text(&mut h).as_str(), h.state().search.as_str()), ("**word**", "x"));
 }
 
+/// Presses and releases a mouse button `n` times.
+fn click(h: &mut Ui, pos: Pos2, button: PointerButton, n: usize) {
+    h.event(Event::PointerMoved(pos));
+    h.run_steps(1);
+    for pressed in [true, false].repeat(n) {
+        h.event(Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+}
+
+/// Where a position of the note in front is on the screen.
+fn spot(h: &mut Ui, at: usize) -> Pos2 {
+    h.state_mut().tab_mut().unwrap().view.probe.0 = at;
+    h.run_steps(1);
+    h.state().tab().unwrap().view.probe.1.center() + vec2(3.0, 0.0)
+}
+
+#[test]
+fn the_bar_above_selected_text_formats_it() {
+    let (_d, mut h) = harness("bar", &[("A.md", "some plain words here")], Look::Live);
+    let at = spot(&mut h, 7);
+    assert!(h.query_by_label("Bold (Ctrl+B)").is_none());
+    click(&mut h, at, PointerButton::Primary, 2);
+    let bold = h.get_by_label("Bold (Ctrl+B)").rect().center();
+    click(&mut h, bold, PointerButton::Primary, 1);
+    assert_eq!(text(&mut h), "some **plain** words here");
+    // The bar stays for the next button, and the caret stays in the text.
+    let italic = h.get_by_label("Italic (Ctrl+I)").rect().center();
+    click(&mut h, italic, PointerButton::Primary, 1);
+    assert_eq!(text(&mut h), "some ***plain*** words here");
+    typed(&mut h, "new");
+    assert_eq!(text(&mut h), "some ***new*** words here");
+    assert!(h.query_by_label("Bold (Ctrl+B)").is_none());
+}
+
+#[test]
+fn right_click_offers_what_fits_the_place() {
+    let table = "| b | 2 |\n|---|---|\n| c | 3 |\n| a | 1 |\n\n[[A]] text";
+    let (_d, mut h) = harness("menu", &[("A.md", table)], Look::Live);
+    let at = spot(&mut h, table.find("c |").unwrap());
+    click(&mut h, at, PointerButton::Secondary, 1);
+    assert!(h.query_by_label("Open link").is_none());
+    h.get_by_label_contains("Column").click();
+    h.run_steps(4);
+    h.get_by_label_contains("Sort ascending").click();
+    h.run_steps(4);
+    assert!(text(&mut h).contains("| a   | 1   |\n| c   | 3   |"), "{}", text(&mut h));
+    let link = text(&mut h).find("[[A]]").unwrap();
+    let at = spot(&mut h, link + 2);
+    click(&mut h, at, PointerButton::Secondary, 1);
+    h.get_by_label_contains("Open in new tab").click();
+    h.run_steps(4);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    // Cutting from the menu takes the line, like Ctrl+X without a selection.
+    let words = text(&mut h).find("text").unwrap();
+    let at = spot(&mut h, words + 2);
+    click(&mut h, at, PointerButton::Secondary, 1);
+    h.get_by_label_contains("Cut").click();
+    h.run_steps(4);
+    assert!(!text(&mut h).contains("text"));
+}
+
 #[test]
 fn appearance_settings_apply_and_survive_a_restart() {
     let (d, mut h) = harness("look", &[("A.md", "[[A]]")], Look::Read);
@@ -503,6 +567,14 @@ fn every_view_draws() {
         }
     };
     shot(&mut h, "write");
+    let at = text(&mut h).find("plain Markdown").unwrap();
+    let at = spot(&mut h, at + 2);
+    click(&mut h, at, PointerButton::Primary, 2);
+    shot(&mut h, "bar");
+    click(&mut h, at, PointerButton::Secondary, 1);
+    shot(&mut h, "menu");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
     h.state_mut().open_note(Path::new("Markdown tour.md"), To::NewTab);
     h.state_mut().run(Cmd::Split, &ctx);
     h.state_mut().run(Cmd::Source, &ctx);

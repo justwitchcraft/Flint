@@ -646,7 +646,6 @@ fn set_number(n: &Note, line: usize, number: u32, out: &mut Vec<Change>) {
 }
 
 /// Inline formatting that can be switched on and off.
-#[allow(dead_code)] // The menus of the editor will offer the rest.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
     Bold,
@@ -689,7 +688,6 @@ impl Mark {
 }
 
 /// True when every selection already has this formatting.
-#[allow(dead_code)] // For the formatting bar.
 pub fn has(n: &Note, sels: &[Sel], mark: Mark) -> bool {
     sels.iter().all(|s| {
         n.elements(s.start())

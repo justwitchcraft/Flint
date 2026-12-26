@@ -147,7 +147,6 @@ impl Grid {
 }
 
 /// Changes to the shape of a table.
-#[allow(dead_code)] // The table menu will offer the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     RowAbove,

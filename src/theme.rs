@@ -164,6 +164,10 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
     // Inter has its own glyphs at the icon code points, so icons need a family of their own.
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    if let Some(f) = fonts.font_data.get_mut("phosphor") {
+        // Icons sit a little too low beside text.
+        std::sync::Arc::make_mut(f).tweak.y_offset_factor -= 0.085;
+    }
     fonts.families.insert(FontFamily::Name("icons".into()), vec!["phosphor".into()]);
     let mut family = fonts.families[&FontFamily::Proportional].clone();
     family.insert(0, "inter-italic".into());

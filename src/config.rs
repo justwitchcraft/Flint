@@ -21,6 +21,8 @@ pub struct Config {
     pub line_width: f32,
     /// How notes are shown in new tabs.
     pub look: Look,
+    /// Shows buttons above text that was selected with the mouse.
+    pub format_bar: bool,
     pub left: bool,
     pub right: bool,
     pub daily_folder: String,
@@ -42,6 +44,7 @@ impl Default for Config {
             font_size: 15.5,
             line_width: 740.0,
             look: Look::Live,
+            format_bar: true,
             left: true,
             right: true,
             daily_folder: "Daily".into(),

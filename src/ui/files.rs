@@ -1,6 +1,6 @@
 //! The file tree.
 
-use super::Drag;
+use super::{Drag, menu::entry};
 use crate::app::{App, Overlay};
 use crate::vault::{self, Vault};
 use crate::workspace::To;
@@ -67,14 +67,12 @@ impl App {
                         moved = Some((from.clone(), path.clone()));
                     }
                     r.context_menu(|ui| {
-                        if ui.button("New note here").clicked() {
+                        if entry(ui, icon::NOTE_PENCIL, "New note here", "").clicked() {
                             self.expanded.insert(path.clone());
                             self.new_note(&path);
-                            ui.close();
                         }
-                        if ui.button("New folder here").clicked() {
+                        if entry(ui, icon::FOLDER_PLUS, "New folder here", "").clicked() {
                             self.show(Overlay::NewFolder(path.clone()));
-                            ui.close();
                         }
                     });
                 } else if note {
@@ -86,26 +84,23 @@ impl App {
                         self.open_note(&path, To::NewTab);
                     }
                     r.context_menu(|ui| {
-                        for (label, to) in
-                            [("Open in new tab", To::NewTab), ("Open to the side", To::Side)]
-                        {
-                            if ui.button(label).clicked() {
-                                self.open_note(&path, to);
-                                ui.close();
-                            }
+                        if entry(ui, icon::TABS, "Open in new tab", "").clicked() {
+                            self.open_note(&path, To::NewTab);
                         }
-                        if ui.button("Rename or move").clicked() {
-                            self.show(Overlay::Rename(path.clone()));
-                            ui.close();
-                        }
-                        if ui.button("Copy link").clicked() {
-                            ui.ctx().copy_text(format!("[[{name}]]"));
-                            ui.close();
+                        if entry(ui, icon::COLUMNS, "Open to the side", "").clicked() {
+                            self.open_note(&path, To::Side);
                         }
                         ui.separator();
-                        if ui.button("Move to trash").clicked() {
+                        if entry(ui, icon::TEXTBOX, "Rename or move", "").clicked() {
+                            self.show(Overlay::Rename(path.clone()));
+                        }
+                        if entry(ui, icon::LINK, "Copy link", "").clicked() {
+                            let link = self.vault.as_ref().map(|v| v.link_to(&path));
+                            ui.copy_text(format!("[[{}]]", link.unwrap_or_default()));
+                        }
+                        ui.separator();
+                        if entry(ui, icon::TRASH, "Move to trash", "").clicked() {
                             self.confirm_trash = Some(path.clone());
-                            ui.close();
                         }
                     });
                 }

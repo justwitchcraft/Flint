@@ -160,6 +160,10 @@ pub struct View {
     pub current: Option<usize>,
     /// Keeps the cursor in the middle of the window.
     pub typewriter: bool,
+    /// The link that was under the last right click.
+    pub clicked: Option<Dest>,
+    /// Buttons that float over the text. Pressing them leaves the caret where it is.
+    pub guard: Option<Rect>,
     geo: Geo,
     pub(super) aim: Option<Aim>,
     pub(super) mark: Mark,
@@ -174,7 +178,7 @@ pub struct View {
     pub(super) origin: Pos2,
     /// Lets tests find a position on the screen.
     #[cfg(test)]
-    pub(super) probe: (usize, Rect),
+    pub probe: (usize, Rect),
 }
 
 /// What happened in a frame.
@@ -284,6 +288,8 @@ impl View {
             matches: Vec::new(),
             current: None,
             typewriter: false,
+            clicked: None,
+            guard: None,
             geo: Geo::default(),
             aim: None,
             mark: Mark { pos: 0, y: TOP },
@@ -339,6 +345,24 @@ impl View {
         self.row_end = false;
         self.aim = Some(Aim::Place(a, None));
         self.unfold(doc);
+    }
+
+    /// True once the mouse has finished selecting.
+    pub fn settled(&self) -> bool {
+        self.by_mouse && self.press.is_none()
+    }
+
+    /// Treats the selection as if it had just been made with the mouse, so symbols stay hidden.
+    pub fn settle_selection(&mut self) {
+        self.by_mouse = true;
+    }
+
+    /// Cuts the selection out and returns it.
+    pub fn take(&mut self, doc: &mut Doc, now: f64) -> String {
+        self.catch_up(doc);
+        let (text, ranges) = ops::copy(&doc.note(), &self.sels);
+        self.remove(doc, now, ranges);
+        text
     }
 
     /// Runs an editing command. Returns false if it changed nothing.
@@ -853,9 +877,15 @@ impl View {
         let focused = |ui: &Ui, id: Id| ui.memory(|m| m.has_focus(id));
         let had = focused(ui, self.id);
         let response = ui.interact(view, self.id, Sense::click_and_drag());
-        if had && !focused(ui, self.id) && ui.rect_contains_pointer(view) {
-            // A box or button over the text was pressed, which should not take the caret away.
-            response.request_focus();
+        if had && !focused(ui, self.id) {
+            // A box, button or menu over the text was pressed. That leaves the caret in place.
+            let over = ui.ctx().pointer_latest_pos().zip(self.guard);
+            if ui.rect_contains_pointer(view)
+                || over.is_some_and(|(p, r)| r.contains(p))
+                || egui::Popup::is_any_open(ui.ctx())
+            {
+                response.request_focus();
+            }
         }
         let (now, room) = (ui.input(|i| i.time), view.height());
         let mut cx = Cx { ui, doc, env, now, room };

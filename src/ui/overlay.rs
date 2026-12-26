@@ -300,6 +300,9 @@ impl App {
             ui.label("Line width");
             ui.add(egui::Slider::new(&mut self.config.line_width, 480.0..=1200.0).step_by(20.0));
             ui.end_row();
+            ui.label("Formatting bar");
+            ui.checkbox(&mut self.config.format_bar, "Show buttons above selected text");
+            ui.end_row();
             ui.label("Daily notes folder");
             ui.text_edit_singleline(&mut self.config.daily_folder);
             ui.end_row();

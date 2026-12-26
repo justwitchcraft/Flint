@@ -16,7 +16,7 @@ Items are checked off in the commit that finishes them.
 - [x] Lists that number, indent and continue themselves
 - [x] Move, duplicate and delete lines; select the next occurrence
 - [x] Completion for links, headings and tags; a menu of blocks after `/`
-- [ ] Formatting bar for selected text
+- [x] Formatting bar for selected text
 - [x] Folding of headings and lists
 
 ## 2. Finding things

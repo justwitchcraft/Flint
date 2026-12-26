@@ -509,7 +509,7 @@ impl View {
                     let icon = callout_icon(&c.kind);
                     if !laid.raw {
                         painter.text(
-                            pos2(left - 15.0, middle - 2.0),
+                            pos2(left - 15.0, middle),
                             Align2::CENTER_CENTER,
                             icon,
                             font,

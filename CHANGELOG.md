@@ -11,6 +11,8 @@
 - Flint reopens where you left it: tabs, panes, folded sections, scroll position and cursor.
 - Edit the title above a note to rename it. Links to it are updated.
 - Sections, list items and callouts can be folded.
+- A bar above selected text for formatting, and a menu on right click for links, blocks and tables: insert, move, align, sort and delete rows and columns.
+- New commands for underline (Ctrl+U), math (Ctrl+M) and comments (Ctrl+/).
 - Several cursors: Ctrl+D selects the next occurrence, Alt+click adds a cursor.
 - Commands to move, duplicate and delete lines, and to turn lines into headings, lists, tasks and quotes.
 - Changed shortcuts: today's note is now Ctrl+Shift+D, and Ctrl+\ opens the note to the side.

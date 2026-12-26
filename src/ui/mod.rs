@@ -2,6 +2,7 @@
 
 pub mod complete;
 mod files;
+mod menu;
 mod overlay;
 mod pane;
 mod side;
@@ -186,7 +187,7 @@ impl App {
             ui.painter().rect_filled(rect, CornerRadius::same(7), fill);
         }
         let color = if on { p.accent } else { p.muted };
-        let (font, at) = (theme::icons(17.0), rect.center() - vec2(0.0, 1.5));
+        let (font, at) = (theme::icons(17.0), rect.center());
         ui.painter().text(at, Align2::CENTER_CENTER, glyph, font, color);
         resp.on_hover_text(tip)
     }
@@ -217,7 +218,7 @@ impl App {
         }
         let mut x = rect.left() + 8.0 + indent;
         if !glyph.is_empty() {
-            let at = egui::pos2(x, rect.center().y - 0.5);
+            let at = egui::pos2(x, rect.center().y);
             let color = if on { p.accent } else { p.faint };
             ui.painter().text(at, Align2::LEFT_CENTER, glyph, theme::icons(14.0), color);
             x += 21.0;

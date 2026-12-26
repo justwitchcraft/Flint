@@ -1,6 +1,7 @@
 //! Mouse and keyboard input of the editor.
 
 use super::blocks::Role;
+use super::doc::Doc;
 use super::ops::{self, Unit};
 use super::shown::Look;
 use super::table::{self, Step};
@@ -129,6 +130,7 @@ impl View {
         }
 
         if second && r.hovered() {
+            self.clicked = self.link_at(cx, at).map(|l| l.dest);
             // A menu is about to open. It should be about what was clicked.
             let hit = self.hit(cx, at);
             if !self.sels.iter().any(|s| s.start() <= hit.pos && hit.pos <= s.end()) {
@@ -269,7 +271,7 @@ impl View {
                     let (text, ranges) = ops::copy(&cx.doc.note(), &self.sels);
                     ui.copy_text(text);
                     if matches!(event, Event::Cut) && !read {
-                        self.cut(cx, ranges);
+                        self.remove(cx.doc, now, ranges);
                     }
                 }
                 Event::Key { key, pressed: true, modifiers, .. } => {
@@ -309,8 +311,8 @@ impl View {
         self.edit(cx.doc, cx.now, |n, s| ops::insert(n, s, text));
     }
 
-    fn cut(&mut self, cx: &mut Cx, ranges: Vec<Range<usize>>) {
-        self.edit(cx.doc, cx.now, |n, s| {
+    pub(super) fn remove(&mut self, doc: &mut Doc, now: f64, ranges: Vec<Range<usize>>) {
+        self.edit(doc, now, |n, s| {
             if let [sel] = s
                 && let Some(edit) = table::clear(n, *sel).filter(|_| !sel.is_empty())
             {

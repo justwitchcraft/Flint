@@ -63,6 +63,9 @@ pub enum Cmd {
     Strike,
     Highlight,
     Code,
+    Underline,
+    Math,
+    Comment,
     Link,
     Text,
     Heading(u8),
@@ -71,6 +74,7 @@ pub enum Cmd {
     Task,
     Quote,
     CodeBlock,
+    Callout,
     Table,
     Divider,
     MoveUp,
@@ -95,7 +99,8 @@ impl Cmd {
         matches!(
             self,
             Bold | Italic | Strike | Highlight | Code | Link | Text | Heading(_) | Bullets
-        ) || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
+        ) || matches!(self, Underline | Math | Comment | Callout)
+            || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
             || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
     }
 
@@ -143,6 +148,9 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Strike, "Strikethrough", Some((CTRL_SHIFT, Key::X))),
     (Cmd::Highlight, "Highlight", Some((CTRL_SHIFT, Key::H))),
     (Cmd::Code, "Code", Some((CTRL, Key::Backtick))),
+    (Cmd::Underline, "Underline", Some((CTRL, Key::U))),
+    (Cmd::Math, "Math", Some((CTRL, Key::M))),
+    (Cmd::Comment, "Comment", Some((CTRL, Key::Slash))),
     (Cmd::Link, "Link to a note", Some((CTRL, Key::K))),
     (Cmd::Text, "Turn into plain text", Some((CTRL_ALT, Key::Num0))),
     (Cmd::Heading(1), "Heading 1", Some((CTRL, Key::Num1))),
@@ -156,6 +164,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Numbers, "Numbered list", Some((CTRL_SHIFT, Key::Num7))),
     (Cmd::Quote, "Quote", Some((CTRL_SHIFT, Key::Num9))),
     (Cmd::CodeBlock, "Insert code block", Some((CTRL_SHIFT, Key::C))),
+    (Cmd::Callout, "Insert callout", None),
     (Cmd::Table, "Insert table", None),
     (Cmd::Divider, "Insert divider", None),
     (Cmd::Template, "Insert template", Some((ALT, Key::T))),
@@ -190,6 +199,7 @@ pub fn shortcut_text(cmd: Cmd) -> String {
             Key::OpenBracket => "[",
             Key::CloseBracket => "]",
             Key::Comma => ",",
+            Key::Slash => "/",
             k => k.name(),
         });
         parts.join("+")
@@ -632,6 +642,14 @@ impl App {
         self.focus_editor = true;
     }
 
+    /// Changes the table the cursor is in.
+    pub fn reshape(&mut self, shape: table::Shape) {
+        self.edit(|n, s| {
+            let at = s.last().map_or(0, |s| s.head);
+            table::reshape(n, at, shape).unwrap_or(Edit::new(Vec::new()))
+        });
+    }
+
     /// Inserts a block on lines of its own, with the cursor `at` bytes into it.
     pub fn insert_block(&mut self, block: &str, at: usize) {
         self.edit(|n, s| ops::insert_block(n, s.last().copied().unwrap_or_default(), block, at));
@@ -741,6 +759,9 @@ impl App {
             Cmd::Strike => self.edit(|n, s| ops::toggle(n, s, Mark::Strike)),
             Cmd::Highlight => self.edit(|n, s| ops::toggle(n, s, Mark::Highlight)),
             Cmd::Code => self.edit(|n, s| ops::toggle(n, s, Mark::Code)),
+            Cmd::Underline => self.edit(|n, s| ops::toggle(n, s, Mark::Underline)),
+            Cmd::Math => self.edit(|n, s| ops::toggle(n, s, Mark::Math)),
+            Cmd::Comment => self.edit(|n, s| ops::toggle(n, s, Mark::Comment)),
             Cmd::Link => self.edit(ops::link),
             Cmd::Text => self.edit(|n, s| ops::turn(n, s, Turn::Text)),
             Cmd::Heading(k) => self.edit(|n, s| ops::turn(n, s, Turn::Heading(k))),
@@ -749,6 +770,7 @@ impl App {
             Cmd::Quote => self.edit(|n, s| ops::turn(n, s, Turn::Quote)),
             Cmd::Task => self.edit(ops::toggle_task),
             Cmd::CodeBlock => self.edit(ops::code_block),
+            Cmd::Callout => self.insert_block("> [!note] \n> ", 10),
             Cmd::Table => {
                 let (text, at) = table::blank(3, 2);
                 self.insert_block(&text, at);

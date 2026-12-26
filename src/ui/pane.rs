@@ -1,6 +1,6 @@
 //! Panes next to each other, each with its tabs and the page of the active one.
 
-use super::{BAR, Drag, job};
+use super::{BAR, Drag, job, menu::entry};
 use crate::app::{App, COMMANDS, Cmd, shortcut_text};
 use crate::edit::{Env, Look};
 use crate::graph::Kind;
@@ -290,22 +290,24 @@ impl App {
 
     fn tab_menu(&self, ui: &mut Ui, pane: usize, k: usize, act: &mut Option<Act>) {
         let tab = &self.panes[pane].tabs[k];
-        let mut item = |ui: &mut Ui, label: &str, what: Act| {
-            if ui.button(label).clicked() {
+        let keys =
+            |cmd| if k == self.panes[pane].active { shortcut_text(cmd) } else { String::new() };
+        let pin = if tab.pinned { "Unpin" } else { "Pin" };
+        for (glyph, label, keys, what) in [
+            (icon::X, "Close", keys(Cmd::CloseTab), Act::Close(k)),
+            (icon::X_SQUARE, "Close other tabs", String::new(), Act::Others(k)),
+            (icon::PUSH_PIN, pin, String::new(), Act::Pin(k)),
+            (icon::COLUMNS, "Move to a new pane", String::new(), Act::Split(k)),
+        ] {
+            if entry(ui, glyph, label, &keys).clicked() {
                 *act = Some(what);
-                ui.close();
             }
-        };
-        item(ui, "Close", Act::Close(k));
-        item(ui, "Close other tabs", Act::Others(k));
-        item(ui, if tab.pinned { "Unpin" } else { "Pin" }, Act::Pin(k));
-        item(ui, "Move to a new pane", Act::Split(k));
+        }
         if let Some(path) = tab.page.note() {
             ui.separator();
-            if ui.button("Copy link").clicked() {
+            if entry(ui, icon::LINK, "Copy link", "").clicked() {
                 let link = self.vault.as_ref().map(|v| v.link_to(path)).unwrap_or_default();
                 ui.copy_text(format!("[[{link}]]"));
-                ui.close();
             }
         }
     }
@@ -549,8 +551,14 @@ impl App {
         if let Some(name) = name {
             self.rename(path, &path.with_file_name(name).to_string_lossy());
         }
+        if let Some(r) = &out.response {
+            r.context_menu(|ui| self.note_menu(ui));
+        }
         if front && let Some(caret) = out.caret {
             self.suggestions(ui, caret);
+        }
+        if front && let Some(r) = out.selection.filter(|_| self.config.format_bar) {
+            self.format_bar(ui.ctx(), body, r.intersect(body));
         }
         for a in out.actions {
             self.focus = pane;
