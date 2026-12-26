@@ -2085,8 +2085,8 @@ fn large_vault_timing() {
     time(&mut h, "graph while it moves", &|h| h.run_steps(1));
 }
 
-#[test]
-fn every_view_draws() {
+/// The notes in `demo`, with the welcome note first.
+fn demo() -> Vec<(String, String)> {
     let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo");
     let mut files: Vec<(String, String)> = Vec::new();
     for e in walkdir::WalkDir::new(&demo).into_iter().filter_map(Result::ok) {
@@ -2096,6 +2096,81 @@ fn every_view_draws() {
         }
     }
     files.sort_by_key(|f| f.0 != "Welcome.md");
+    files
+}
+
+/// Draws the pictures in the README again:
+/// `FLINT_SHOTS=docs/images cargo test readme -- --ignored`
+#[test]
+#[ignore = "writes pictures"]
+fn pictures_for_the_readme() {
+    let mut files = demo();
+    let today = chrono::Local::now().date_naive();
+    let day = |n: i64| (today + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+    let log = format!(
+        "- [x] Water the tomatoes\n- [ ] Call Ann about the ladder \u{1f4c5} {}\n\n\
+         The first [[Beans]] are up. Two rows are enough this year.\n",
+        day(0)
+    );
+    files.push((format!("{}.md", day(0)), log));
+    let old = "- [ ] Return the book on bees\n".to_owned();
+    files.push((format!("{}.md", day(-4)), old));
+    let dates = [
+        ("Order seeds, see [[Seeds]]", format!("\u{23eb} \u{1f4c5} {}", day(-1))),
+        ("Turn the [[Compost]]", format!("\u{1f501} every 2 weeks \u{1f4c5} {}", day(0))),
+        ("Feed the starter", format!("\u{1f501} every week \u{1f4c5} {}", day(2))),
+        ("The recipe for [[Tomato soup]]", format!("\u{1f4c5} {}", day(5))),
+        ("Measure the wall", format!("\u{1f4c5} {}", day(12))),
+    ];
+    for (task, date) in dates {
+        let note = files.iter_mut().find(|f| f.1.contains(&format!("- [ ] {task}\n"))).unwrap();
+        note.1 = note.1.replace(task, &format!("{task} {date}"));
+    }
+    let refs: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let (_d, mut h) = harness("readme", &refs, Look::Live);
+    let ctx = h.ctx.clone();
+    let window = h.input_mut().viewports.get_mut(&eframe::egui::ViewportId::ROOT).unwrap();
+    window.native_pixels_per_point = Some(1.5);
+    let picture = |h: &mut Ui, name: &str| {
+        settle(h);
+        h.run_steps(60);
+        let Some(dir) = std::env::var_os("FLINT_SHOTS") else { return };
+        // Only the window, without the edge that the test puts around it.
+        let all = h.render().unwrap();
+        let (w, t) = (all.width() - 24, all.height() - 24);
+        let window = image::imageops::crop_imm(&all, 12, 12, w, t).to_image();
+        window.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+    };
+    for folder in ["Garden", "Projects"] {
+        h.state_mut().expanded.insert(folder.into());
+    }
+    let at =
+        text(&mut h).find("ore **Ctrl").unwrap_or_else(|| text(&mut h).find("Ctrl+click").unwrap());
+    h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(at + 3)];
+    picture(&mut h, "write");
+    h.state_mut().open_note(Path::new("Markdown tour.md"), To::Here);
+    h.state_mut().run(Cmd::Split, &ctx);
+    h.state_mut().open_note(Path::new("Projects/Garden plan.md"), To::Here);
+    h.state_mut().config.right = false;
+    picture(&mut h, "panes");
+    h.state_mut().config.right = true;
+    h.state_mut().run(Cmd::CloseTab, &ctx);
+    h.state_mut().run(Cmd::Tasks, &ctx);
+    picture(&mut h, "tasks");
+    h.state_mut().run(Cmd::Graph, &ctx);
+    h.run_steps(2);
+    calm(&mut h);
+    picture(&mut h, "graph");
+    h.state_mut().run(Cmd::Graph, &ctx);
+    h.state_mut().open_note(Path::new("Projects/Garden plan.md"), To::Reuse);
+    h.state_mut().config.dark = false;
+    h.state_mut().restyle(&ctx);
+    picture(&mut h, "light");
+}
+
+#[test]
+fn every_view_draws() {
+    let files = demo();
     let refs: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     assert_eq!(refs[0].1, HOME);
     let (d, mut h) = harness("views", &refs, Look::Live);

@@ -1,32 +1,25 @@
 ---
 tags: [start, guide]
-status: evergreen
 ---
-Flint keeps your notes as plain Markdown files. This one links to [[Markdown tour]] and [[Projects/Garden plan|the garden plan]], and to a note that does not exist yet: [[Reading list]].
+Flint keeps your notes as plain Markdown files. Click anywhere and write: symbols such as `**` only show up next to the cursor. This note links to the [[Markdown tour]], to [[Projects/Garden plan|the garden plan]], and to a note that does not exist yet: [[Ideas for autumn]].
 
-## Today
+## Try this
 
 - [x] Open a folder
 - [ ] Tick this box, and the file changes too
     - [ ] Nested tasks work
 - [ ] Press `Ctrl+P` to see every command
+- [ ] Type `[[` for a link, `/` for a menu of blocks, or `@friday` in a task
 
-> [!tip] Link as you write
-> Type `[[` in the editor and pick a note. Press **Enter** to finish the link.
+> [!tip] Rest the pointer on a link
+> You see what is behind it, and can even tick tasks there. **Ctrl+click** opens it in a new tab.
 
-## How it fits together
+## Where to look
 
-| View | Shortcut | Good for |
+| Page | Shortcut | Good for |
 |:--|:-:|:--|
-| Read | Ctrl+E | Finished notes and ==highlights== |
-| Split | Ctrl+\ | Writing with a preview |
+| Go to | Ctrl+O | Notes, headings, tags and commands |
+| Tasks | Ctrl+Shift+A | Everything there is to do, in ==one list== |
 | Graph | Ctrl+G | Seeing how ideas connect |
 
-```rust
-fn main() {
-    // Notes stay on your disk.
-    println!("Hello, {}!", "Flint");
-}
-```
-
-Everything tagged #guide shows up in the tag list.
+The panel on the right has the outline of a note, what links to it, and a map of what is around it. Everything tagged #guide is in the tag list.

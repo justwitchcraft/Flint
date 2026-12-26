@@ -1,3 +1,7 @@
-Beans, chard and calendula for the [[Garden plan]].
+---
+tags: [garden]
+---
+[[Beans]], chard and [[Calendula]] for the [[Garden plan]]. Tomatoes start indoors, see [[Tomatoes]].
 
-#garden
+- [ ] Look through what is left from last year
+- [ ] Swap calendula for basil with the neighbors

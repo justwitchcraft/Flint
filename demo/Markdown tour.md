@@ -1,19 +1,25 @@
-# Text
+A bit of everything. `Ctrl+E` switches between writing and reading, and `Ctrl+Shift+E` shows the source. #guide
 
-**Bold**, *italic*, ~~removed~~, ==marked== and `code`. A web link: https://commonmark.org. Math: $a^2 + b^2 = c^2$, or on lines of its own:
+## Text
+
+**Bold**, *italic*, ~~removed~~, ==marked== and `code`. A web link: https://commonmark.org. Water is H<sub>2</sub>O, and some claims need a source.[^1]
+
+## Math
+
+$a^2 + b^2 = c^2$ in a line, or on lines of its own:
 
 $$
 \int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
 $$
 
-# Lists
+## Lists
 
 1. First
 2. Second
     - Nested point
-    - Another, see [[Welcome#Today]]
+    - Another, see [[Welcome#Try this]]
 
-# Callouts
+## Callouts
 
 > [!warning]- Folded by default
 > Click the title to open it.
@@ -23,8 +29,23 @@ $$
 
 > A plain quote.
 
-# Footnotes
+## Diagrams
 
-A claim that needs a source.[^1]
+```mermaid
+flowchart LR
+    A[Idea] --> B{Useful?}
+    B -- yes --> C[Note]
+    B -- no --> D[Trash]
+    C --> E[Link it]
+```
 
-[^1]: The source itself. #guide
+## Code
+
+```rust
+fn main() {
+    // Notes stay on your disk.
+    println!("Hello, {}!", "Flint");
+}
+```
+
+[^1]: The source itself. It can be anywhere in the note.
