@@ -26,6 +26,7 @@
 - The graph is new. Notes have the color of their folder or tag, with a legend that points them out, and names never cover each other: the more you zoom in, the more there are. The filter understands the same as the search, a preview opens under the pointer, and a right click offers more, such as showing only what is around a note. Options moved into a small menu and are remembered.
 - The graph finds its shape in the background, so even thousands of notes open at once and move smoothly. Changes let everything glide to its new place instead of starting over.
 - The window and its side panels open in the size they had the last time.
+- The right panel is only there if it has something to show, so the tasks page is wider.
 - In narrow windows, such as half of a screen, notes keep their room: side panels lie over them when they are asked for, and leave once a note was chosen. Titles, margins and tabs fit in as well.
 - A small map at the foot of the right panel shows what the open note is connected with. A click on it leads there, and the map follows.
 - Notes and pictures that other programs add, change or delete appear at once. Folders are watched instead of being read every two seconds, which also makes large ones smoother.

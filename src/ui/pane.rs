@@ -209,7 +209,9 @@ impl App {
             if i + 1 == self.panes.len() && !self.docked(Edge::Right) {
                 self.window_buttons(ui);
                 ui.add_space(8.0);
-                if self.panel_button(ui, "Show right panel", true).clicked() {
+                if !self.empty(Edge::Right)
+                    && self.panel_button(ui, "Show right panel", true).clicked()
+                {
                     self.show_panel(Edge::Right);
                 }
             }

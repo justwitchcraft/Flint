@@ -54,6 +54,8 @@ pub struct Tasks {
     counts: (usize, usize),
     rows: Vec<Row>,
     heights: Vec<f32>,
+    /// Whether some rows show a day, because their title does not say it.
+    dated: bool,
     /// What the rows were made for, besides the tasks.
     shown: Option<u64>,
     /// The task that is being written, and what the others are filtered by.
@@ -119,6 +121,11 @@ impl Tasks {
             fits[*i] && (t.done == self.done || self.just.contains(&(t.path.clone(), t.mark)))
         });
         self.groups = tasks::groups(&self.all, shown, self.done, by_note, today);
+        let said = |p| {
+            use Part::*;
+            matches!(p, Today | Tomorrow | Yesterday | Open | Unknown)
+        };
+        self.dated = self.groups.iter().any(|g| !g.part.is_some_and(said));
         self.rows.clear();
         for (g, group) in self.groups.iter().enumerate() {
             self.rows.push(Row::Title(g));
@@ -351,7 +358,7 @@ impl App {
                         .hint_text(hint)
                         .font(egui::FontId::proportional(14.0))
                         .frame(Frame::NONE)
-                        .margin(Margin::symmetric(0, 5))
+                        .margin(Margin { top: 6, bottom: 4, ..Margin::ZERO })
                         .desired_width(ui.available_width());
                     let r = ui.add(field);
                     let free = ui.memory(|m| m.allows_interaction(ui.layer_id()));
@@ -635,11 +642,10 @@ impl App {
         let (part, day) = t.part(self.tasks.done, today);
         // The title may say it already.
         let day = day.filter(|d| date::short(*d, today) != title);
-        let slot = match day {
-            Some(_) => 88.0,
-            None if by_note => 88.0,
-            None => 28.0,
-        };
+        // Names of notes and days are below each other, unless there is hardly room for the text.
+        let names = !by_note && rect.width() > 430.0;
+        let column = self.tasks.dated && (by_note || names);
+        let slot = if day.is_some() || column { 88.0 } else { 28.0 };
         let middle = rect.top() + TASK / 2.0;
         let place = Rect::from_min_max(
             pos2(rect.right() - slot, rect.top() + 2.0),
@@ -677,7 +683,7 @@ impl App {
 
         // The note it is in.
         let mut end = rect.right() - slot - 10.0;
-        if !by_note && rect.width() > 430.0 {
+        if names {
             let mut name = job(&stem(&t.path), 12.5, 400.0, p.faint);
             name.wrap = TextWrapping::truncate_at_width((rect.width() * 0.24).min(170.0));
             let name = ui.fonts_mut(|f| f.layout_job(name));

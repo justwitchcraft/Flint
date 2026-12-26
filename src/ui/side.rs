@@ -163,6 +163,14 @@ impl App {
         });
     }
 
+    /// The note that the right panel is about.
+    pub(super) fn subject(&self) -> Option<&Path> {
+        // Other pages are about the note beside them, and most are about the one before as well.
+        let beside = || self.panes.iter().find_map(|p| p.tab()?.page.note());
+        let before = || self.recent.first().filter(|_| !self.on_page(&Page::Tasks));
+        self.current().or_else(beside).or_else(|| before().map(PathBuf::as_path))
+    }
+
     pub(super) fn right(&mut self, ui: &mut Ui) {
         let bar = top(ui);
         self.bar(ui, bar, |app, ui| {
@@ -181,14 +189,7 @@ impl App {
             });
         });
         ui.add_space(BAR - 4.0);
-        // Other pages are about the note beside them, and most are about the one before as well.
-        let beside = || self.panes.iter().find_map(|p| p.tab()?.page.note());
-        let before = || self.recent.first().filter(|_| !self.on_page(&Page::Tasks));
-        let path = self.current().or_else(beside).or_else(|| before().map(PathBuf::as_path));
-        let Some(path) = path.map(Path::to_owned) else {
-            // An empty panel would become narrower and move the page.
-            return ui.take_available_width();
-        };
+        let Some(path) = self.subject().map(Path::to_owned) else { return };
         if self.config.map {
             self.map(ui, &path);
         }

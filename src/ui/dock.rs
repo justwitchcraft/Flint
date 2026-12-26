@@ -51,7 +51,12 @@ impl App {
     /// Whether a panel stands beside the notes.
     pub(super) fn docked(&self, edge: Edge) -> bool {
         let wanted = [self.config.left, self.config.right][edge as usize];
-        wanted && !self.dock.tight[edge as usize]
+        wanted && !self.dock.tight[edge as usize] && !self.empty(edge)
+    }
+
+    /// Whether a panel has nothing to show on this page.
+    pub(super) fn empty(&self, edge: Edge) -> bool {
+        edge == Edge::Right && self.subject().is_none()
     }
 
     /// Whether a panel can be seen, beside the notes or over them.
@@ -60,7 +65,7 @@ impl App {
     }
 
     pub fn show_panel(&mut self, edge: Edge) {
-        if self.dock.tight[edge as usize] {
+        if self.dock.tight[edge as usize] && !self.empty(edge) {
             self.dock.over = Some(edge);
         } else {
             *self.wanted(edge) = true;

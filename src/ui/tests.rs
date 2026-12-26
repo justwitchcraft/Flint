@@ -1732,6 +1732,14 @@ fn panels_lie_over_the_note_in_a_narrow_window() {
     h.run_steps(12);
     resize(&mut h, 1200.0);
     assert_eq!(docked(&h), (true, true));
+    // Pages without a note get all of the room.
+    h.state_mut().run(Cmd::Tasks, &ctx);
+    h.run_steps(3);
+    assert_eq!(docked(&h), (true, false));
+    assert!(h.query_by_label("Show right panel").is_none());
+    h.state_mut().run(Cmd::Tasks, &ctx);
+    h.run_steps(3);
+    assert_eq!(docked(&h), (true, true));
     // Several panes need more room than one.
     resize(&mut h, 980.0);
     assert_eq!(docked(&h), (true, true));
@@ -2036,8 +2044,6 @@ fn the_tasks_of_all_notes_are_on_one_page() {
     h.run_steps(3);
     let row = |h: &Ui, name: &str| h.query_by_role_and_label(Role::ListItem, name).is_some();
     assert!(row(&h, "late one") && row(&h, "soon #garden") && !row(&h, "past"));
-    let button = |h: &Ui| h.get_by_role_and_label(Role::Button, "Hide right panel").rect().left();
-    let before = button(&h);
     // What is typed goes to the note of the day, which did not exist.
     typed(&mut h, "Call Ann @tomorrow");
     key(&mut h, Modifiers::NONE, Key::Enter);
@@ -2080,7 +2086,6 @@ fn the_tasks_of_all_notes_are_on_one_page() {
     h.get_by_role_and_label(Role::Button, "Done 2").click();
     h.run_steps(3);
     assert!(row(&h, "past") && row(&h, "late two") && !row(&h, "Read"));
-    assert_eq!(button(&h), before);
     // A click opens the note at the task.
     let past = h.get_by_role_and_label(Role::ListItem, "past").rect();
     click(&mut h, past.center(), PointerButton::Primary, 1);
