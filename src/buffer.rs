@@ -1,7 +1,9 @@
 //! Text with undo and several cursors. Knows nothing about Markdown or drawing.
 
+use similar::{ChangeTag, TextDiff};
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::time::Duration;
 use unicode_segmentation::GraphemeCursor;
 
 /// A selection between two byte offsets. The cursor is at `head`.
@@ -120,6 +122,44 @@ pub fn map_before(changes: &[Change], pos: usize) -> usize {
         delta += c.text.len() as isize - c.range.len() as isize;
     }
     (pos as isize + delta) as usize
+}
+
+/// The changes that turn one text into another, line by line and without what stays the same.
+fn differences(old: &str, new: &str) -> Vec<Change> {
+    let diff = TextDiff::configure().timeout(Duration::from_millis(200)).diff_lines(old, new);
+    let mut out = Vec::new();
+    let mut at = 0;
+    for op in diff.ops() {
+        let (mut gone, mut added) = (Vec::new(), Vec::new());
+        for line in diff.iter_changes(op) {
+            match line.tag() {
+                ChangeTag::Equal => at += line.value().len(),
+                ChangeTag::Delete => gone.push(line.value()),
+                ChangeTag::Insert => added.push(line.value()),
+            }
+        }
+        // As many lines as before are most likely the same ones, so each is compared by itself.
+        if gone.len() == added.len() {
+            for (a, b) in gone.into_iter().zip(added) {
+                out.push(difference(at, a, b));
+                at += a.len();
+            }
+        } else {
+            out.push(difference(at, &gone.concat(), &added.concat()));
+            at += gone.concat().len();
+        }
+    }
+    out
+}
+
+/// What is different between two texts, the first of which begins at a position.
+fn difference(at: usize, old: &str, new: &str) -> Change {
+    let same = |(a, b): &(char, char)| a == b;
+    let size = |(a, _): (char, char)| a.len_utf8();
+    let start: usize = old.chars().zip(new.chars()).take_while(same).map(size).sum();
+    let (old, new) = (&old[start..], &new[start..]);
+    let end: usize = old.chars().rev().zip(new.chars().rev()).take_while(same).map(size).sum();
+    Change::replace(at + start..at + start + old.len() - end, &new[..new.len() - end])
 }
 
 /// A change that was made, positioned in the text as it was before the edit.
@@ -299,29 +339,9 @@ impl Buffer {
         changes
     }
 
-    /// Replaces the whole text with as small a change as possible, so cursors stay in place.
+    /// Replaces the whole text with changes as small as possible, so cursors stay in place.
     pub fn replace_all(&mut self, new: &str, sels: &mut Vec<Sel>, now: f64) -> Vec<Change> {
-        let old = self.text.as_bytes();
-        let bytes = new.as_bytes();
-        let mut start = old.iter().zip(bytes).take_while(|(a, b)| a == b).count();
-        while !self.text.is_char_boundary(start) || !new.is_char_boundary(start) {
-            start -= 1;
-        }
-        let limit = old.len().min(bytes.len()) - start;
-        let mut tail = old
-            .iter()
-            .rev()
-            .zip(bytes.iter().rev())
-            .take(limit)
-            .take_while(|(a, b)| a == b)
-            .count();
-        while !self.text.is_char_boundary(old.len() - tail)
-            || !new.is_char_boundary(bytes.len() - tail)
-        {
-            tail -= 1;
-        }
-        let change = Change::replace(start..old.len() - tail, &new[start..bytes.len() - tail]);
-        self.apply(Edit::new(vec![change]), sels, now)
+        self.apply(Edit::new(differences(&self.text, new)), sels, now)
     }
 
     /// Takes back the last step. Returns false when there is nothing to undo.
@@ -572,6 +592,12 @@ pub mod tests {
         let changes = b.replace_all("one\n2\nthree", &mut s, 0.0);
         assert_eq!(changes, [Change::replace(4..7, "2")]);
         assert_eq!((b.text(), s[0].head), ("one\n2\nthree", 8));
+        // Changes above and below leave the place in between alone.
+        let mut s = vec![Sel::at(7)];
+        b.replace_all("zero\none\n2 or\nthree and four", &mut s, 0.0);
+        assert_eq!((b.text(), s[0].head), ("zero\none\n2 or\nthree and four", 15));
+        b.undo(&mut s);
+        assert_eq!(b.text(), "one\n2\nthree");
         // Multi-byte characters that share bytes must not be split.
         let mut b = Buffer::new("\u{105}".into());
         b.replace_all("\u{107}", &mut s, 0.0);

@@ -6,6 +6,7 @@ use crate::edit::blocks::Role;
 use crate::edit::{Doc, Look, Place, View};
 use crate::graph::Options;
 use crate::history;
+use crate::merge::merge;
 use crate::moves::follow;
 use crate::pdf::is_pdf;
 use crate::search::Sort;
@@ -578,20 +579,25 @@ impl App {
             return true;
         }
         let mut note = None;
-        // Another program may have changed the file. Keep its version instead of overwriting it.
+        // Another program may have changed the file, and this must not get lost.
         if let Ok(disk) = std::fs::read_to_string(vault.abs(path))
             && disk != file.saved
             && disk != file.doc.text()
         {
-            let dir = path.parent().unwrap_or(Path::new("")).to_owned();
-            match vault.create(&dir, &format!("{} (other version)", stem(path)), &disk) {
-                Ok(p) => {
-                    let name = stem(&p);
-                    note = Some(format!("The file changed on disk. That version is in \"{name}\""));
-                }
-                Err(e) => {
-                    self.say(format!("Not saved, the file changed on disk: {e}"));
-                    return false;
+            if let Some(joined) = merge(&file.saved, file.doc.text(), &disk) {
+                file.doc.replace(&joined, self.now);
+            } else {
+                let dir = path.parent().unwrap_or(Path::new("")).to_owned();
+                match vault.create(&dir, &format!("{} (other version)", stem(path)), &disk) {
+                    Ok(p) => {
+                        let name = stem(&p);
+                        let what = "The file changed on disk. That version is in";
+                        note = Some(format!("{what} \"{name}\""));
+                    }
+                    Err(e) => {
+                        self.say(format!("Not saved, the file changed on disk: {e}"));
+                        return false;
+                    }
                 }
             }
         }

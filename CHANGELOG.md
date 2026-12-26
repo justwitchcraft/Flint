@@ -31,6 +31,7 @@
 - In narrow windows, such as half of a screen, notes keep their room: side panels lie over them when they are asked for, and leave once a note was chosen. Titles, margins and tabs fit in as well.
 - A small map at the foot of the right panel shows what the open note is connected with. A click on it leads there, and the map follows.
 - Notes and pictures that other programs add, change or delete appear at once. Folders are watched instead of being read every two seconds, which also makes large ones smoother.
+- If another program changes a note while you write in it, both changes are joined, down to single words. The cursor stays where it is. Only if both changed the same words is there a second note with the other version.
 - Older versions of every note, with the changes marked line by line and word by word. Any of them can be restored. They are kept on this computer outside of the vault, get fewer as they get older, and can be turned off.
 - A trash that shows what was deleted and when, puts things back where they were, and is the only place that deletes for good.
 - Moving, renaming and deleting can be taken back, so nothing asks for confirmation any more. An Undo button appears for a moment, and the command list has it too.

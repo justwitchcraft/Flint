@@ -418,6 +418,20 @@ fn outside_changes_are_never_overwritten() {
 }
 
 #[test]
+fn outside_changes_to_other_lines_are_joined() {
+    let (d, mut h) = harness("joined", &[("A.md", "one\n\ntwo\n")], Look::Live);
+    typed(&mut h, "mine ");
+    fs::write(d.0.join("Notes/A.md"), "one\n\ntwo\n\ntheirs\n").unwrap();
+    assert!(h.state_mut().save_all());
+    assert_eq!(read(&d, "A.md"), "mine one\n\ntwo\n\ntheirs\n");
+    // Writing goes on where it was.
+    typed(&mut h, "own ");
+    assert!(h.state_mut().save_all());
+    assert_eq!(read(&d, "A.md"), "mine own one\n\ntwo\n\ntheirs\n");
+    assert!(!d.0.join("Notes/A (other version).md").exists());
+}
+
+#[test]
 fn clean_notes_follow_the_disk() {
     let (d, mut h) = harness("reload", &[("A.md", "old"), ("B.md", "")], Look::Read);
     fs::write(d.0.join("Notes/A.md"), "newer text").unwrap();

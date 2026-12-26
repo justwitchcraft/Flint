@@ -27,6 +27,7 @@ mod math;
 mod mathml;
 mod md;
 mod mentions;
+mod merge;
 mod moves;
 mod names;
 mod obsidian;

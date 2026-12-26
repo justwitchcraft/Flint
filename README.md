@@ -135,7 +135,7 @@ Click a link to follow it. Ctrl+click opens it in a new tab.
 ## Your files
 
 - Changes by other programs appear at once, so Flint can be used next to Obsidian or a sync client.
-- Saves are atomic. If another program changed the same note, Flint keeps that version as a separate note.
+- Saves are atomic. If another program changed the same note while you were writing, both changes are joined. Where both changed the same words, that version is kept as a separate note.
 - Deleted notes move to `.trash` inside the folder and can be put back. Deleting, moving and renaming can be undone.
 - Older versions of notes are kept in `~/.local/state/flint`, as plain Markdown files. Turn this off in the settings if you do not want copies there. Deleting a note for good removes its versions too.
 - Flint never writes to `.obsidian`. Its settings are in `~/.config/flint/config.json`, and what was open in a folder is in `~/.local/state/flint`.
@@ -176,6 +176,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/names.rs`, `src/moves.rs` | Where links lead, and changes to files that can be undone |
 | `src/obsidian.rs`, `src/date.rs` | Folders and date formats set in Obsidian |
 | `src/find.rs` | Matching text, loosely or by regular expression |
+| `src/merge.rs` | Joining what was written into a note in two places |
 | `src/spell.rs` | Dictionaries, and corrections for misspelled words |
 | `src/graph/` | What is in the graph, how it finds its shape, and drawing it |
 | `src/workspace.rs` | Open notes, tabs, panes and saving |
