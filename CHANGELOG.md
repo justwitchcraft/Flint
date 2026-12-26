@@ -14,6 +14,8 @@
 - Notes side by side in up to four panes. Drag a tab or a note to the edge of a page, or press Ctrl+\.
 - Tabs can be reordered, pinned and reopened (Ctrl+Shift+T), and each has its own history.
 - Flint reopens where you left it: tabs, panes, folded sections, scroll position and cursor.
+- Moving, renaming and deleting can be taken back, so nothing asks for confirmation any more. An Undo button appears for a moment, and the command list has it too.
+- Folders and other files can be renamed, moved and deleted like notes. Links in and to everything that moves are updated: relative ones, those in properties, and the files on a canvas.
 - Edit the title above a note to rename it. Links to it are updated.
 - Sections, list items and callouts can be folded.
 - A bar above selected text for formatting, and a menu on right click for links, blocks and tables: insert, move, align, sort and delete rows and columns.

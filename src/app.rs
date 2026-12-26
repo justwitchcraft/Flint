@@ -7,17 +7,19 @@ use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
 use crate::find::fold;
 use crate::graph::Graph;
+use crate::moves::Change;
 use crate::obsidian::{self, Setup};
 use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::system;
 use crate::theme::{self, Palette};
 use crate::ui::search::{List, Search};
 use crate::ui::{Outline, complete::Complete, find::Find};
-use crate::vault::{Vault, stem};
+use crate::vault::{Vault, is_note, name, stem};
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -58,6 +60,7 @@ pub enum Cmd {
     Save,
     Rename,
     Trash,
+    UndoFiles,
     NewTab,
     CloseTab,
     ReopenTab,
@@ -158,6 +161,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Save, "Save now", Some((CTRL, Key::S))),
     (Cmd::Rename, "Rename or move note", Some((Modifiers::NONE, Key::F2))),
     (Cmd::Trash, "Move note to trash", None),
+    (Cmd::UndoFiles, "Undo last move, rename or removal", None),
     (Cmd::Bold, "Bold", Some((CTRL, Key::B))),
     (Cmd::Italic, "Italic", Some((CTRL, Key::I))),
     (Cmd::Strike, "Strikethrough", Some((CTRL_SHIFT, Key::X))),
@@ -277,14 +281,23 @@ pub struct App {
     pub find: Find,
     /// Text that was just turned into a link. It stays visible when another note is chosen.
     pub link_text: Option<String>,
-    pub toast: Option<(String, Instant)>,
-    pub confirm_trash: Option<PathBuf>,
+    pub toast: Option<Toast>,
+    /// Changes to files that can be taken back, the last one at the end.
+    pub changes: Vec<Change>,
     /// Blur state last requested from the desktop.
     pub blurred: Option<bool>,
     #[cfg(target_os = "linux")]
     pub wayland_blur: Option<crate::blur::Blur>,
     scanned: Instant,
     picker: Option<mpsc::Receiver<Picked>>,
+}
+
+/// A short message at the bottom of the window.
+pub struct Toast {
+    pub text: String,
+    pub since: Instant,
+    /// Offers to take back the last change to files.
+    pub undo: bool,
 }
 
 /// What was chosen in a file dialog, if it was not cancelled.
@@ -328,7 +341,7 @@ impl App {
             find: Find::default(),
             link_text: None,
             toast: None,
-            confirm_trash: None,
+            changes: Vec::new(),
             blurred: None,
             #[cfg(target_os = "linux")]
             wayland_blur: None,
@@ -343,7 +356,7 @@ impl App {
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now()));
+        self.toast = Some(Toast { text: text.into(), since: Instant::now(), undo: false });
     }
 
     /// Reports a failed file operation and returns the value of a successful one.
@@ -676,23 +689,81 @@ impl App {
         }
     }
 
+    /// Renames something, or moves it if the name has folders. Files keep their kind.
     pub fn rename(&mut self, from: &Path, name: &str) {
-        let name = name.trim().trim_matches('/').trim_end_matches(".md");
-        let to = PathBuf::from(format!("{name}.md"));
-        if name.is_empty() || to == from || !self.save_all() {
+        let name = name.trim().trim_matches('/');
+        let Some(vault) = self.vault.as_ref().filter(|_| !name.is_empty()) else { return };
+        let mut to = PathBuf::from(name);
+        let same = |ext: &OsStr| to.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+        if let Some(ext) = from.extension().filter(|e| !same(e))
+            && !vault.folders.iter().any(|f| f == from)
+        {
+            to = PathBuf::from(format!("{name}.{}", ext.to_string_lossy()));
+        }
+        self.relocate(from, &to);
+    }
+
+    /// Moves a note, file or folder to another path.
+    pub fn relocate(&mut self, from: &Path, to: &Path) {
+        if to == from || !self.save_all() {
             return;
         }
         let Some(vault) = self.vault.as_mut() else { return };
-        let result = vault.rename(from, &to);
+        let result = vault.relocate(from, to);
         self.revision += 1;
-        if let Some(n) = self.check("Could not rename", result) {
-            self.moved(from, &to);
-            if n > 0 {
-                self.say(format!("Updated links in {n} note{}", if n == 1 { "" } else { "s" }));
+        if let Some(change) = self.check("Could not move it", result) {
+            self.moved(from, to);
+            let links = change.texts().len();
+            let mut text = match to.parent().filter(|dir| from.parent() != Some(dir)) {
+                Some(dir) if dir.as_os_str().is_empty() => "Moved to the top".to_owned(),
+                Some(dir) => format!("Moved to {}", dir.display()),
+                None => String::new(),
+            };
+            if links > 0 {
+                let and = if text.is_empty() { "Updated" } else { ", updated" };
+                let notes = if links == 1 { "note" } else { "notes" };
+                text += &format!("{and} links in {links} {notes}");
             }
+            // Nobody needs to be told that a name is the one just typed.
+            self.done(change, &text);
         }
         self.reload();
         self.remember();
+    }
+
+    /// Remembers a change to files, and offers to take it back if there is a text to say.
+    fn done(&mut self, change: Change, text: &str) {
+        self.changes.push(change);
+        if self.changes.len() > 30 {
+            self.changes.remove(0);
+        }
+        if !text.is_empty() {
+            self.say(text);
+            self.toast.iter_mut().for_each(|t| t.undo = true);
+        }
+    }
+
+    /// Takes back the last change to files.
+    pub fn undo_files(&mut self) {
+        if !self.save_all() {
+            return;
+        }
+        let Some(change) = self.changes.pop() else { return self.say("Nothing to undo") };
+        let Some(vault) = self.vault.as_mut() else { return };
+        let result = vault.undo(&change);
+        self.revision += 1;
+        let Some(left) = self.check("Could not undo this", result) else { return };
+        match &change {
+            Change::Move { from, to, .. } => self.moved(to, from),
+            Change::Trash { path, .. } => _ = self.open_note(path, To::NewTab),
+        }
+        self.reload();
+        self.remember();
+        match left {
+            0 => self.say("Undone"),
+            1 => self.say("Undone, except in a note that changed since"),
+            n => self.say(format!("Undone, except in {n} notes that changed since")),
+        }
     }
 
     /// Renames the note if its title was changed and nobody has noticed yet.
@@ -713,8 +784,9 @@ impl App {
         let Some(vault) = self.vault.as_mut() else { return };
         let result = vault.trash(path);
         self.revision += 1;
-        if self.check("Could not move to trash", result).is_some() {
-            self.say("Moved to .trash in this folder");
+        if let Some(change) = self.check("Could not move it to the trash", result) {
+            let name = if is_note(path) { stem(path) } else { name(path) };
+            self.done(change, &format!("Moved \"{name}\" to the trash"));
             self.forget(path);
         }
     }
@@ -729,7 +801,8 @@ impl App {
 
     pub fn show(&mut self, overlay: Overlay) {
         self.query = match &overlay {
-            Overlay::Rename(p) => p.with_extension("").to_string_lossy().into_owned(),
+            Overlay::Rename(p) if is_note(p) => p.with_extension("").to_string_lossy().into_owned(),
+            Overlay::Rename(p) => p.to_string_lossy().into_owned(),
             _ => String::new(),
         };
         self.selected = 0;
@@ -886,7 +959,12 @@ impl App {
                     self.show(Overlay::Rename(p));
                 }
             }
-            Cmd::Trash => self.confirm_trash = current,
+            Cmd::Trash => {
+                if let Some(p) = current {
+                    self.trash(&p);
+                }
+            }
+            Cmd::UndoFiles => self.undo_files(),
             Cmd::NewTab => _ = self.open(Page::Start, To::NewTab),
             Cmd::CloseTab => self.close_tab(self.focus, self.panes[self.focus].active),
             Cmd::ReopenTab => self.reopen_tab(),

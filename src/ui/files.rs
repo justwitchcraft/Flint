@@ -40,11 +40,7 @@ impl App {
             for (path, is_dir) in rows {
                 let indent = (path.components().count() - 1) as f32 * 14.0;
                 let note = !is_dir && vault::is_note(&path);
-                let name = if note {
-                    vault::stem(&path)
-                } else {
-                    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
-                };
+                let name = if note { vault::stem(&path) } else { vault::name(&path) };
                 let glyph = match (is_dir, note) {
                     (true, _) if self.expanded.contains(&path) => icon::CARET_DOWN,
                     (true, _) => icon::CARET_RIGHT,
@@ -53,6 +49,7 @@ impl App {
                 };
                 let on = current.as_ref() == Some(&path);
                 let r = self.row(ui, glyph, &name, indent, on);
+                r.dnd_set_drag_payload(Drag::Path(path.clone()));
                 if is_dir {
                     if r.clicked() && !self.expanded.remove(&path) {
                         self.expanded.insert(path.clone());
@@ -74,9 +71,14 @@ impl App {
                         if entry(ui, icon::FOLDER_PLUS, "New folder here", "").clicked() {
                             self.show(Overlay::NewFolder(path.clone()));
                         }
+                        ui.separator();
+                        if entry(ui, icon::MAGNIFYING_GLASS, "Search here", "").clicked() {
+                            self.search_for(format!("path:\"{}/\" ", path.display()));
+                            self.search.focus = true;
+                        }
+                        self.place_menu(ui, &path);
                     });
                 } else if note {
-                    r.dnd_set_drag_payload(Drag::Path(path.clone()));
                     if r.clicked() {
                         let new_tab = ui.input(|i| i.modifiers.command);
                         self.open_note(&path, To::click(new_tab));
@@ -91,23 +93,13 @@ impl App {
                             self.open_note(&path, To::Side);
                         }
                         ui.separator();
-                        if entry(ui, icon::TEXTBOX, "Rename or move", "").clicked() {
-                            self.show(Overlay::Rename(path.clone()));
-                        }
                         if entry(ui, icon::LINK, "Copy link", "").clicked() {
                             let link = self.vault.as_ref().map(|v| v.link_to(&path));
                             ui.copy_text(format!("[[{}]]", link.unwrap_or_default()));
                         }
-                        ui.separator();
-                        if entry(ui, icon::FOLDER_OPEN, "Show in its folder", "").clicked() {
-                            self.reveal(&path);
-                        }
-                        if entry(ui, icon::TRASH, "Move to trash", "").clicked() {
-                            self.confirm_trash = Some(path.clone());
-                        }
+                        self.place_menu(ui, &path);
                     });
                 } else {
-                    r.dnd_set_drag_payload(Drag::Path(path.clone()));
                     let mut open = r.double_clicked();
                     r.context_menu(|ui| {
                         open |= entry(ui, icon::ARROW_SQUARE_OUT, "Open", "").clicked();
@@ -115,9 +107,7 @@ impl App {
                             let text = self.vault.as_ref().map(|v| v.mention(&path));
                             ui.copy_text(text.unwrap_or_default());
                         }
-                        if entry(ui, icon::FOLDER_OPEN, "Show in its folder", "").clicked() {
-                            self.reveal(&path);
-                        }
+                        self.place_menu(ui, &path);
                     });
                     if open {
                         self.follow(&path.to_string_lossy(), None, To::Here);
@@ -132,8 +122,21 @@ impl App {
             }
         });
         if let Some((from, dir)) = moved {
-            let to = dir.join(vault::stem(&from));
-            self.rename(&from, &to.to_string_lossy());
+            self.relocate(&from, &dir.join(vault::name(&from)));
+        }
+    }
+
+    /// What can be done with anything that has a place in the vault.
+    fn place_menu(&mut self, ui: &mut Ui, path: &Path) {
+        ui.separator();
+        if entry(ui, icon::TEXTBOX, "Rename or move", "").clicked() {
+            self.show(Overlay::Rename(path.to_owned()));
+        }
+        if entry(ui, icon::FOLDER_OPEN, "Show in file manager", "").clicked() {
+            self.reveal(path);
+        }
+        if entry(ui, icon::TRASH, "Move to trash", "").clicked() {
+            self.trash(path);
         }
     }
 }

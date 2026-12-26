@@ -113,7 +113,8 @@ impl App {
         let Some(pos) = ctx.pointer_interact_pos() else { return };
         let name = match &*drag {
             Drag::Tab(p, i) => self.panes.get(*p).and_then(|p| Some(p.tabs.get(*i)?.page.name())),
-            Drag::Path(p) => Some(stem(p)),
+            Drag::Path(p) if crate::vault::is_note(p) => Some(stem(p)),
+            Drag::Path(p) => Some(crate::vault::name(p)),
         };
         egui::Area::new(egui::Id::unique("ghost"))
             .order(egui::Order::Tooltip)

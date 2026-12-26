@@ -82,7 +82,7 @@ impl App {
     pub fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.tick(&ctx);
-        if self.overlay.is_none() && self.confirm_trash.is_none() {
+        if self.overlay.is_none() {
             self.shortcuts(&ctx);
         }
         resize_edges(&ctx);
@@ -241,22 +241,36 @@ impl App {
     }
 
     fn toast(&mut self, ctx: &egui::Context) {
-        let Some((text, since)) = &self.toast else { return };
-        if since.elapsed() > Duration::from_secs(5) {
+        let Some(toast) = &self.toast else { return };
+        let long = if toast.undo { 9 } else { 5 };
+        if toast.since.elapsed() > Duration::from_secs(long) {
             self.toast = None;
             return;
         }
         let p = &self.palette;
+        let mut undo = false;
         egui::Area::new(egui::Id::unique("toast"))
             .order(egui::Order::Tooltip)
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -36.0))
-            .interactable(false)
+            .interactable(toast.undo)
             .show(ctx, |ui| {
                 let frame =
                     Frame::popup(ui.style()).fill(p.inset).inner_margin(Margin::symmetric(16, 10));
-                frame.show(ui, |ui| ui.label(RichText::new(text).color(p.text)));
+                frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&toast.text).color(p.text));
+                        if toast.undo {
+                            ui.add_space(6.0);
+                            let text = RichText::new("Undo").color(p.accent).strong();
+                            undo = ui.add(Button::new(text).frame_when_inactive(false)).clicked();
+                        }
+                    });
+                });
             });
         ctx.request_repaint_after(Duration::from_millis(500));
+        if undo {
+            self.undo_files();
+        }
     }
 }
 

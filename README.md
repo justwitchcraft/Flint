@@ -14,7 +14,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Markdown:** tables, footnotes, highlights, callouts, properties, comments, colored code, images and embeds
 - **Tables:** edited in place, cell by cell, with columns that line themselves up
 - **Checklists:** click a box and the file updates
-- **Links:** `[[wikilinks]]` with suggestions, embeds, backlinks, and link updates when you rename a note
+- **Links:** `[[wikilinks]]` with suggestions, embeds, backlinks, and link updates when you rename or move notes, files and folders
 - **Pictures and files:** paste a screenshot, drop a file, or drag a note into the text to link it
 - **Workspace:** notes side by side, tabs you can drag and pin, and everything reopens where you left it
 - **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
@@ -62,7 +62,7 @@ Click a link to follow it. Ctrl+click opens it in a new tab.
 ## Your files
 
 - Saves are atomic. If another program changed the same note, Flint keeps that version as a separate note.
-- Deleted notes move to `.trash` inside the folder.
+- Deleted notes move to `.trash` inside the folder. Deleting, moving and renaming can be undone.
 - Flint never writes to `.obsidian`. Its settings are in `~/.config/flint/config.json`, and what was open in a folder is in `~/.local/state/flint`.
 - Opening a note never loads anything from the internet. Remote images appear as links.
 
@@ -89,6 +89,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/render.rs` | Embedded notes and images |
 | `src/search.rs` | Search in all notes, its query language and snippets |
 | `src/system.rs` | Opening files with other applications |
+| `src/names.rs`, `src/moves.rs` | Where links lead, and changes to files that can be undone |
 | `src/obsidian.rs`, `src/date.rs` | Folders and date formats set in Obsidian |
 | `src/find.rs` | Matching text, loosely or by regular expression |
 | `src/graph.rs` | Graph layout and drawing |

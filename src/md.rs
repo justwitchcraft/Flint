@@ -182,17 +182,34 @@ pub fn wikilinks(line: &str) -> Vec<Link> {
     out
 }
 
+/// The address in what follows `[text](`, without a title and angle brackets.
+fn address(rest: &str) -> Option<Range<usize>> {
+    let from = rest.len() - rest.trim_start().len();
+    if rest[from..].starts_with('<') {
+        return Some(from + 1..rest.find('>')?);
+    }
+    let mut depth = 0;
+    let end = rest[from..].find(|c: char| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        c.is_whitespace() || depth < 0
+    })?;
+    // Without the parenthesis at the end this is only text.
+    rest[from + end..].contains(')').then_some(from..from + end)
+}
+
 /// Finds `[text](note.md)` links that point inside the vault.
 fn relative_links(line: &str) -> Vec<Link> {
     let code = code_spans(line);
     let (mut out, mut i) = (Vec::new(), 0);
     while let Some(p) = line[i..].find("](") {
         let start = i + p + 2;
-        let Some(q) = line[start..].find(')') else {
-            break;
+        let Some(address) = address(&line[start..]) else {
+            i = start;
+            continue;
         };
-        i = start + q;
-        let raw = line[start..i].trim().trim_matches(['<', '>']);
+        let address = start + address.start..start + address.end;
+        i = address.end;
+        let raw = &line[address.clone()];
         if raw.is_empty()
             || raw.contains("://")
             || raw.starts_with("mailto:")
@@ -210,7 +227,7 @@ fn relative_links(line: &str) -> Vec<Link> {
             heading,
             alias: None,
             embed: line[..open].ends_with('!'),
-            range: start..i,
+            range: address,
         });
     }
     out
@@ -300,6 +317,15 @@ pub fn analyze(src: &str) -> Analysis {
         } else if key == "aliases" || key == "alias" {
             a.aliases.extend(values);
         }
+    }
+    // Properties can link to notes too.
+    let mut pos = src.find('\n').map_or(0, |i| i + 1);
+    for line in yaml.unwrap_or("").split_inclusive('\n') {
+        for mut link in wikilinks(line) {
+            link.range = link.range.start + pos..link.range.end + pos;
+            a.links.push(link);
+        }
+        pos += line.len();
     }
     let mut open: Option<(char, usize)> = None;
     let mut pos = body;

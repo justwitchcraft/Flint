@@ -4,7 +4,7 @@ use super::job;
 use crate::app::{App, COMMANDS, Cmd, Overlay, fuzzy, shortcut_text};
 use crate::edit::Look;
 use crate::theme;
-use crate::vault::{self, stem};
+use crate::vault::stem;
 use crate::workspace::To;
 use eframe::egui::{
     self, Align2, FontId, Frame, Key, Margin, Modifiers, RichText, ScrollArea, Sense, Stroke,
@@ -26,30 +26,6 @@ enum Pick {
 
 impl App {
     pub(super) fn overlays(&mut self, ctx: &egui::Context) {
-        if let Some(path) = self.confirm_trash.clone() {
-            let modal =
-                egui::Modal::new(egui::Id::unique("trash")).frame(dialog(ctx)).show(ctx, |ui| {
-                    ui.set_width(340.0);
-                    let name = vault::stem(&path);
-                    ui.label(RichText::new(format!("Move \"{name}\" to trash?")).size(16.0));
-                    let note = "It stays in the .trash folder, so you can get it back.";
-                    ui.label(RichText::new(note).color(self.palette.muted));
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Move to trash").clicked() {
-                            self.trash(&path);
-                            self.confirm_trash = None;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.confirm_trash = None;
-                        }
-                    });
-                });
-            if modal.should_close() {
-                self.confirm_trash = None;
-            }
-            return;
-        }
         let Some(overlay) = self.overlay.clone() else { return };
         let area = egui::Modal::default_area(egui::Id::unique("overlay"))
             .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0));
@@ -61,7 +37,7 @@ impl App {
                 match &overlay {
                     Overlay::Settings => self.settings(ui),
                     Overlay::Rename(path) => {
-                        if self.prompt(ui, "Rename or move note", "Folder/Name") {
+                        if self.prompt(ui, "Rename or move", "Folder/Name") {
                             let name = self.query.clone();
                             self.rename(path, &name);
                             self.overlay = None;

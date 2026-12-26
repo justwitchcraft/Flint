@@ -496,6 +496,50 @@ fn renaming_moves_everything_that_knows_the_note() {
 }
 
 #[test]
+fn changes_to_files_can_be_taken_back() {
+    let files = [("A.md", "[[B]] ![[p.png]]"), ("d/B.md", "b"), ("d/p.png", ""), ("d/e/C.md", "c")];
+    let (d, mut h) = harness("undo", &files, Look::Live);
+    let exists = |p: &str| d.0.join("Notes").join(p).exists();
+    let undo = |h: &mut Ui| {
+        h.run_steps(1);
+        h.get_by_label("Undo").click();
+        h.run_steps(3);
+    };
+    // Something that was not saved yet must survive all of this.
+    h.state_mut().open_note(Path::new("d/B.md"), To::NewTab);
+    h.run_steps(3);
+    typed(&mut h, "new ");
+    h.state_mut().trash(Path::new("d"));
+    h.run_steps(2);
+    assert!(!exists("d") && exists(".trash/d/e/C.md"));
+    assert_eq!(current(&h), "A.md", "its tabs are closed");
+    h.get_by_label("Moved \"d\" to the trash");
+    undo(&mut h);
+    assert_eq!((read(&d, "d/B.md").as_str(), exists(".trash/d")), ("new b", false));
+    // Folders and pictures can be renamed, with an ending that stays.
+    h.state_mut().rename(Path::new("d/p.png"), "d/x y");
+    assert_eq!(read(&d, "A.md"), "[[B]] ![[x y.png]]");
+    h.run_steps(2);
+    h.get_by_label("Updated links in 1 note");
+    h.state_mut().open_note(Path::new("d/e/C.md"), To::NewTab);
+    h.state_mut().rename(Path::new("d"), "f/v1.2");
+    h.run_steps(2);
+    assert_eq!(current(&h), "f/v1.2/e/C.md");
+    h.get_by_label("Moved to f");
+    undo(&mut h);
+    assert_eq!(current(&h), "d/e/C.md");
+    assert!(!exists("f") && exists("d/x y.png"));
+    h.state_mut().run(Cmd::UndoFiles, &Context::default());
+    assert_eq!(read(&d, "A.md"), "[[B]] ![[p.png]]");
+    h.state_mut().run(Cmd::UndoFiles, &Context::default());
+    h.run_steps(2);
+    h.get_by_label("Nothing to undo");
+    // A name that is taken changes nothing.
+    h.state_mut().rename(Path::new("A.md"), "d/B");
+    assert!(exists("A.md") && read(&d, "d/B.md") == "new b");
+}
+
+#[test]
 fn formatting_keys_leave_other_fields_alone() {
     let (_d, mut h) = harness("elsewhere", &[("A.md", "word")], Look::Live);
     key(&mut h, CTRL, Key::B);

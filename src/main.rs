@@ -12,6 +12,8 @@ mod edit;
 mod find;
 mod graph;
 mod md;
+mod moves;
+mod names;
 mod obsidian;
 mod render;
 mod search;

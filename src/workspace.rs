@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::edit::blocks::Role;
 use crate::edit::{Doc, Look, Place, View};
+use crate::moves::follow;
 use crate::search::Sort;
 use crate::ui::search::Search;
 use crate::vault::stem;
@@ -595,13 +596,7 @@ impl App {
 
     /// Follows a note or folder that was moved.
     pub fn moved(&mut self, from: &Path, to: &Path) {
-        let fix = |p: &mut PathBuf| {
-            if p == from {
-                *p = to.to_owned();
-            } else if let Ok(rest) = p.strip_prefix(from) {
-                *p = to.join(rest);
-            }
-        };
+        let fix = |p: &mut PathBuf| *p = follow(p, from, to);
         let page = |p: &mut Page| {
             if let Page::Note(p) = p {
                 fix(p);
@@ -733,6 +728,7 @@ impl App {
         self.recent.clear();
         self.expanded.clear();
         self.search = Search::default();
+        self.changes.clear();
         self.memory = Memory { counter: self.memory.counter, ..Default::default() };
     }
 }
