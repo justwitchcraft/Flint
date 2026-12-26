@@ -16,6 +16,7 @@ use crate::ui::{
     Links, Outline, complete::Complete, files::Tree, find::Find, history::Past, pick::Picks,
 };
 use crate::vault::{Vault, is_note, name, stem};
+use crate::watch::Watch;
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
@@ -26,6 +27,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const RESCAN: Duration = Duration::from_secs(2);
+/// The same if the system tells about changes. It may miss some, for example on network drives.
+const RESCAN_WATCHED: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -353,6 +356,10 @@ pub struct App {
     #[cfg(target_os = "linux")]
     pub wayland_blur: Option<crate::blur::Blur>,
     scanned: Instant,
+    /// The vault that is being watched. There is nothing next to it if this does not work.
+    watch: Option<(PathBuf, Option<Watch>)>,
+    /// Off in tests, which want to know when files are looked at.
+    pub watching: bool,
     picker: Option<mpsc::Receiver<Picked>>,
 }
 
@@ -415,6 +422,8 @@ impl App {
             #[cfg(target_os = "linux")]
             wayland_blur: None,
             scanned: Instant::now(),
+            watch: None,
+            watching: !cfg!(test),
             picker: None,
         };
         app.clear_workspace();
@@ -506,10 +515,48 @@ impl App {
         let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
         let dropped: Vec<PathBuf> = dropped.into_iter().map(|f| f.path().to_owned()).collect();
         self.attach_files(&dropped);
-        if self.scanned.elapsed() >= RESCAN {
+        let wait = self.look_for_changes(ctx);
+        ctx.request_repaint_after(wait);
+    }
+
+    /// Takes over what other programs changed. Returns how long to wait until the next look.
+    fn look_for_changes(&mut self, ctx: &egui::Context) -> Duration {
+        let Some(vault) = &self.vault else { return RESCAN };
+        if self.watching && self.watch.as_ref().is_none_or(|w| w.0 != vault.root) {
+            let ctx = ctx.clone();
+            let watch = Watch::new(&vault.root, move || ctx.request_repaint());
+            self.watch = Some((vault.root.clone(), watch));
+        }
+        let mut pause = RESCAN;
+        if let Some(watch) = self.watch.as_mut().and_then(|w| w.1.as_mut()) {
+            let all = watch.folders(vault.names, &vault.folders);
+            pause = if all { RESCAN_WATCHED } else { RESCAN };
+            match watch.changes() {
+                Err(wait) => return wait,
+                Ok(paths) if !paths.is_empty() => self.take_changes(&paths),
+                Ok(_) => {}
+            }
+        }
+        // Programs may replace a file in two steps. A note that is gone gets a second look soon.
+        if self.files.values().any(|f| f.missing()) {
+            pause = RESCAN;
+        }
+        if self.scanned.elapsed() >= pause {
             self.rescan();
         }
-        ctx.request_repaint_after(RESCAN);
+        pause.saturating_sub(self.scanned.elapsed())
+    }
+
+    fn take_changes(&mut self, paths: &[PathBuf]) {
+        let Some(vault) = self.vault.as_mut() else { return };
+        for path in paths.iter().filter(|p| !is_note(p)) {
+            self.images.forget(&vault.abs(path));
+        }
+        // An unreachable folder, such as an unmounted drive, must not close the open notes.
+        if vault.update(paths).is_ok_and(|different| different) {
+            self.revision += 1;
+            self.reload();
+        }
     }
 
     pub fn rescan(&mut self) {

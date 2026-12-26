@@ -133,6 +133,45 @@ impl Vault {
         Ok(changed)
     }
 
+    /// Looks at files that seem to have changed, and at the whole folder only if some of them
+    /// are new or gone. Returns whether anything is different now.
+    pub fn update(&mut self, paths: &[PathBuf]) -> io::Result<bool> {
+        let mut different = false;
+        for path in paths {
+            if path.components().any(|c| hidden(c.as_os_str())) {
+                continue;
+            }
+            let meta = fs::metadata(self.abs(path)).ok();
+            let file = meta.as_ref().is_some_and(fs::Metadata::is_file);
+            let known = self.notes.contains_key(path)
+                || self.files.contains(path)
+                || self.folders.contains(path);
+            let Some(note) = self.notes.get_mut(path).filter(|_| file) else {
+                // Nothing to do for files that came and went, and for others that only changed.
+                if known == meta.is_some() && (file || !known) {
+                    continue;
+                }
+                let before = self.names;
+                return Ok(!self.refresh()?.is_empty() || different || before != self.names);
+            };
+            let modified = meta.and_then(|m| m.modified().ok());
+            // Flint itself has written the others.
+            if modified.is_some() && note.modified == modified {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(self.root.join(path)) else {
+                let before = self.names;
+                return Ok(!self.refresh()?.is_empty() || different || before != self.names);
+            };
+            note.modified = modified;
+            if note.text != text {
+                (note.info, note.text) = (md::analyze(&text), text);
+                different = true;
+            }
+        }
+        Ok(different)
+    }
+
     fn reindex(&mut self) {
         self.index = Names::new(self.notes.keys().chain(&self.files));
         let paths: Vec<_> = self.notes.keys().chain(&self.files).chain(&self.folders).collect();

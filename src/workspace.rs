@@ -113,6 +113,11 @@ impl File {
         self.edited = Some((self.edited.map_or(now, |e| e.0), now));
     }
 
+    /// The file was not there when the folder was read last.
+    pub fn missing(&self) -> bool {
+        self.missing
+    }
+
     fn due(&self) -> bool {
         self.edited.is_some_and(|(a, b)| b.elapsed() >= PAUSE || a.elapsed() >= LONGEST)
     }

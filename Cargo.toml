@@ -8,6 +8,7 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock", "s
 eframe = "0.38"
 egui-phosphor = "0.15"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+notify = "9"
 pulldown-cmark = "0.13"
 regex = "1"
 rfd = "0.18"

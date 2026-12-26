@@ -24,6 +24,7 @@ mod system;
 mod theme;
 mod ui;
 mod vault;
+mod watch;
 mod workspace;
 
 use eframe::egui::ViewportBuilder;

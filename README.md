@@ -62,6 +62,7 @@ Click a link to follow it. Ctrl+click opens it in a new tab.
 
 ## Your files
 
+- Changes by other programs appear at once, so Flint can be used next to Obsidian or a sync client.
 - Saves are atomic. If another program changed the same note, Flint keeps that version as a separate note.
 - Deleted notes move to `.trash` inside the folder and can be put back. Deleting, moving and renaming can be undone.
 - Older versions of notes are kept in `~/.local/state/flint`, as plain Markdown files. Turn this off in the settings if you do not want copies there. Deleting a note for good removes its versions too.

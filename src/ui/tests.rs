@@ -711,6 +711,43 @@ fn mentions_become_links_with_a_click() {
 }
 
 #[test]
+fn changes_by_other_programs_appear_by_themselves() {
+    let files = [("A.md", "one"), ("B.md", "b"), ("d/C.md", "[[B]]")];
+    let (d, mut h) = harness("watch", &files, Look::Live);
+    h.state_mut().open_note(Path::new("B.md"), To::NewTab);
+    h.state_mut().open_note(Path::new("A.md"), To::Reuse);
+    h.state_mut().watching = true;
+    h.run_steps(1);
+    let wait = |h: &mut Ui, what: &str, done: &dyn Fn(&mut Ui) -> bool| {
+        let start = std::time::Instant::now();
+        while !done(h) {
+            assert!(start.elapsed().as_secs() < 10, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            h.run_steps(1);
+        }
+    };
+    fs::write(d.0.join("Notes/A.md"), "two").unwrap();
+    wait(&mut h, "changed text", &|h| text(h) == "two");
+    // Saving a note does not count as a change by another program.
+    typed(&mut h, "x");
+    assert!(h.state_mut().save_all());
+    let revision = h.state().revision;
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    h.run_steps(2);
+    assert_eq!(h.state().revision, revision);
+    fs::create_dir(d.0.join("Notes/new")).unwrap();
+    fs::write(d.0.join("Notes/new/D.md"), "d").unwrap();
+    let knows =
+        |h: &Ui, p: &str| h.state().vault.as_ref().unwrap().notes.contains_key(Path::new(p));
+    wait(&mut h, "note in a new folder", &|h| knows(h, "new/D.md"));
+    fs::write(d.0.join("Notes/new/E.md"), "e").unwrap();
+    wait(&mut h, "second note in it", &|h| knows(h, "new/E.md"));
+    fs::remove_file(d.0.join("Notes/B.md")).unwrap();
+    wait(&mut h, "tab of a deleted note", &|h| h.state().panes[0].tabs.len() == 1);
+    assert!(!knows(&h, "B.md"));
+}
+
+#[test]
 fn the_tree_works_with_the_keyboard() {
     let files = [("A.md", "[[C]]"), ("d/B.md", "b"), ("d/C.md", "c"), ("e.pdf", "")];
     let (d, mut h) = harness("tree", &files, Look::Live);

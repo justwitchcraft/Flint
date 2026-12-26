@@ -527,6 +527,11 @@ impl Images {
     pub fn clear(&mut self) {
         self.0.clear();
     }
+
+    /// Reads a picture again the next time it is shown.
+    pub fn forget(&mut self, path: &Path) {
+        self.0.remove(path);
+    }
 }
 
 pub struct View<'a> {

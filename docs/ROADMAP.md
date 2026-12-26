@@ -35,7 +35,7 @@ Items are checked off in the commit that finishes them.
 - [x] Every session reopens where you left it: tabs, scroll position and cursor
 - [x] Rename by editing the title
 - [x] Undo for moving, renaming and deleting files
-- [ ] Files changed by other programs appear at once
+- [x] Files changed by other programs appear at once
 
 ## 4. Planning
 
