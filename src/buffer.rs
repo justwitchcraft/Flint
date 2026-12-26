@@ -1,5 +1,6 @@
 //! Text with undo and several cursors. Knows nothing about Markdown or drawing.
 
+use std::collections::VecDeque;
 use std::ops::Range;
 use unicode_segmentation::GraphemeCursor;
 
@@ -142,6 +143,8 @@ struct Step {
 const MAX_UNDO: usize = 2000;
 /// A pause longer than this many seconds starts a new undo step.
 const PAUSE: f64 = 1.5;
+/// Edits remembered for [`Buffer::since`].
+const MAX_LOG: usize = 64;
 
 #[derive(Clone, Debug)]
 pub struct Buffer {
@@ -151,6 +154,8 @@ pub struct Buffer {
     undo: Vec<Step>,
     redo: Vec<Step>,
     version: u64,
+    /// Recent edits and the version each of them led to, oldest first.
+    log: VecDeque<(u64, Vec<Change>)>,
 }
 
 impl Default for Buffer {
@@ -161,10 +166,32 @@ impl Default for Buffer {
 
 impl Buffer {
     pub fn new(text: String) -> Self {
-        let mut b =
-            Self { text, lines: Vec::new(), undo: Vec::new(), redo: Vec::new(), version: 1 };
+        let mut b = Self {
+            text,
+            lines: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            version: 1,
+            log: VecDeque::new(),
+        };
         b.index();
         b
+    }
+
+    /// Edits made after `version`, so that positions from back then can be moved along.
+    /// Returns `None` when that was too long ago.
+    pub fn since(&self, version: u64) -> Option<impl Iterator<Item = &[Change]>> {
+        let known = version >= self.version || self.log.front().is_some_and(|l| l.0 <= version + 1);
+        known.then(|| self.log.iter().filter(move |l| l.0 > version).map(|l| l.1.as_slice()))
+    }
+
+    fn remember(&mut self, changes: Vec<Change>) {
+        self.log.push_back((self.version, changes));
+        // Undoing a long step adds many entries at once. Never keep only some of them.
+        while self.log.len() > MAX_LOG {
+            let oldest = self.log[0].0;
+            self.log.retain(|l| l.0 != oldest);
+        }
     }
 
     fn index(&mut self) {
@@ -246,6 +273,7 @@ impl Buffer {
         }
         self.index();
         self.version += 1;
+        self.remember(changes.clone());
         for s in sels.iter_mut() {
             *s = Sel::new(self.floor(s.anchor), self.floor(s.head));
         }
@@ -323,18 +351,20 @@ impl Buffer {
     /// Takes back the last step. Returns false when there is nothing to undo.
     pub fn undo(&mut self, sels: &mut Vec<Sel>) -> bool {
         let Some(step) = self.undo.pop() else { return false };
+        self.version += 1;
         for edit in step.edits.iter().rev() {
             // Positions are from before the edit, so later ones have shifted by now.
             let mut delta = 0isize;
-            let mut spans = Vec::with_capacity(edit.len());
+            let mut back = Vec::with_capacity(edit.len());
             for a in edit {
                 let at = (a.at as isize + delta) as usize;
-                spans.push((at..at + a.inserted.len(), &a.removed));
+                back.push(Change::replace(at..at + a.inserted.len(), a.removed.as_str()));
                 delta += a.inserted.len() as isize - a.removed.len() as isize;
             }
-            for (range, removed) in spans.into_iter().rev() {
-                self.text.replace_range(range, removed);
+            for c in back.iter().rev() {
+                self.text.replace_range(c.range.clone(), &c.text);
             }
+            self.remember(back);
         }
         self.finish(sels, &step.before);
         self.redo.push(step);
@@ -343,10 +373,16 @@ impl Buffer {
 
     pub fn redo(&mut self, sels: &mut Vec<Sel>) -> bool {
         let Some(step) = self.redo.pop() else { return false };
+        self.version += 1;
         for edit in &step.edits {
-            for a in edit.iter().rev() {
-                self.text.replace_range(a.at..a.at + a.removed.len(), &a.inserted);
+            let again = edit
+                .iter()
+                .map(|a| Change::replace(a.at..a.at + a.removed.len(), a.inserted.as_str()));
+            let again: Vec<Change> = again.collect();
+            for c in again.iter().rev() {
+                self.text.replace_range(c.range.clone(), &c.text);
             }
+            self.remember(again);
         }
         self.finish(sels, &step.after);
         self.undo.push(step);
@@ -355,7 +391,6 @@ impl Buffer {
 
     fn finish(&mut self, sels: &mut Vec<Sel>, to: &[Sel]) {
         self.index();
-        self.version += 1;
         *sels = to.to_vec();
         normalize(sels, self.text.len());
     }
@@ -629,5 +664,41 @@ mod tests {
             while b.redo(&mut sels) {}
             assert_eq!(b.text(), end);
         }
+    }
+
+    #[test]
+    fn a_copy_can_follow_every_edit() {
+        let mut rng = Rng(7);
+        let mut b = Buffer::new("one \u{17c}two\nthree\n".into());
+        let mut sels = vec![Sel::at(0)];
+        let (mut copy, mut seen) = (b.text().to_owned(), b.version());
+        for step in 0..3000 {
+            match rng.below(4) {
+                0 => _ = b.undo(&mut sels),
+                1 => _ = b.redo(&mut sels),
+                n => {
+                    let at = b.floor(rng.below(b.len() + 1));
+                    let end = b.floor((at + rng.below(3)).min(b.len()));
+                    let c = Change::replace(at..end.max(at), ["\u{142}", "ab\n"][n - 2]);
+                    let kind = [Kind::Type, Kind::Other, Kind::Follow][rng.below(3)];
+                    b.apply(Edit::new(vec![c]).kind(kind), &mut sels, step as f64 * 0.3);
+                }
+            }
+            if rng.below(3) == 0 {
+                match b.since(seen) {
+                    Some(edits) => {
+                        for edit in edits {
+                            for c in edit.iter().rev() {
+                                copy.replace_range(c.range.clone(), &c.text);
+                            }
+                        }
+                    }
+                    None => copy = b.text().to_owned(),
+                }
+                seen = b.version();
+                assert_eq!(copy, b.text());
+            }
+        }
+        assert!(b.since(0).is_none());
     }
 }
