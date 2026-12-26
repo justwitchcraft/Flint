@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::cmd::Cmd;
 use crate::edit::blocks::Role;
 use crate::edit::{Doc, Look, Place, View};
+use crate::graph::Options;
 use crate::history;
 use crate::moves::follow;
 use crate::search::Sort;
@@ -226,6 +227,7 @@ pub struct Session {
     used: Vec<Cmd>,
     /// Nothing means that the ones made in Obsidian were not looked at yet.
     bookmarks: Option<Vec<Bookmark>>,
+    graph: Options,
 }
 
 /// State of the workspace that the interface does not need to know about.
@@ -718,6 +720,7 @@ impl App {
             trashed: self.trashed.clone(),
             used: self.used.clone(),
             bookmarks: Some(self.bookmarks.clone()),
+            graph: self.graph.options.clone(),
         };
         let written = path
             .parent()
@@ -739,6 +742,7 @@ impl App {
         (self.tree.order, self.tree.notes_only) = (s.order, s.notes_only);
         (self.trashed, self.used) = (s.trashed, s.used);
         self.bookmarks = s.bookmarks.unwrap_or_else(|| self.setup.bookmarks.clone());
+        self.graph.options = s.graph;
         let mut panes = Vec::new();
         for (k, saved) in s.panes.into_iter().enumerate() {
             let mut pane = Pane { share: saved.share.clamp(0.05, 1.0), ..Default::default() };

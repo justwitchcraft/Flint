@@ -1499,6 +1499,121 @@ fn notes_go_to_other_programs() {
     assert!(copied().0.contains("<h1>B</h1>"));
 }
 
+/// Waits until the graph has found its shape.
+fn calm(h: &mut Ui) {
+    let start = std::time::Instant::now();
+    h.run_steps(1);
+    while !h.state().graph.is_still() {
+        assert!(start.elapsed().as_secs() < 20, "still moving");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        h.run_steps(1);
+    }
+    h.run_steps(90);
+}
+
+#[test]
+fn the_graph_leads_to_notes() {
+    let (d, mut h) = harness(
+        "graph",
+        &[
+            ("Home.md", "[[Seeds]] [[Plan]]"),
+            ("Garden/Seeds.md", "[[Home]] peas #idea"),
+            ("Garden/Plan.md", "[[Seeds]] [[Later]]"),
+            ("Work/Desk.md", "[[Plan]]"),
+        ],
+        Look::Live,
+    );
+    let point = |h: &mut Ui, at: Pos2| {
+        h.event(Event::PointerMoved(at));
+        h.run_steps(20);
+    };
+    key(&mut h, CTRL, Key::G);
+    calm(&mut h);
+    // Everything fits on the page without touching the corners.
+    for name in ["Home", "Seeds", "Plan", "Desk", "Later"] {
+        let at = h.state().graph.spot(name);
+        assert!((320.0..880.0).contains(&at.x) && (90.0..720.0).contains(&at.y), "{name} {at:?}");
+    }
+    let at = h.state().graph.spot("Plan");
+    point(&mut h, at);
+    shot(&mut h, "graph-point");
+    click(&mut h, at, PointerButton::Primary, 1);
+    assert_eq!(current(&h), "Garden/Plan.md");
+    // Going back shows it as it was.
+    key(&mut h, Modifiers::ALT, Key::ArrowLeft);
+    h.run_steps(2);
+    assert_eq!(h.state().graph.spot("Plan"), at);
+    // Something can be dragged. What it is linked to comes along, and it does not jump back.
+    let (to, home) = (at + vec2(150.0, 60.0), h.state().graph.spot("Home"));
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(Event::PointerMoved(at));
+    h.event(button(at, true));
+    h.run_steps(1);
+    for _ in 0..80 {
+        h.event(Event::PointerMoved(to));
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!((h.state().graph.spot("Plan") - to).length() < 1.0);
+    assert!(h.state().graph.spot("Home").x > home.x + 10.0);
+    h.event(button(to, false));
+    calm(&mut h);
+    assert!(h.state().graph.spot("Plan").x > at.x + 60.0);
+    // The wheel makes it larger around the pointer.
+    let (far, near) = (h.state().graph.spot("Desk"), h.state().graph.spot("Plan"));
+    point(&mut h, near);
+    h.event(Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Line,
+        delta: vec2(0.0, 3.0),
+        phase: eframe::egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: eframe::egui::MouseWheelSource::Wheel,
+    });
+    h.run_steps(30);
+    let g = &h.state().graph;
+    assert!((g.spot("Plan") - near).length() < 2.0);
+    assert!((g.spot("Desk") - g.spot("Plan")).length() > 1.2 * (far - near).length());
+    // Its menu can limit the graph to what is around a note.
+    h.state_mut().graph.look_at_all();
+    calm(&mut h);
+    let at = h.state().graph.spot("Desk");
+    click(&mut h, at, PointerButton::Secondary, 1);
+    shot(&mut h, "graph-menu");
+    h.get_by_label_contains("Show only what is around it").click();
+    h.run_steps(2);
+    calm(&mut h);
+    let shown = |h: &Ui| h.state().graph.summary();
+    assert_eq!(shown(&h), "4 notes   5 links", "two links away from the desk");
+    h.get_by_label("What to show").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::CheckBox, "Only around the open note").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::CheckBox, "Tags").click();
+    h.run_steps(3);
+    shot(&mut h, "graph-options");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(shown(&h), "4 notes   6 links");
+    // The filter is a search, and Escape takes it away.
+    key(&mut h, CTRL, Key::F);
+    typed(&mut h, "path:Garden");
+    assert_eq!(shown(&h), "2 notes   3 links");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(shown(&h), "4 notes   6 links");
+    // Options are remembered, but not the filter.
+    typed(&mut h, "x");
+    h.state_mut().write_session();
+    let config = h.state().config.clone();
+    drop(h);
+    let h = start(&d.0, config);
+    let options = &h.state().graph.options;
+    assert!(options.tags && options.filter.is_empty());
+}
+
 #[test]
 fn cells_from_a_spreadsheet_become_a_table() {
     let (_d, mut h) = harness("cells", &[("A.md", "")], Look::Live);
@@ -1906,7 +2021,12 @@ fn large_vault_timing() {
     took("rescan", t);
     h.state_mut().run(Cmd::Graph, &ctx);
     step(&mut h, "graph opens");
-    time(&mut h, "graph", &|h| h.run_steps(1));
+    let t = std::time::Instant::now();
+    while !h.state().graph.is_ready() {
+        h.run_steps(1);
+    }
+    took("graph appears", t);
+    time(&mut h, "graph while it moves", &|h| h.run_steps(1));
 }
 
 #[test]

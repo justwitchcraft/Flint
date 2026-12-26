@@ -23,6 +23,8 @@
 - The file tree sorts by name or by date, counts `Note 2` before `Note 10`, and can hide files that are not notes. Names are changed in place, folders open when something is held over them, and a button in each folder adds a note.
 - The tree works with the keyboard: arrow keys, Enter, F2 and Delete. "Go to the file tree" in the command list leads there.
 - Commands to move a note to another folder, which can be typed or chosen, and to duplicate it.
+- The graph is new. Notes have the color of their folder or tag, with a legend that points them out, and names never cover each other: the more you zoom in, the more there are. The filter understands the same as the search, a preview opens under the pointer, and a right click offers more, such as showing only what is around a note. Options moved into a small menu and are remembered.
+- The graph finds its shape in the background, so even thousands of notes open at once and move smoothly. Changes let everything glide to its new place instead of starting over.
 - Notes and pictures that other programs add, change or delete appear at once. Folders are watched instead of being read every two seconds, which also makes large ones smoother.
 - Older versions of every note, with the changes marked line by line and word by word. Any of them can be restored. They are kept on this computer outside of the vault, get fewer as they get older, and can be turned off.
 - A trash that shows what was deleted and when, puts things back where they were, and is the only place that deletes for good.

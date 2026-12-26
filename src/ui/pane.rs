@@ -11,16 +11,15 @@ use crate::cmd::{COMMANDS, Cmd, shortcut_text};
 use crate::date;
 use crate::edit::{Asked, Env, Look};
 use crate::export::For;
-use crate::graph::Kind;
-use crate::render::{Dest, same_heading};
+use crate::render::same_heading;
 use crate::theme::{self, Palette};
 use crate::vault::stem;
 use crate::workspace::{Page, Tab, To};
 use chrono::{Local, NaiveDate};
 use eframe::egui::{
     self, Align, Align2, CornerRadius, CursorIcon, DragAndDrop, FontId, Frame, Key, Label, Layout,
-    Margin, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
-    UiBuilder, pos2, vec2,
+    Margin, Modifiers, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use std::path::{Path, PathBuf};
@@ -29,7 +28,7 @@ use std::sync::Arc;
 /// Space between panes.
 const GAP: f32 = 8.0;
 /// Room below a note for the number of words.
-const FOOT: f32 = 26.0;
+pub(super) const FOOT: f32 = 26.0;
 
 /// What the user wants to do with a tab.
 enum Act {
@@ -155,7 +154,7 @@ impl App {
         match &shown {
             None | Some(Page::Start) => self.start(&mut child),
             Some(Page::Note(path)) => self.note(&mut child, i, page, path),
-            Some(Page::Graph) => self.graph_page(&mut child),
+            Some(Page::Graph) => self.graph_page(&mut child, i),
             Some(Page::Tasks) => self.tasks_page(&mut child, i),
         }
         self.drop_on_page(ui, i, page);
@@ -470,66 +469,6 @@ impl App {
                 });
             });
         });
-    }
-
-    fn graph_page(&mut self, ui: &mut Ui) {
-        let p = self.palette;
-        let area = ui.max_rect();
-        let current = self.recent.first().cloned();
-        if let Some(v) = &self.vault {
-            self.graph.build(v, self.revision, current.as_deref());
-        }
-        let clicked = self.graph.ui(ui, &p, current.as_deref());
-
-        let corner = Rect::from_min_size(area.left_top() + vec2(14.0, 14.0), vec2(200.0, 300.0));
-        ui.scope_builder(UiBuilder::new().max_rect(corner), |ui| {
-            Frame::new()
-                .fill(p.page)
-                .stroke(Stroke::new(1.0, p.line))
-                .corner_radius(10)
-                .inner_margin(12)
-                .show(ui, |ui| {
-                    ui.spacing_mut().slider_width = 90.0;
-                    let o = &mut self.graph.options;
-                    let filter = TextEdit::singleline(&mut o.filter);
-                    ui.add(filter.hint_text("Filter by name").desired_width(170.0));
-                    ui.checkbox(&mut o.tags, "Tags");
-                    ui.checkbox(&mut o.missing, "Missing notes");
-                    ui.checkbox(&mut o.orphans, "Unlinked notes");
-                    let mut local = o.local.is_some();
-                    ui.add_enabled_ui(current.is_some(), |ui| {
-                        ui.checkbox(&mut local, "Only near last note");
-                    });
-                    o.local = local.then(|| o.local.unwrap_or(1));
-                    if let Some(depth) = &mut o.local {
-                        ui.add(egui::Slider::new(depth, 1..=5).text("Depth"));
-                    }
-                    let repel = egui::Slider::new(&mut o.repel, 0.2..=3.0);
-                    ui.add(repel.show_value(false).text("Spread"));
-                    let distance = egui::Slider::new(&mut o.distance, 40.0..=260.0);
-                    ui.add(distance.show_value(false).text("Links"));
-                    ui.label(RichText::new(self.graph.summary()).size(11.5).color(p.faint));
-                });
-        });
-        // Notes open beside the graph if there is a pane for them.
-        let beside = self.focus + 1 < self.panes.len();
-        let new_tab = ui.input(|i| i.modifiers.command);
-        let to = if beside {
-            To::Side
-        } else if new_tab {
-            To::NewTab
-        } else {
-            To::Here
-        };
-        match clicked {
-            Some(Kind::Note(path)) => _ = self.open_note(&path, to),
-            Some(Kind::Missing(name)) => self.follow(&name, None, to),
-            Some(Kind::Tag(tag)) => {
-                let dest = Dest::Tag(tag);
-                self.act(crate::render::Action::Open { dest, new_tab: false }, ui.ctx());
-            }
-            None => {}
-        }
     }
 
     fn note(&mut self, ui: &mut Ui, pane: usize, page: Rect, path: &Path) {

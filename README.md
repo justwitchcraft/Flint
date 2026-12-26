@@ -18,7 +18,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Links:** `[[wikilinks]]` with suggestions, previews under the pointer, embeds, backlinks, and link updates when you rename or move notes, files and folders
 - **Pictures and files:** paste a screenshot, drop a file, or drag a note into the text to link it. A click shows pictures and diagrams in the whole window
 - **Workspace:** notes side by side, tabs you can drag and pin, and everything reopens where you left it
-- **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
+- **Graph:** notes in the colors of their folders or tags, with readable names, previews, a filter that understands searches, and a view of what is around one note. Thousands of notes move smoothly
 - **Finding things:** bookmarks, quick open, search in all notes with operators such as `tag:` and `line:`, find and replace, tags and outline
 - **At home in a vault:** daily notes, templates and attachments use the folders and date formats set in Obsidian
 - **Appearance:** light and dark themes with warm, cool or black pages, any accent color, the fonts you like, adjustable window opacity and blur
@@ -114,7 +114,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/names.rs`, `src/moves.rs` | Where links lead, and changes to files that can be undone |
 | `src/obsidian.rs`, `src/date.rs` | Folders and date formats set in Obsidian |
 | `src/find.rs` | Matching text, loosely or by regular expression |
-| `src/graph.rs` | Graph layout and drawing |
+| `src/graph/` | What is in the graph, how it finds its shape, and drawing it |
 | `src/workspace.rs` | Open notes, tabs, panes and saving |
 | `src/app.rs`, `src/ui/` | Commands and interface |
 

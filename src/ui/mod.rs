@@ -6,6 +6,7 @@ pub mod complete;
 pub mod due;
 pub mod files;
 pub mod find;
+mod graph;
 pub mod history;
 mod menu;
 pub mod month;

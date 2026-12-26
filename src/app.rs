@@ -9,7 +9,7 @@ use crate::edit::blocks::Role;
 use crate::edit::ops::{self, Mark, Note, Turn};
 use crate::edit::{Look, table};
 use crate::export::{self, For};
-use crate::graph::Graph;
+use crate::graph::{Graph, Web};
 use crate::html;
 use crate::images::Images;
 use crate::moves::{Change, Text};
@@ -86,6 +86,8 @@ pub struct App {
     /// Time of the current frame in seconds.
     pub now: f64,
     pub graph: Graph,
+    /// What all notes lead to.
+    pub web: Web,
     pub images: Images,
     pub side: Side,
     pub expanded: HashSet<PathBuf>,
@@ -212,6 +214,7 @@ impl App {
             recent: Vec::new(),
             now: 0.0,
             graph: Graph::default(),
+            web: Web::default(),
             images: Images::default(),
             side: Side::Files,
             expanded: HashSet::new(),
@@ -1066,6 +1069,9 @@ impl App {
             }
             Cmd::Find if self.on_page(&Page::Tasks) => {
                 self.tasks.focus_filter = true;
+            }
+            Cmd::Find if self.on_page(&Page::Graph) => {
+                self.graph.focus_filter = true;
             }
             Cmd::Find | Cmd::Replace => self.open_find(cmd == Cmd::Replace),
             Cmd::FindNext | Cmd::FindPrevious => self.find_next(cmd == Cmd::FindPrevious),

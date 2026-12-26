@@ -555,6 +555,13 @@ impl Query {
         Some((rank, found))
     }
 
+    /// Whether this finds a note.
+    pub fn fits(&self, note: &Note) -> bool {
+        let name = note.name();
+        let finder = Finder { note, name: &name, most: 1, words: false };
+        self.root.as_ref().is_none_or(|r| finder.check(r, None, &mut Matches::default()))
+    }
+
     /// Every match in the text of a note.
     pub fn places(&self, note: &Note) -> Vec<Range<usize>> {
         self.matches(note, false)

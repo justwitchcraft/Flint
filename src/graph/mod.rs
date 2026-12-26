@@ -1,0 +1,560 @@
+//! The graph: notes, tags and names without a note, and the links between them.
+
+mod draw;
+mod forces;
+
+use crate::search::{Query, everywhere};
+use crate::vault::{self, Vault};
+use eframe::egui::{Context, Vec2};
+use forces::{Forces, Mover, Pull, arrange};
+use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+/// Something that has a place in the graph.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    Note(PathBuf),
+    Missing(String),
+    Tag(String),
+}
+
+impl Kind {
+    fn label(&self) -> String {
+        match self {
+            Kind::Note(p) => vault::stem(p),
+            Kind::Missing(s) => vault::name(Path::new(s)),
+            Kind::Tag(t) => format!("#{t}"),
+        }
+    }
+}
+
+/// What all notes lead to. It is found once after every change, because several views need it.
+#[derive(Default)]
+pub struct Web {
+    revision: Option<u64>,
+    /// Notes in the order of their paths, then names without a note, then tags.
+    things: Vec<Kind>,
+    /// How many of these are notes, and where the names without a note end.
+    notes: usize,
+    named: usize,
+    /// From what to what each link leads. No pair is there twice.
+    links: Vec<(u32, u32)>,
+    /// The first tag of each note.
+    tags: Vec<Option<u32>>,
+}
+
+impl Web {
+    pub fn read(&mut self, vault: &Vault, revision: u64) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        enum To {
+            Note(usize),
+            Missing(String),
+        }
+        let index: HashMap<&Path, usize> =
+            vault.notes.keys().map(PathBuf::as_path).zip(0..).collect();
+        let found = everywhere(vault, |n| {
+            let mut to = Vec::new();
+            for l in &n.info.links {
+                match vault.resolve(&l.target, &n.path) {
+                    Some(p) => to.extend(index.get(p.as_path()).map(|i| To::Note(*i))),
+                    None if vault.resolve_file(&l.target, &n.path).is_some() => {}
+                    None => to.push(To::Missing(l.target.clone())),
+                }
+            }
+            let tags: Vec<String> = n.info.tags.iter().map(|t| t.to_lowercase()).collect();
+            Some((to, tags))
+        });
+        self.things = vault.notes.keys().cloned().map(Kind::Note).collect();
+        self.notes = self.things.len();
+        self.links.clear();
+        // The same name in other letters would be the same note.
+        let mut names: HashMap<String, usize> = HashMap::new();
+        for (a, (to, _)) in found.iter().enumerate() {
+            for to in to {
+                let b = match to {
+                    To::Note(b) => *b,
+                    To::Missing(name) => *names.entry(name.to_lowercase()).or_insert_with(|| {
+                        self.things.push(Kind::Missing(name.clone()));
+                        self.things.len() - 1
+                    }),
+                };
+                if a != b {
+                    self.links.push((a as u32, b as u32));
+                }
+            }
+        }
+        self.named = self.things.len();
+        self.tags.clear();
+        let mut index: HashMap<&str, usize> = HashMap::new();
+        for (a, (_, tags)) in found.iter().enumerate() {
+            let mut first = None;
+            for tag in tags {
+                let b = *index.entry(tag).or_insert_with(|| {
+                    self.things.push(Kind::Tag(tag.clone()));
+                    self.things.len() - 1
+                }) as u32;
+                first = first.or(Some(b));
+                self.links.push((a as u32, b));
+            }
+            self.tags.push(first);
+        }
+        self.links.sort_unstable();
+        self.links.dedup();
+        self.revision = Some(revision);
+    }
+
+    fn find(&self, path: &Path) -> Option<usize> {
+        let note = |k: &Kind| if let Kind::Note(p) = k { p.as_path().cmp(path) } else { Less };
+        use std::cmp::Ordering::Less;
+        self.things[..self.notes].binary_search_by(note).ok()
+    }
+}
+
+/// What the colors in the graph tell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Colors {
+    #[default]
+    Folders,
+    Tags,
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// Only shows notes that this search finds. It is not remembered, or notes would be missing
+    /// for no reason the next time.
+    #[serde(skip)]
+    pub filter: String,
+    pub tags: bool,
+    pub missing: bool,
+    /// Shows notes without links.
+    pub orphans: bool,
+    /// Only shows notes within this many links of the open one.
+    pub near: Option<usize>,
+    pub colors: Colors,
+    /// How far things push each other away, and how long links are.
+    pub repel: f32,
+    pub distance: f32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            filter: String::new(),
+            tags: false,
+            missing: true,
+            orphans: true,
+            near: None,
+            colors: Colors::default(),
+            repel: 1.0,
+            distance: 90.0,
+        }
+    }
+}
+
+impl Options {
+    fn pull(&self) -> Pull {
+        Pull { repel: self.repel.clamp(0.1, 10.0), distance: self.distance.clamp(10.0, 500.0) }
+    }
+}
+
+struct Node {
+    kind: Kind,
+    label: String,
+    /// How many links it has here.
+    degree: usize,
+    /// Which color it has, if it belongs to one of the larger groups.
+    group: Option<usize>,
+}
+
+/// Notes that have the same color.
+pub struct Group {
+    pub name: String,
+    pub count: usize,
+}
+
+/// More groups could not be told apart by their color.
+const GROUPS: usize = 8;
+
+/// What a graph was made from.
+#[derive(Clone, PartialEq)]
+struct Key {
+    revision: Option<u64>,
+    options: Options,
+    center: Option<PathBuf>,
+}
+
+/// Where in the graph the window looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Camera {
+    center: Vec2,
+    zoom: f32,
+}
+
+#[derive(Default)]
+pub struct Graph {
+    pub options: Options,
+    nodes: Vec<Node>,
+    links: Vec<(u32, u32)>,
+    /// Nodes in the order of their importance, which decides whose name is shown.
+    order: Vec<u32>,
+    pub groups: Vec<Group>,
+    /// Where the nodes are drawn, and where they are on their way to.
+    pos: Vec<Vec2>,
+    goal: Vec<Vec2>,
+    gliding: bool,
+    /// Where everything was that is not shown at the moment. It comes back to the same place.
+    known: HashMap<Kind, Vec2>,
+    mover: Option<Mover>,
+    built: Option<Key>,
+    /// What is wrong with the filter.
+    pub error: Option<String>,
+    camera: Option<Camera>,
+    /// The user chose what to look at, so the camera does not follow the graph.
+    moved: bool,
+    held: Option<usize>,
+    #[cfg(test)]
+    middle: Vec2,
+    /// The node under the pointer, or the last one that was.
+    lit: Option<usize>,
+    /// How visible the names are.
+    names: Vec<f32>,
+    /// A group that is pointed at in the legend.
+    pub shown_group: Option<usize>,
+    /// A note that was chosen to see what is around it, and the one that was open then.
+    pub around: Option<(PathBuf, Option<PathBuf>)>,
+    /// What the menu is about.
+    pub menu: Option<Kind>,
+    /// The filter should get the focus.
+    pub focus_filter: bool,
+}
+
+impl Graph {
+    /// Finds out what belongs into the graph. Nothing happens if this is still true.
+    pub fn build(&mut self, ctx: &Context, vault: &Vault, web: &Web, center: Option<&Path>) {
+        let center = self.options.near.and(center).map(Path::to_owned);
+        let key = Key { revision: web.revision, options: self.options.clone(), center };
+        if self.built.as_ref() == Some(&key) {
+            return;
+        }
+        let o = &self.options;
+        let count = web.things.len();
+        let mut keep = vec![true; count];
+        keep[web.notes..web.named].fill(o.missing);
+        keep[web.named..].fill(o.tags);
+        self.error = None;
+        if !o.filter.trim().is_empty() {
+            match Query::parse(&o.filter, false) {
+                Ok(query) if !query.is_empty() => {
+                    let fits = everywhere(vault, |n| Some(query.fits(n)));
+                    keep.iter_mut().zip(fits).for_each(|(k, fits)| *k = fits);
+                }
+                Ok(_) => {}
+                Err(e) => self.error = Some(e),
+            }
+        }
+        // Links in both directions are one line.
+        let shown = |(a, b): &&(u32, u32)| keep[*a as usize] && keep[*b as usize];
+        let mut links: Vec<_> =
+            web.links.iter().filter(shown).map(|(a, b)| (*a.min(b), *a.max(b))).collect();
+        links.sort_unstable();
+        links.dedup();
+        if let (Some(depth), Some(center)) = (o.near, key.center.as_ref()) {
+            let mut near = vec![false; count];
+            if let Some(i) = web.find(center).filter(|i| keep[*i]) {
+                near[i] = true;
+            }
+            for _ in 0..depth {
+                let reached = near.clone();
+                for (a, b) in &links {
+                    let (a, b) = (*a as usize, *b as usize);
+                    if reached[a] || reached[b] {
+                        (near[a], near[b]) = (true, true);
+                    }
+                }
+            }
+            keep = near;
+            links.retain(|(a, b)| keep[*a as usize] && keep[*b as usize]);
+        }
+        let mut degree = vec![0; count];
+        for (a, b) in &links {
+            degree[*a as usize] += 1;
+            degree[*b as usize] += 1;
+        }
+        let names = (0..count).filter(|i| {
+            // Names and tags are only there because of the notes.
+            keep[*i] && (degree[*i] > 0 || *i < web.notes && (o.orphans || o.near.is_some()))
+        });
+        let all: Vec<usize> = names.collect();
+        let mut place = vec![u32::MAX; count];
+        all.iter().zip(0u32..).for_each(|(i, k)| place[*i] = k);
+        links.iter_mut().for_each(|(a, b)| (*a, *b) = (place[*a as usize], place[*b as usize]));
+        let options_changed = self.built.as_ref().is_none_or(|b| b.options != key.options);
+        self.built = Some(key);
+        self.color(web, &all);
+        let same = self.nodes.len() == all.len()
+            && self.links == links
+            && self.nodes.iter().zip(&all).all(|(n, i)| n.kind == web.things[*i]);
+        if !same {
+            self.take(web, &all, &degree, links, options_changed, ctx);
+        } else if let Some(mover) = &self.mover {
+            mover.set(self.options.pull());
+        }
+        let groups = self.group_of(web, &all);
+        self.nodes.iter_mut().zip(groups).for_each(|(n, g)| n.group = g);
+    }
+
+    /// Shows other things than before.
+    fn take(
+        &mut self,
+        web: &Web,
+        all: &[usize],
+        degree: &[usize],
+        links: Vec<(u32, u32)>,
+        fresh: bool,
+        ctx: &Context,
+    ) {
+        self.known.extend(self.nodes.drain(..).map(|n| n.kind).zip(self.pos.drain(..)));
+        let known: Vec<_> = all.iter().map(|i| self.known.get(&web.things[*i]).copied()).collect();
+        self.goal.clear();
+        self.nodes = all
+            .iter()
+            .map(|i| {
+                let kind = web.things[*i].clone();
+                Node { label: kind.label(), kind, degree: degree[*i], group: None }
+            })
+            .collect();
+        self.order = (0..all.len() as u32).collect();
+        self.order.sort_by_key(|i| Reverse(self.nodes[*i as usize].degree));
+        let pull = self.options.pull();
+        self.moved &= !fresh;
+        // What was there before begins where it was, so that nobody has to look for it again.
+        let (start, heat) = if known.iter().flatten().count() * 2 > all.len() {
+            let mut start = arrange(all.len(), &links, pull.distance);
+            start.iter_mut().zip(&known).for_each(|(p, k)| *p = k.unwrap_or(*p));
+            for (a, b) in &links {
+                // New things begin next to one that they belong to.
+                for (new, old) in [(*a as usize, *b as usize), (*b as usize, *a as usize)] {
+                    if let (None, Some(at)) = (known[new], known[old]) {
+                        let turn = Vec2::angled(new as f32 * 2.4);
+                        start[new] = at + turn * pull.distance * 0.5;
+                    }
+                }
+            }
+            self.pos.clone_from(&start);
+            (start, if fresh { 0.5 } else { 0.12 })
+        } else {
+            self.moved = false;
+            (arrange(all.len(), &links, pull.distance), 1.0)
+        };
+        self.names = vec![0.0; all.len()];
+        self.links = links.clone();
+        (self.held, self.lit) = (None, None);
+        let ctx = ctx.clone();
+        let forces = Forces::new(start, links, pull, heat);
+        self.mover = Some(Mover::new(forces, move || ctx.request_repaint()));
+    }
+
+    /// The name of the group that each note is in.
+    fn names_of_groups(&self, web: &Web, all: &[usize]) -> Vec<Option<String>> {
+        let folder = |i: &usize| match &web.things[*i] {
+            Kind::Note(p) => p.parent(),
+            _ => None,
+        };
+        // What all notes have in common tells nothing.
+        let shared = match self.options.colors {
+            Colors::Folders => {
+                let mut folders = all.iter().filter_map(folder);
+                let first = folders.next().unwrap_or(Path::new(""));
+                folders.fold(first.components().count(), |n, f| {
+                    let same = first.components().zip(f.components()).take(n);
+                    same.take_while(|(a, b)| a == b).count()
+                })
+            }
+            _ => 0,
+        };
+        let name = |i: &usize| match self.options.colors {
+            Colors::Folders => {
+                let part = folder(i)?.components().nth(shared)?;
+                Some(part.as_os_str().to_string_lossy().into_owned())
+            }
+            Colors::Tags => match &web.things[(*web.tags.get(*i)?)? as usize] {
+                Kind::Tag(t) => t.split('/').next().map(|t| format!("#{t}")),
+                _ => None,
+            },
+            Colors::None => None,
+        };
+        all.iter().map(name).collect()
+    }
+
+    /// Finds the largest groups.
+    fn color(&mut self, web: &Web, all: &[usize]) {
+        let mut count: BTreeMap<String, usize> = BTreeMap::new();
+        for name in self.names_of_groups(web, all).into_iter().flatten() {
+            *count.entry(name).or_default() += 1;
+        }
+        let mut groups: Vec<_> =
+            count.into_iter().map(|(name, count)| Group { name, count }).collect();
+        groups.sort_by_key(|g| Reverse(g.count));
+        groups.truncate(GROUPS);
+        self.groups = groups;
+        self.shown_group = None;
+    }
+
+    fn group_of(&self, web: &Web, all: &[usize]) -> Vec<Option<usize>> {
+        let names = self.names_of_groups(web, all);
+        let find = |n: Option<String>| self.groups.iter().position(|g| Some(&g.name) == n.as_ref());
+        names.into_iter().map(find).collect()
+    }
+
+    /// How many notes and links there are.
+    pub fn summary(&self) -> String {
+        let notes = self.nodes.iter().filter(|n| matches!(n.kind, Kind::Note(_))).count();
+        let some = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        format!("{}   {}", some(notes, "note"), some(self.links.len(), "link"))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Shows everything again.
+    pub fn look_at_all(&mut self) {
+        self.moved = false;
+    }
+
+    /// There is something to see.
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.pos.len() == self.nodes.len()
+    }
+
+    /// Nothing moves any more.
+    #[cfg(test)]
+    pub fn is_still(&self) -> bool {
+        self.is_ready() && !self.gliding && self.mover.as_ref().is_none_or(Mover::is_still)
+    }
+
+    /// Where something is in the window.
+    #[cfg(test)]
+    pub fn spot(&self, label: &str) -> eframe::egui::Pos2 {
+        let i = self.nodes.iter().position(|n| n.label == label).unwrap();
+        let c = self.camera.unwrap();
+        (self.middle + (self.pos[i] - c.center) * c.zoom).to_pos2()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault::tests::vault;
+
+    fn files() -> [(&'static str, &'static str); 6] {
+        [
+            ("Home.md", "[[Seeds]] [[seeds]] [[Plan]] [[p.png]] #start"),
+            ("Garden/Seeds.md", "[[Home]] [[later]] #plants/peas #start"),
+            ("Garden/Plan.md", "[[Seeds]] [[Later]] #plants"),
+            ("Garden/Alone.md", ""),
+            ("Work/Desk.md", "[[Plan]]"),
+            ("p.png", ""),
+        ]
+    }
+
+    /// The names of what is shown, and how many links there are.
+    fn shown(g: &mut Graph, v: &Vault, options: Options, center: &str) -> (Vec<String>, usize) {
+        let mut web = Web::default();
+        web.read(v, 1);
+        g.options = options;
+        g.build(&Context::default(), v, &web, Some(Path::new(center)));
+        let mut labels: Vec<_> = g.nodes.iter().map(|n| n.label.clone()).collect();
+        labels.sort();
+        (labels, g.links.len())
+    }
+
+    #[test]
+    fn options_choose_what_is_shown() {
+        let (_dir, v) = vault("graph-options", &files());
+        let (mut g, usual) = (Graph::default(), Options::default);
+        let mut check = |options: Options, center: &str, want: &str, links: usize| {
+            let (labels, n) = shown(&mut g, &v, options, center);
+            assert_eq!((labels.join(" ").as_str(), n), (want, links));
+        };
+        // Links in both directions are one, and so are names in other letters.
+        check(usual(), "Home.md", "Alone Desk Home Later Plan Seeds", 6);
+        check(Options { missing: false, ..usual() }, "", "Alone Desk Home Plan Seeds", 4);
+        check(Options { orphans: false, ..usual() }, "", "Desk Home Later Plan Seeds", 6);
+        let all = "#plants #plants/peas #start Alone Desk Home Later Plan Seeds";
+        check(Options { tags: true, ..usual() }, "", all, 10);
+        let near = |n| Options { near: Some(n), ..usual() };
+        check(near(1), "Work/Desk.md", "Desk Plan", 1);
+        check(near(2), "Work/Desk.md", "Desk Home Later Plan Seeds", 6);
+        check(near(1), "Garden/Alone.md", "Alone", 0);
+        let filter = |f: &str| Options { filter: f.into(), missing: false, ..usual() };
+        check(filter("path:Garden"), "", "Alone Plan Seeds", 1);
+        check(filter("tag:start"), "", "Home Seeds", 1);
+        check(filter("nowhere"), "", "", 0);
+        assert!(g.error.is_none() && g.is_empty());
+        shown(&mut g, &v, filter("/(/"), "");
+        assert!(g.error.is_some() && !g.is_empty(), "a mistake hides nothing");
+    }
+
+    #[test]
+    fn groups_have_the_names_of_folders_or_tags() {
+        let (_dir, v) = vault("graph-groups", &files());
+        let mut g = Graph::default();
+        let mut groups = |colors| {
+            shown(&mut g, &v, Options { colors, ..Options::default() }, "");
+            let group = |n: &Node| n.group.map_or("-", |i| g.groups[i].name.as_str());
+            let of: Vec<_> = g.nodes.iter().map(|n| format!("{} {}", n.label, group(n))).collect();
+            of.join(", ")
+        };
+        let want = "Alone Garden, Plan Garden, Seeds Garden, Home -, Desk Work, Later -";
+        assert_eq!(groups(Colors::Folders), want);
+        let want = "Alone -, Plan #plants, Seeds #plants, Home #start, Desk -, Later -";
+        assert_eq!(groups(Colors::Tags), want);
+        assert!(!groups(Colors::None).contains(['G', '#']));
+        // A folder that all notes are in says nothing about them.
+        let (_dir, v) = vault("graph-one", &[("N/A/a.md", ""), ("N/A/b.md", ""), ("N/B/c.md", "")]);
+        shown(&mut g, &v, Options::default(), "");
+        let names: Vec<_> = g.groups.iter().map(|g| (g.name.as_str(), g.count)).collect();
+        assert_eq!(names, [("A", 2), ("B", 1)]);
+    }
+
+    #[test]
+    fn a_change_leaves_everything_else_in_its_place() {
+        let (_dir, mut v) = vault("graph-change", &files());
+        let mut web = Web::default();
+        let mut g = Graph::default();
+        let ctx = Context::default();
+        let mut build = |g: &mut Graph, v: &Vault, revision| {
+            web.read(v, revision);
+            g.build(&ctx, v, &web, None);
+            while !g.is_still() {
+                g.mover.as_ref().unwrap().read(&mut g.goal);
+                g.pos.clone_from(&g.goal);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        build(&mut g, &v, 1);
+        let places = |g: &Graph| -> HashMap<String, Vec2> {
+            g.nodes.iter().map(|n| n.label.clone()).zip(g.pos.iter().copied()).collect()
+        };
+        let before = places(&g);
+        // Other words are no reason to move, and neither is a second link to the same note.
+        v.save(Path::new("Home.md"), "[[Seeds]] more [[Plan]] #start").unwrap();
+        build(&mut g, &v, 2);
+        assert_eq!(places(&g), before);
+        v.save(Path::new("New.md"), "[[Desk]]").unwrap();
+        build(&mut g, &v, 3);
+        let now = places(&g);
+        assert_eq!(now.len(), before.len() + 1);
+        assert!((now["New"] - now["Desk"]).length() < 200.0);
+        let far = before.iter().map(|(n, p)| (now[n] - *p).length()).fold(0.0, f32::max);
+        assert!(far < 100.0, "{far}");
+    }
+}

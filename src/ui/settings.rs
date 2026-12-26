@@ -99,7 +99,7 @@ fn setting(ui: &mut Ui, p: &Palette, name: &str, about: &str, control: impl FnOn
 }
 
 /// Something that is either on or off.
-fn switch(ui: &mut Ui, p: &Palette, on: &mut bool, name: &str) -> Response {
+pub(super) fn switch(ui: &mut Ui, p: &Palette, on: &mut bool, name: &str) -> Response {
     let (rect, mut r) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
     if r.clicked() {
         *on = !*on;
@@ -126,7 +126,7 @@ fn switch(ui: &mut Ui, p: &Palette, on: &mut bool, name: &str) -> Response {
 }
 
 /// One of a few choices.
-fn choice<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, all: &[(T, &str)]) -> bool {
+pub(super) fn choice<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, all: &[(T, &str)]) -> bool {
     let before = *value;
     // The controls are laid out from the right.
     for (one, name) in all.iter().rev() {

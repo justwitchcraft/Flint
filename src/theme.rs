@@ -97,6 +97,32 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     a.max(b) / a.min(b)
 }
 
+/// A color by how light, how strong and of which hue it looks to people.
+/// See <https://bottosson.github.io/posts/oklab/>.
+fn oklch(light: f32, strong: f32, hue: f32) -> Color32 {
+    let (b, a) = hue.to_radians().sin_cos();
+    let (a, b) = (a * strong, b * strong);
+    let l = (light + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (light - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (light - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let r = 4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s;
+    let g = -1.268_438 * l + 2.609_757_4 * m - 0.341_319_4 * s;
+    let b = -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s;
+    egui::Rgba::from_rgb(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)).into()
+}
+
+/// The hue of a color in degrees, in the same circle as in `oklch`.
+fn hue(c: Color32) -> f32 {
+    let c = egui::Rgba::from(c);
+    let (r, g, b) = (c.r(), c.g(), c.b());
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    let a = 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s;
+    let b = 0.025_904_038 * l + 0.782_771_77 * m - 0.808_675_77 * s;
+    b.atan2(a).to_degrees().rem_euclid(360.0)
+}
+
 impl Palette {
     pub fn new(dark: bool, accent: [u8; 3], opacity: f32, tone: Tone) -> Self {
         let raw = Color32::from_rgb(accent[0], accent[1], accent[2]);
@@ -169,6 +195,18 @@ impl Palette {
     /// Page background. It is painted over the window background, so it needs less paint.
     pub fn page_fill(&self) -> Color32 {
         self.page.gamma_multiply(self.opacity * self.opacity)
+    }
+
+    /// Colors for groups, which are easy to tell apart and none of them louder than the others.
+    /// The one of the accent is left out, because that stands for what is open.
+    pub fn group(&self, i: usize) -> Color32 {
+        const HUES: [f32; 10] =
+            [250.0, 150.0, 65.0, 350.0, 195.0, 105.0, 25.0, 310.0, 225.0, 280.0];
+        let accent = hue(self.accent);
+        let apart = |h: &&f32| ((*h - accent + 540.0) % 360.0 - 180.0).abs() > 24.0;
+        let hues: Vec<f32> = HUES.iter().filter(apart).copied().collect();
+        let (light, strong) = if self.dark { (0.74, 0.095) } else { (0.6, 0.115) };
+        oklch(light, strong, hues[i % hues.len()])
     }
 
     pub fn callout(&self, kind: &str) -> Color32 {
