@@ -135,6 +135,14 @@ const CTRL_ALT: Modifiers = Modifiers { alt: true, ..Modifiers::COMMAND };
 const ALT: Modifiers = Modifiers::ALT;
 const ALT_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::ALT };
 
+/// On a Mac, Option and a letter write another letter, such as `ć`, and some keys with Cmd belong to
+/// the system. These commands have other shortcuts there.
+const MAC: bool = cfg!(all(target_os = "macos", not(test)));
+
+const fn on(mac: (Modifiers, Key), other: (Modifiers, Key)) -> Shortcut {
+    Some(if MAC { mac } else { other })
+}
+
 pub type Shortcut = Option<(Modifiers, Key)>;
 
 /// Every command with its label and the shortcut it has at first.
@@ -151,14 +159,14 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Palette, "Show all commands", Some((CTRL, Key::P))),
     (Cmd::Files, "Go to the file tree", None),
     (Cmd::Find, "Find in note", Some((CTRL, Key::F))),
-    (Cmd::Replace, "Find and replace in note", Some((CTRL, Key::H))),
+    (Cmd::Replace, "Find and replace in note", on((CTRL_ALT, Key::F), (CTRL, Key::H))),
     (Cmd::FindNext, "Next match", Some((Modifiers::NONE, Key::F3))),
     (Cmd::FindPrevious, "Previous match", Some((Modifiers::SHIFT, Key::F3))),
     (Cmd::Graph, "Open graph", Some((CTRL, Key::G))),
     (Cmd::Read, "Switch between reading and writing", Some((CTRL, Key::E))),
     (Cmd::Source, "Show or hide Markdown source", Some((CTRL_SHIFT, Key::E))),
-    (Cmd::Back, "Go back", Some((ALT, Key::ArrowLeft))),
-    (Cmd::Forward, "Go forward", Some((ALT, Key::ArrowRight))),
+    (Cmd::Back, "Go back", on((CTRL, Key::OpenBracket), (ALT, Key::ArrowLeft))),
+    (Cmd::Forward, "Go forward", on((CTRL, Key::CloseBracket), (ALT, Key::ArrowRight))),
     (Cmd::Export, "Export as a web page", None),
     (Cmd::Print, "Print or save as PDF", None),
     (Cmd::NewTab, "New tab", Some((CTRL, Key::T))),
@@ -195,7 +203,7 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Heading(5), "Heading 5", Some((CTRL, Key::Num5))),
     (Cmd::Heading(6), "Heading 6", Some((CTRL, Key::Num6))),
     (Cmd::Task, "Create or check task", Some((CTRL, Key::L))),
-    (Cmd::Due, "Set the date a task is due", Some((ALT, Key::D))),
+    (Cmd::Due, "Set the date a task is due", on((CTRL, Key::J), (ALT, Key::D))),
     (Cmd::Repeat, "Set how often a task comes back", None),
     (Cmd::Bullets, "Bulleted list", Some((CTRL_SHIFT, Key::Num8))),
     (Cmd::Numbers, "Numbered list", Some((CTRL_SHIFT, Key::Num7))),
@@ -204,11 +212,11 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Callout, "Insert callout", None),
     (Cmd::Table, "Insert table", None),
     (Cmd::Divider, "Insert divider", None),
-    (Cmd::Template, "Insert template", Some((ALT, Key::T))),
+    (Cmd::Template, "Insert template", on((CTRL_ALT, Key::T), (ALT, Key::T))),
     (Cmd::Property, "Add a property", Some((CTRL, Key::Semicolon))),
     (Cmd::Attach, "Insert picture or file", None),
     (Cmd::Spelling, "Correct the next misspelled word", Some((Modifiers::NONE, Key::F7))),
-    (Cmd::CopyFormatted, "Copy with formatting", Some((ALT, Key::C))),
+    (Cmd::CopyFormatted, "Copy with formatting", on((CTRL_ALT, Key::C), (ALT, Key::C))),
     (Cmd::PastePlain, "Paste without formatting", Some((CTRL_SHIFT, Key::V))),
     (Cmd::MoveUp, "Move lines up", Some((ALT, Key::ArrowUp))),
     (Cmd::MoveDown, "Move lines down", Some((ALT, Key::ArrowDown))),
@@ -313,8 +321,20 @@ pub fn usual_keys(cmd: Cmd) -> Shortcut {
     COMMANDS.iter().find(|c| c.0 == cmd).and_then(|c| c.2)
 }
 
+/// What is held to go to a tab by its number.
+pub const TAB: Modifiers = if MAC { CTRL_ALT } else { ALT };
+
 pub fn shortcut_text(cmd: Cmd) -> String {
-    keys(cmd).map_or(String::new(), |k| parts(k).join("+"))
+    keys(cmd).map_or(String::new(), |k| shown(&parts(k).join("+")))
+}
+
+/// Names keys as they are named on the keyboard. The settings call them the same everywhere.
+pub fn shown(keys: &str) -> String {
+    if MAC { mac(keys) } else { keys.to_owned() }
+}
+
+fn mac(keys: &str) -> String {
+    keys.replace("Ctrl", "Cmd").replace("Alt", "Option")
 }
 
 /// Symbols are easier to recognize than their names.
@@ -383,7 +403,11 @@ pub fn pressed(e: &Event) -> Option<Result<(Modifiers, Key), &'static str>> {
         Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End
     ) || matches!(key, Key::Backspace | Key::Delete | Key::Enter | Key::Space);
     Some(if !ctrl && !m.alt && !function {
-        Err("Keys that write need Ctrl or Alt")
+        Err(if MAC {
+            "Keys that write need Cmd or Option"
+        } else {
+            "Keys that write need Ctrl or Alt"
+        })
     } else if ctrl && !m.alt && (moves || matches!(key, Key::Z | Key::Y | Key::A)) {
         Err("These keys are needed for writing")
     } else if key == Key::Escape {
@@ -415,6 +439,10 @@ pub fn take(input: &mut egui::InputState, m: Modifiers, k: Key) -> Option<bool> 
         }
         !same
     });
+    if MAC && m.alt && found.is_some() {
+        // The letter that these keys write is not wanted.
+        input.events.retain(|e| !matches!(e, Event::Text(_)));
+    }
     found
 }
 
@@ -434,6 +462,12 @@ mod tests {
         assert_eq!(parse("Ctrl+Nothing"), None);
         let ids: std::collections::HashSet<_> = COMMANDS.iter().map(|c| c.0.id()).collect();
         assert_eq!(ids.len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn keys_have_the_names_that_are_on_them() {
+        assert_eq!(mac("Ctrl+Alt+F"), "Cmd+Option+F");
+        assert_eq!(shown("Ctrl+Alt+F"), "Ctrl+Alt+F");
     }
 
     #[test]

@@ -305,7 +305,7 @@ impl App {
         }
         self.save(path);
         self.overlay = None;
-        self.say("Restored. Ctrl+Z brings back the text from before");
+        self.say(crate::cmd::shown("Restored. Ctrl+Z brings back the text from before"));
     }
 
     /// Moves something from the trash to where it was, or else to the top of the vault.

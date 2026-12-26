@@ -61,6 +61,37 @@ pub(super) struct Found {
     pub rect: Rect,
 }
 
+/// Keys that move and delete are other ones on a Mac: Option goes by words, and Cmd to the end of
+/// the line or note. This says which ones they are elsewhere.
+fn from_mac(key: Key, m: Modifiers) -> (Key, Modifiers) {
+    let shift = Modifiers { shift: m.shift, ..Modifiers::NONE };
+    let ctrl = Modifiers { shift: m.shift, ..Modifiers::COMMAND };
+    match (key, m.command, m.alt) {
+        (Key::ArrowLeft | Key::ArrowRight | Key::Backspace | Key::Delete, false, true) => (
+            key,
+            Modifiers { shift: m.shift && !matches!(key, Key::Backspace | Key::Delete), ..ctrl },
+        ),
+        (Key::ArrowLeft, true, false) => (Key::Home, shift),
+        (Key::ArrowRight, true, false) => (Key::End, shift),
+        (Key::ArrowUp, true, false) => (Key::Home, ctrl),
+        (Key::ArrowDown, true, false) => (Key::End, ctrl),
+        (Key::Backspace | Key::Delete, true, false) => (key, Modifiers { shift: true, ..ctrl }),
+        _ => (key, m),
+    }
+}
+
+#[test]
+fn keys_of_a_mac_do_what_they_do_there() {
+    let (cmd, alt, none) = (Modifiers::COMMAND, Modifiers::ALT, Modifiers::NONE);
+    assert_eq!(from_mac(Key::ArrowLeft, alt), (Key::ArrowLeft, cmd));
+    assert_eq!(from_mac(Key::ArrowLeft, alt | Modifiers::SHIFT).1, cmd | Modifiers::SHIFT);
+    assert_eq!(from_mac(Key::ArrowRight, cmd), (Key::End, none));
+    assert_eq!(from_mac(Key::ArrowUp, cmd), (Key::Home, cmd));
+    assert_eq!(from_mac(Key::Backspace, alt), (Key::Backspace, cmd));
+    assert_eq!(from_mac(Key::Backspace, cmd), (Key::Backspace, cmd | Modifiers::SHIFT));
+    assert_eq!(from_mac(Key::ArrowUp, cmd | alt), (Key::ArrowUp, cmd | alt));
+}
+
 impl View {
     // Mouse
 
@@ -414,6 +445,8 @@ impl View {
     }
 
     fn key(&mut self, cx: &mut Cx, key: Key, m: Modifiers, read: bool, out: &mut Output) {
+        let mac = cfg!(all(target_os = "macos", not(test)));
+        let (key, m) = if mac { from_mac(key, m) } else { (key, m) };
         let (shift, ctrl) = (m.shift, m.command);
         let now = cx.now;
         let grid = cx.env.look == Look::Live && self.sels.len() == 1;

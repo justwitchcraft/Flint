@@ -522,7 +522,7 @@ impl App {
         .enumerate()
         {
             let space = if i == 0 { 0.0 } else { 16.0 };
-            line.append(key, space, theme::text(11.5, 550.0, false, p.muted));
+            line.append(&crate::cmd::shown(key), space, theme::text(11.5, 550.0, false, p.muted));
             line.append(what, 5.0, theme::text(11.5, 400.0, false, p.faint));
         }
         ui.add_space(8.0);

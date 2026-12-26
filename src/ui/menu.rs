@@ -1,7 +1,7 @@
 //! What a right click in a note offers, and the bar above selected text.
 
 use crate::app::App;
-use crate::cmd::{Cmd, shortcut_text};
+use crate::cmd::{Cmd, shortcut_text, shown};
 use crate::edit::ops::{self, Mark};
 use crate::edit::picture;
 use crate::edit::table::{self, Shape};
@@ -113,7 +113,7 @@ impl App {
         {
             self.typo_menu(ui, at, &word);
         }
-        if !read && entry(ui, icon::SCISSORS, "Cut", "Ctrl+X").clicked() {
+        if !read && entry(ui, icon::SCISSORS, "Cut", &shown("Ctrl+X")).clicked() {
             let now = self.now;
             if let Some((tab, file)) = self.front() {
                 let text = tab.view.take(&mut file.doc, now);
@@ -122,7 +122,7 @@ impl App {
             }
             self.focus_editor = true;
         }
-        if entry(ui, icon::COPY, "Copy", "Ctrl+C").clicked()
+        if entry(ui, icon::COPY, "Copy", &shown("Ctrl+C")).clicked()
             && let Some((_, file)) = self.front()
         {
             ui.copy_text(ops::copy(&file.doc.note(), &sels).0);
@@ -135,7 +135,7 @@ impl App {
             }
             return;
         }
-        if entry(ui, icon::CLIPBOARD, "Paste", "Ctrl+V").clicked() {
+        if entry(ui, icon::CLIPBOARD, "Paste", &shown("Ctrl+V")).clicked() {
             self.focus_editor = true;
             ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
         }

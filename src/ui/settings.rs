@@ -160,7 +160,7 @@ fn slider(ui: &mut Ui, slider: Slider<'_>) {
 }
 
 /// Draws keys one after another and ends at `right`. Returns where they begin.
-fn caps(ui: &Ui, p: &Palette, keys: &[&str], right: f32, y: f32, color: Color32) -> f32 {
+fn caps(ui: &Ui, p: &Palette, keys: &[String], right: f32, y: f32, color: Color32) -> f32 {
     let mut x = right;
     for key in keys.iter().rev() {
         let text = ui.fonts_mut(|f| f.layout_job(job(key, 11.5, 550.0, color)));
@@ -509,7 +509,7 @@ impl App {
     fn writing_part(&mut self, ui: &mut Ui) {
         let p = self.palette;
         let c = &mut self.config;
-        let about = "Ctrl+E switches between reading and writing in any tab";
+        let about = &cmd::shown("Ctrl+E switches between reading and writing in any tab");
         setting(ui, &p, "Open notes for", about, |ui| {
             choice(ui, &mut c.look, &[(Look::Live, "Writing"), (Look::Read, "Reading")]);
         });
@@ -699,7 +699,7 @@ impl App {
             // Shows that this was changed, and changes it back.
             let at = Rect::from_center_size(pos2(right - 9.0, y), vec2(20.0, 20.0));
             let tip = match usual {
-                Some(k) => format!("Back to {}", cmd::parts(k).join("+")),
+                Some(k) => format!("Back to {}", cmd::shown(&cmd::parts(k).join("+"))),
                 None => "Without keys, as usual".to_owned(),
             };
             let back = ui.interact(at, r.id.with("back"), Sense::click()).on_hover_text(tip);
@@ -723,7 +723,14 @@ impl App {
                 );
             }
             Some(keys) => {
-                caps(ui, &p, &cmd::parts(keys), right, y, color);
+                caps(
+                    ui,
+                    &p,
+                    &cmd::parts(keys).into_iter().map(cmd::shown).collect::<Vec<_>>(),
+                    right,
+                    y,
+                    color,
+                );
             }
             None if r.hovered() => {
                 let text = ui.fonts_mut(|f| f.layout_job(job("Add keys", 12.5, 420.0, p.faint)));

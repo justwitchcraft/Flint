@@ -48,7 +48,7 @@ use crate::vault::{Vault, is_note, name, stem};
 use crate::watch::Watch;
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton, ViewportCommand};
+use eframe::egui::{self, Event, Key, PointerButton, ViewportCommand};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -1162,7 +1162,7 @@ impl App {
             .enumerate()
         {
             let n = self.panes[self.focus].tabs.len();
-            if ctx.input_mut(|x| take(x, Modifiers::ALT, key)).is_some() && i < n {
+            if ctx.input_mut(|x| take(x, cmd::TAB, key)).is_some() && i < n {
                 self.panes[self.focus].active = i;
                 self.focus_editor = true;
             }

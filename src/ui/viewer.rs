@@ -254,7 +254,11 @@ impl App {
                 }
             }
             let asked = ui.input(|i| i.events.contains(&Event::Copy));
-            if self.icon_button(ui, icon::COPY, "Copy picture (Ctrl+C)", false).clicked() || asked {
+            if self
+                .icon_button(ui, icon::COPY, &crate::cmd::shown("Copy picture (Ctrl+C)"), false)
+                .clicked()
+                || asked
+            {
                 self.copy_picture(&ctx, &sight);
             }
         });

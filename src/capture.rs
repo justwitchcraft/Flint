@@ -92,7 +92,7 @@ impl Capture {
                         Some(day) => format!("a task for {}", date::short(day, today)),
                         None => "a task".to_owned(),
                     };
-                    hint("Ctrl+Enter", &when);
+                    hint(&crate::cmd::shown("Ctrl+Enter"), &when);
                     hint("Shift+Enter", "a new line");
                 });
             });

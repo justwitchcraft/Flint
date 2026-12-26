@@ -467,7 +467,10 @@ impl App {
                             self.quote_page(ctx);
                         }
                     }
-                    if self.icon_button(ui, icon::COPY, "Copy (Ctrl+C)", false).clicked() {
+                    if self
+                        .icon_button(ui, icon::COPY, &crate::cmd::shown("Copy (Ctrl+C)"), false)
+                        .clicked()
+                    {
                         self.copy_from_page(ctx, self.focus);
                     }
                     let tip = "Copy link to this page";
@@ -799,7 +802,7 @@ impl App {
 
     fn page_menu(&mut self, ui: &mut Ui, pane: usize, path: &Path, n: usize) {
         if self.panes[pane].tab().is_some_and(|t| t.reader.chosen.is_some()) {
-            if entry(ui, icon::COPY, "Copy", "Ctrl+C").clicked() {
+            if entry(ui, icon::COPY, "Copy", &crate::cmd::shown("Ctrl+C")).clicked() {
                 self.copy_from_page(ui.ctx(), pane);
             }
             let note = self.quote_to().map(|n| format!("Quote in {}", stem(&n.1)));
