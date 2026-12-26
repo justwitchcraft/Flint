@@ -52,6 +52,8 @@ pub(super) struct Found {
     pub dest: Dest,
     /// Its symbols are shown, so clicks are for editing.
     open: bool,
+    /// The address itself is what one can read there.
+    plain: bool,
     pub rect: Rect,
 }
 
@@ -70,7 +72,9 @@ impl View {
             for r in spans(&cx.galley(&f.job), range, true) {
                 let r = r.translate(f.pos + vec2(0.0, top));
                 if r.contains(at.to_pos2()) {
-                    return Some(Found { dest: l.dest.clone(), open: l.open, rect: r });
+                    let plain =
+                        matches!(&l.dest, Dest::Url(u) if u.ends_with(&text[l.range.clone()]));
+                    return Some(Found { dest: l.dest.clone(), open: l.open, plain, rect: r });
                 }
             }
         }
@@ -123,7 +127,9 @@ impl View {
             let dragging = self.press.as_ref().is_some_and(|p| p.dragged);
             if let Some(l) = follows.filter(|_| !dragging) {
                 ui.set_cursor_icon(CursorIcon::PointingHand);
-                out.hover = Some((l.dest, l.rect.translate(origin.to_vec2())));
+                if !l.plain {
+                    out.hover = Some((l.dest, l.rect.translate(origin.to_vec2())));
+                }
             } else if at.y >= 0.0 {
                 ui.set_cursor_icon(CursorIcon::Text);
             }
@@ -442,6 +448,10 @@ impl View {
             }
             _ => return,
         };
+        if read && !shift && self.flat {
+            out.go = Some(go);
+            return;
+        }
         if read && !shift {
             return self.scroll(cx, go);
         }
@@ -468,7 +478,7 @@ impl View {
     }
 
     /// Scrolling with the keyboard, for reading.
-    fn scroll(&mut self, cx: &mut Cx, go: Go) {
+    pub(super) fn scroll(&mut self, cx: &mut Cx, go: Go) {
         let page = cx.room - 70.0;
         match go {
             Go::Up => self.mark.y += 60.0,

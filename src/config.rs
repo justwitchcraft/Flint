@@ -23,6 +23,8 @@ pub struct Config {
     pub look: Look,
     /// Shows buttons above text that was selected with the mouse.
     pub format_bar: bool,
+    /// Shows what a link leads to when the pointer rests on it.
+    pub previews: bool,
     /// Keeps older versions of notes, outside of the vault.
     pub history: bool,
     pub left: bool,
@@ -53,6 +55,7 @@ impl Default for Config {
             line_width: 740.0,
             look: Look::Live,
             format_bar: true,
+            previews: true,
             history: true,
             left: true,
             right: true,

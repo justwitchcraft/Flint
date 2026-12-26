@@ -1,6 +1,6 @@
 //! A vault is a plain folder. This module indexes it and performs all file operations.
 
-use crate::md::{self, Analysis};
+use crate::md::{self, Analysis, Dest};
 use crate::names::Names;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -189,6 +189,19 @@ impl Vault {
     /// The file that a link leads to, such as a picture.
     pub fn resolve_file(&self, target: &str, from: &Path) -> Option<PathBuf> {
         self.index.find(target, from).filter(|p| !self.notes.contains_key(*p)).cloned()
+    }
+
+    /// The same destination, written so that it does not matter which note the link is in.
+    pub fn rooted(&self, dest: Dest, from: &Path) -> Dest {
+        let Dest::Note { target, heading } = dest else { return dest };
+        let found = self.resolve(&target, from).or_else(|| self.resolve_file(&target, from));
+        let target = match found {
+            Some(path) => format!("/{}", path.to_string_lossy()),
+            None if target.contains('/') => target,
+            // This is where a new note would go.
+            None => format!("/{}", from.with_file_name(target).to_string_lossy()),
+        };
+        Dest::Note { target, heading }
     }
 
     /// The shortest link that leads to a note from anywhere.

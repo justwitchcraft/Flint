@@ -55,7 +55,8 @@ impl Names {
     }
 
     /// The note or file that a link in the note `from` leads to. A whole path wins, then what is
-    /// in the same folder, then what is nearest to the top of the vault.
+    /// in the same folder, then what is nearest to the top of the vault. With a slash at the
+    /// start, the path begins at the top of the vault.
     pub fn find(&self, target: &str, from: &Path) -> Option<&PathBuf> {
         let target = target.replace('\\', "/");
         let here = from.parent().unwrap_or(Path::new(""));
@@ -75,7 +76,7 @@ impl Names {
             if !same && !beside && (alone || !path.ends_with(&tail)) {
                 return None;
             }
-            let whole = same && want.contains('/');
+            let whole = same && (want.contains('/') || target.starts_with('/'));
             Some((!whole, !beside, !is_note(p), p.components().count(), (*p).clone()))
         };
         candidates.iter().filter(|p| rank(p).is_some()).min_by_key(rank)

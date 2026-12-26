@@ -1,5 +1,6 @@
 //! Panes next to each other, each with its tabs and the page of the active one.
 
+use super::card::Over;
 use super::files::{REFUSED, clean_name};
 use super::{BAR, Drag, job, menu::entry};
 use crate::app::{App, COMMANDS, Cmd, shortcut_text};
@@ -534,6 +535,7 @@ impl App {
             note: path,
             look: tab.look,
             revision: vault.names,
+            depth: 0,
         };
         // A first heading that says the same as the title makes the title superfluous.
         let twice = file.doc.title().is_some_and(|t| same_heading(&t, &stem(path)));
@@ -613,6 +615,10 @@ impl App {
             self.focus = pane;
             self.attach_image(image);
         }
+        if let Some((dest, rect)) = out.hover {
+            self.cards.over(Over { dest, rect, from: path.to_owned(), pane });
+        }
+        self.change_inside(out.texts);
         for a in out.actions {
             self.focus = pane;
             self.act(a, ui.ctx());

@@ -1,5 +1,6 @@
 //! Window layout: side panels, panes and whatever floats above them.
 
+pub mod card;
 pub mod complete;
 pub mod files;
 pub mod find;
@@ -77,7 +78,7 @@ fn many(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-fn job(text: &str, size: f32, weight: f32, color: egui::Color32) -> egui::text::LayoutJob {
+pub fn job(text: &str, size: f32, weight: f32, color: egui::Color32) -> egui::text::LayoutJob {
     let mut j = egui::text::LayoutJob::default();
     let mut f = theme::text(size, weight, false, color);
     f.line_height = None;
@@ -118,6 +119,7 @@ impl App {
                 .show(ui, |ui| self.right(ui));
         }
         CentralPanel::default().frame(Frame::new().fill(base)).show(ui, |ui| self.panes(ui));
+        self.card(&ctx);
         self.overlays(&ctx);
         self.toast(&ctx);
     }

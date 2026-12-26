@@ -16,7 +16,8 @@ tags: [obsidian, flint, reference]
 | Editing tables cell by cell | Yes | Yes |
 | Notes side by side | Rows and columns | Up to four columns |
 | Typeset math and diagrams | Yes | Shown as source |
-| Embedding a single paragraph (`#^id`) | Yes | Shows the whole note |
+| Embedding a section or a single paragraph (`#^id`) | Yes | Yes, with tasks that can be ticked |
+| Preview of a link under the pointer | Yes | Yes |
 | Search operators | Many | Nearly all of them |
 | Older versions of a note | Snapshots, kept for a week by default | Kept longer, with the changes marked |
 | Replace in all notes | With a plugin | Yes, with a preview and undo |

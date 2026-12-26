@@ -25,7 +25,7 @@ Items are checked off in the commit that finishes them.
 - [x] Search with `tag:`, `path:`, quotes and `-`, ignoring accents, with highlighted matches
 - [x] Replace across all notes, with a preview
 - [x] One box to jump to notes, headings and commands, recent notes first
-- [ ] Previews when hovering over a link
+- [x] Previews when hovering over a link
 - [x] Unlinked mentions with a button that links them
 
 ## 3. Workspace

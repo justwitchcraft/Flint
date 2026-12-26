@@ -1,8 +1,8 @@
 //! Colors for code blocks, one line at a time. Small on purpose: it knows words, strings,
 //! numbers and comments, not grammars.
 
-use crate::theme::{self, Palette};
-use eframe::egui::{Color32, text::LayoutJob};
+use crate::theme::Palette;
+use eframe::egui::Color32;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -344,21 +344,6 @@ pub fn follow(line: &str, lang: &str, carry: &mut Carry) {
     }
 }
 
-/// Styles a whole block of code.
-pub fn job(text: &str, lang: &str, size: f32, p: &Palette) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let mut carry = None;
-    for (n, line) in text.split('\n').enumerate() {
-        if n > 0 {
-            job.append("\n", 0.0, theme::mono(size, p.text));
-        }
-        for (r, t) in tokens(line, lang, &mut carry) {
-            job.append(&line[r], 0.0, theme::mono(size, t.color(p)));
-        }
-    }
-    job
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,12 +390,16 @@ mod tests {
 
     #[test]
     fn every_byte_is_kept_in_order() {
-        let p = Palette::new(true, [176, 136, 249], 1.0);
         let text =
             "fn \u{17c}\u{f3}\u{142}w() { '\n \"\u{105}\n/* x\n\n*/ `y` #[z] @a !b \\c <d/> 1.5e3";
         for l in LANGS {
             let lang = l.names.split_whitespace().next().unwrap();
-            assert_eq!(job(text, lang, 14.0, &p).text, text);
+            let mut carry = None;
+            for line in text.split('\n') {
+                let all: String =
+                    tokens(line, lang, &mut carry).into_iter().map(|t| &line[t.0]).collect();
+                assert_eq!(all, line, "{lang}");
+            }
         }
     }
 }

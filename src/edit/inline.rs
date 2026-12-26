@@ -59,6 +59,9 @@ impl Elem {
             Kind::Link(d) | Kind::Image { dest: d, .. } => Some(d.clone()),
             Kind::Url(u) => Some(Dest::Url(u.clone())),
             Kind::Tag(t) => Some(Dest::Tag(t.clone())),
+            Kind::Footnote(name) => {
+                Some(Dest::Note { target: String::new(), heading: Some(format!("[^{name}]")) })
+            }
             _ => None,
         }
     }

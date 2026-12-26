@@ -43,6 +43,8 @@ enum Click {
     Task(usize),
     Fold(usize),
     Shape(usize, Shape),
+    /// Leads to a place in the note.
+    Go(usize),
 }
 
 type Lines = [(usize, Rc<Laid>)];
@@ -101,6 +103,7 @@ impl View {
                 out.edited = true;
             }
             Some(Click::Fold(line)) => self.toggle_fold(cx.doc, line),
+            Some(Click::Go(pos)) => self.select(cx.doc, pos..pos),
             Some(Click::Shape(pos, shape)) => {
                 if let Some(edit) = table::reshape(&cx.doc.note(), pos, shape) {
                     self.edit(cx.doc, now, |_, _| edit);
@@ -501,6 +504,17 @@ impl View {
                 let name = &cx.doc.text()[l.marker..l.content];
                 let name = name.trim().trim_start_matches("[^").trim_end_matches("]:");
                 label(name, left - 7.0);
+                // The number leads back to where the text mentions the footnote.
+                let place = pos2(left - STEP * 0.5 - 1.0, middle);
+                let place = Rect::from_center_size(place, vec2(STEP, 20.0));
+                let r = ui.interact(place, self.id.with(("note", i)), Sense::click());
+                let r = r.on_hover_cursor(CursorIcon::PointingHand);
+                if r.on_hover_text("Back to the text").clicked() {
+                    let mark = format!("[^{name}]");
+                    let here = l.marker..l.content;
+                    let found = cx.doc.text().match_indices(&mark).map(|f| f.0);
+                    *click = found.into_iter().find(|p| !here.contains(p)).map(Click::Go);
+                }
             }
             Role::Callout => {
                 if let Some(c) = m.callout(i) {

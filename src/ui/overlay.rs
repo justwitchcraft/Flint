@@ -131,6 +131,9 @@ impl App {
             ui.label("Formatting bar");
             ui.checkbox(&mut self.config.format_bar, "Show buttons above selected text");
             ui.end_row();
+            ui.label("Previews");
+            ui.checkbox(&mut self.config.previews, "Show where a link leads under the pointer");
+            ui.end_row();
             ui.label("Older versions");
             ui.checkbox(&mut self.config.history, "Keep them while notes change").on_hover_text(
                 "They are kept on this computer, outside of the vault.\n\

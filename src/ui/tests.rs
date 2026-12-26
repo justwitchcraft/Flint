@@ -6,7 +6,7 @@ use crate::edit::Look;
 use crate::render::{Action, Dest};
 use crate::workspace::{Page, To};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, vec2};
+use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use std::fs;
@@ -745,6 +745,118 @@ fn changes_by_other_programs_appear_by_themselves() {
     fs::remove_file(d.0.join("Notes/B.md")).unwrap();
     wait(&mut h, "tab of a deleted note", &|h| h.state().panes[0].tabs.len() == 1);
     assert!(!knows(&h, "B.md"));
+}
+
+#[test]
+fn embedded_notes_are_live_parts_of_other_notes() {
+    let b = "# B\nintro\n\n## Tasks\n- [ ] water\n- [ ] dig\n\n## Later\n- [ ] no";
+    let files = [
+        ("A.md", "x\n\n![[B#Tasks]]\n\n![[C#^one]]\n\n![[Report.pdf]]\n\n![[Gone]]"),
+        ("B.md", b),
+        ("C.md", "- [ ] first\n\n- [ ] second ^one\n\nthird"),
+        ("Report.pdf", ""),
+    ];
+    let (d, mut h) = harness("embed", &files, Look::Live);
+    h.run_steps(3);
+    let boxes = |h: &Ui| -> Vec<_> {
+        h.get_all_by_role(Role::CheckBox).map(|b| b.rect().center()).collect()
+    };
+    if let Some(dir) = std::env::var_os("FLINT_SHOTS") {
+        h.render().unwrap().save(Path::new(&dir).join("embeds.png")).unwrap();
+    }
+    // Two tasks of one section and one task of the other note.
+    assert_eq!(boxes(&h).len(), 3);
+    h.get_by_label("Report.pdf");
+    h.get_by_label("Gone");
+    let at = boxes(&h)[1];
+    click(&mut h, at, PointerButton::Primary, 1);
+    assert_eq!(read(&d, "B.md"), b.replace("- [ ] dig", "- [x] dig"));
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert_eq!(read(&d, "B.md"), b);
+    let at = boxes(&h)[2];
+    click(&mut h, at, PointerButton::Primary, 1);
+    assert_eq!(read(&d, "C.md"), files[2].1.replace("[ ] second", "[x] second"));
+    assert_eq!(read(&d, "A.md"), files[0].1);
+    // The title leads to the note.
+    h.get_all_by_label("C").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(current(&h), "C.md");
+}
+
+#[test]
+fn a_card_shows_what_a_link_leads_to() {
+    let files = [
+        (
+            "A.md",
+            "start\n\n[[B]]\n\n[[x/C#Two|two]]\n\n[[Nothing]]\n\nnote[^1]\n\n[^1]: The small print",
+        ),
+        ("B.md", "---\nk: v\n---\n# B\n- [ ] water\n\n[[D]]"),
+        ("D.md", "end"),
+        ("x/C.md", "# One\nuno\n\n# Two\ndos [[D]]"),
+        ("x/D.md", "beside"),
+    ];
+    let (d, mut h) = harness("card", &files, Look::Live);
+    let rest = |h: &mut Ui, at: Pos2, steps: usize| {
+        h.event(Event::PointerMoved(at));
+        h.run_steps(steps);
+    };
+    let place = |h: &mut Ui, s: &str| spot(h, files[0].1.find(s).unwrap() + 2) + vec2(4.0, 0.0);
+    let card = |h: &Ui| h.state().cards.rect();
+    let link = place(&mut h, "[[B]]");
+    // Passing by is not enough.
+    rest(&mut h, link, 10);
+    let away = pos2(600.0, 600.0);
+    rest(&mut h, away, 40);
+    assert_eq!(card(&h), None);
+    rest(&mut h, link, 45);
+    let r = card(&h).unwrap();
+    assert!(r.top() > link.y && r.top() < link.y + 30.0, "{r:?} {link:?}");
+    if let Some(dir) = std::env::var_os("FLINT_SHOTS") {
+        h.run_steps(10);
+        h.render().unwrap().save(Path::new(&dir).join("card.png")).unwrap();
+    }
+    // It stays while the pointer is on it, and a box in it can be ticked.
+    rest(&mut h, r.center(), 40);
+    assert!(card(&h).is_some());
+    let tick = h.get_by_role(Role::CheckBox).rect().center();
+    click(&mut h, tick, PointerButton::Primary, 1);
+    assert_eq!(read(&d, "B.md"), files[1].1.replace("[ ]", "[x]"));
+    rest(&mut h, away, 30);
+    assert_eq!(card(&h), None);
+    // Links with a heading show that part. Links in it are read from where they are.
+    let link = place(&mut h, "[[x/C");
+    rest(&mut h, link, 45);
+    let r = card(&h).unwrap();
+    if let Some(dir) = std::env::var_os("FLINT_SHOTS") {
+        h.run_steps(10);
+        h.render().unwrap().save(Path::new(&dir).join("card-part.png")).unwrap();
+    }
+    let inner = pos2(r.left() + 16.0 + 40.0, r.bottom() - 26.0);
+    rest(&mut h, inner, 3);
+    click(&mut h, inner, PointerButton::Primary, 1);
+    assert_eq!((current(&h), card(&h)), ("x/D.md".to_owned(), None));
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowLeft);
+    h.run_steps(3);
+    // Something that does not exist and a footnote.
+    let link = place(&mut h, "[[Nothing");
+    rest(&mut h, link, 45);
+    h.get_by_label("Not written yet");
+    rest(&mut h, away, 30);
+    let note = files[0].1.find("[^1]").unwrap();
+    let link = spot(&mut h, note + 2);
+    rest(&mut h, link, 45);
+    assert!(card(&h).is_some());
+    if let Some(dir) = std::env::var_os("FLINT_SHOTS") {
+        h.run_steps(10);
+        h.render().unwrap().save(Path::new(&dir).join("card-note.png")).unwrap();
+    }
+    // Typing is more important than looking.
+    typed(&mut h, "x");
+    assert_eq!(card(&h), None);
+    click(&mut h, link, PointerButton::Primary, 1);
+    let sel = h.state_mut().front().unwrap().0.view.sels[0];
+    assert!(sel.head > note + 6, "{sel:?}");
 }
 
 #[test]

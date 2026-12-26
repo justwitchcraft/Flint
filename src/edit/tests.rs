@@ -47,6 +47,7 @@ fn draw(ui: &mut Ui, pad: &mut Pad) {
         note: Path::new("A.md"),
         look: pad.look,
         revision: 0,
+        depth: 0,
     };
     let out = pad.view.show(ui, &mut pad.doc, &mut env, |ui| _ = ui.label("Title"));
     pad.actions.extend(out.actions);

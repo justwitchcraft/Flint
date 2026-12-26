@@ -2,6 +2,8 @@
 
 use super::blocks::{BlockKind, Line, Role};
 use super::doc::Doc;
+use super::embed::{Held, Inner};
+use super::input::Go;
 use super::layout::{self, Env, Laid, Layouter, STEP, heading_scale, mix, row_height};
 use super::ops::{self, Note};
 use super::shown::Look;
@@ -9,7 +11,8 @@ use super::table;
 use crate::buffer::{self, Edit, Sel};
 use crate::code::{self, Carry};
 use crate::md::Dest;
-use crate::render::{self, Action};
+use crate::moves::Text;
+use crate::render::Action;
 use eframe::egui::{
     self, Galley, Id, Pos2, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2,
     scroll_area::State as Scrolled,
@@ -166,6 +169,10 @@ pub struct View {
     pub drop: Option<Pos2>,
     /// Buttons that float over the text. Pressing them leaves the caret where it is.
     pub guard: Option<Rect>,
+    /// Part of another view, which does the scrolling.
+    pub(super) flat: bool,
+    /// Notes that are shown inside this one, by line and number on that line.
+    pub(super) inner: HashMap<(usize, usize), Held>,
     geo: Geo,
     pub(super) aim: Option<Aim>,
     pub(super) mark: Mark,
@@ -199,6 +206,10 @@ pub struct Output {
     pub landing: Option<(usize, Rect)>,
     /// The cursor was moved up from the first row, to whatever is above the text.
     pub above: bool,
+    /// Other notes that were changed in the part that is shown here.
+    pub texts: Vec<Text>,
+    /// Where a key would have scrolled something that cannot scroll.
+    pub(super) go: Option<Go>,
     pub response: Option<Response>,
 }
 
@@ -295,6 +306,8 @@ impl View {
             clicked: None,
             drop: None,
             guard: None,
+            flat: false,
+            inner: HashMap::new(),
             geo: Geo::default(),
             aim: None,
             mark: Mark { pos: 0, y: TOP },
@@ -640,11 +653,11 @@ impl View {
         self.settle();
     }
 
-    /// Adds up the heights of all lines.
-    fn settle(&mut self) {
+    /// Adds up the heights of all lines. Returns whether any of them had changed.
+    pub(super) fn settle(&mut self) -> bool {
         let geo = &mut self.geo;
         if !std::mem::take(&mut geo.stale) {
-            return;
+            return false;
         }
         geo.tops.clear();
         geo.tops.push(0.0);
@@ -653,6 +666,7 @@ impl View {
             y += p.height;
             y
         }));
+        true
     }
 
     pub(super) fn width(&self) -> f32 {
@@ -664,7 +678,7 @@ impl View {
         (y >= 0.0 && y < self.text_height()).then(|| self.line_at(y))
     }
 
-    fn text_height(&self) -> f32 {
+    pub(super) fn text_height(&self) -> f32 {
         self.geo.tops.last().copied().unwrap_or(0.0)
     }
 
@@ -686,7 +700,7 @@ impl View {
     }
 
     /// The line at a height, or the nearest one.
-    fn line_at(&self, y: f32) -> usize {
+    pub(super) fn line_at(&self, y: f32) -> usize {
         let i = self.geo.tops.partition_point(|t| *t <= y).saturating_sub(1);
         let i = i.min(self.geo.slots.len() - 1);
         if self.gone(i) { self.above(i).or(self.below(i)).unwrap_or(i) } else { i }
@@ -874,7 +888,6 @@ impl View {
         env: &mut Env,
         header: impl FnOnce(&mut Ui),
     ) -> Output {
-        self.geo.frame += 1;
         let mut out = Output::default();
         let width = env.line_width.min(view.width() - 2.0 * SIDE).max(140.0).round();
         let left = (view.left() + (view.width() - width) / 2.0).round();
@@ -896,7 +909,7 @@ impl View {
         let mut cx = Cx { ui, doc, env, now, room };
 
         // Start from what was on the screen, moved by however far the user has scrolled since.
-        self.sync(&cx, width);
+        self.begin(&cx, width);
         let scrolled = offset - self.expected;
         if scrolled != 0.0 && !matches!(self.aim, Some(Aim::Cursor)) {
             self.aim = None;
@@ -944,6 +957,10 @@ impl View {
         };
         self.refine(&mut cx);
         self.embeds(ui, view, origin, &lines, env, &mut out);
+        if let Some(go) = out.go.take() {
+            // An embedded note has the focus, but it cannot scroll.
+            self.scroll(&mut Cx { ui, doc, env, now, room }, go);
+        }
         if scroll < head || self.header == 0.0 {
             let at = pos2(left, view.top() + TOP - scroll);
             let room = Rect::from_min_size(at.round(), vec2(width, room));
@@ -975,16 +992,7 @@ impl View {
             self.expected = offset;
         }
         ui.set_height(total);
-        if self.geo.laid.len() > 800 {
-            let frame = self.geo.frame;
-            self.geo.laid.retain(|_, l| l.1 + 2 > frame);
-        }
-        if self.geo.known.len() > 200_000 {
-            self.geo.known.clear();
-        }
-        if self.geo.tables.len() > 100 {
-            self.geo.tables.clear();
-        }
+        self.tidy_up();
         out.response = Some(response);
         out
     }
@@ -1085,7 +1093,7 @@ impl View {
     }
 
     /// Uses spare time to replace estimated heights, so the scroll bar becomes exact.
-    fn refine(&mut self, cx: &mut Cx) {
+    pub(super) fn refine(&mut self, cx: &mut Cx) {
         let n = self.geo.slots.len();
         let begun = Instant::now();
         while self.geo.todo < n {
@@ -1106,42 +1114,41 @@ impl View {
         self.settle();
     }
 
-    /// Draws notes that are shown inside this one.
-    fn embeds(
-        &mut self,
-        ui: &mut Ui,
-        view: Rect,
-        origin: Pos2,
-        lines: &[(usize, Rc<Laid>)],
-        env: &mut Env,
-        out: &mut Output,
-    ) {
-        for (i, laid) in lines {
-            let mut y = origin.y + self.top_of(*i) + laid.height;
-            for (n, (dest, alt)) in laid.embeds.iter().enumerate() {
-                let key = mix((self.geo.slots[*i].key, n));
-                let left = origin.x + laid.inset;
-                let size = vec2(self.geo.width - laid.inset, view.height());
-                let rect = Rect::from_min_size(pos2(left, y + 4.0), size);
-                let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt(key));
-                child.set_clip_rect(view);
-                render::View {
-                    vault: env.vault,
-                    images: env.images,
-                    palette: env.palette,
-                    size: env.size,
-                    note: env.note,
-                    actions: &mut out.actions,
-                    depth: 0,
-                }
-                .embed(&mut child, dest, alt);
-                let height = (child.min_rect().height() + 8.0).ceil();
-                if self.geo.embeds.insert(key, height) != Some(height) {
-                    ui.request_repaint();
-                }
-                y += height;
-            }
+    pub(super) fn line_height(&self, line: usize) -> f32 {
+        self.geo.slots[line].height
+    }
+
+    /// Remembers how high something embedded is. Returns whether that is new.
+    pub(super) fn embed_height(&mut self, line: usize, n: usize, height: f32) -> bool {
+        let key = mix((self.geo.slots[line].key, n));
+        self.geo.embeds.insert(key, height) != Some(height)
+    }
+
+    pub(super) fn hold(&mut self, spot: (usize, usize), about: u64, inner: Box<Inner>) {
+        self.inner.insert(spot, Held { about, frame: self.geo.frame, inner });
+    }
+
+    /// Forgets layouts that are not needed any more.
+    pub(super) fn tidy_up(&mut self) {
+        let frame = self.geo.frame;
+        if self.geo.laid.len() > 800 {
+            self.geo.laid.retain(|_, l| l.1 + 2 > frame);
         }
+        if self.geo.known.len() > 200_000 {
+            self.geo.known.clear();
+        }
+        if self.geo.tables.len() > 100 {
+            self.geo.tables.clear();
+        }
+        if self.inner.len() > 50 {
+            self.inner.retain(|_, h| h.frame + 2 > frame);
+        }
+    }
+
+    /// Starts a frame.
+    pub(super) fn begin(&mut self, cx: &Cx, width: f32) {
+        self.geo.frame += 1;
+        self.sync(cx, width);
     }
 }
 

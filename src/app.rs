@@ -8,12 +8,13 @@ use crate::edit::{Look, table};
 use crate::graph::Graph;
 use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
-use crate::render::{Action, Dest, Images, is_attachment, same_heading};
+use crate::render::{Action, Dest, Images, is_attachment};
 use crate::system;
 use crate::theme::{self, Palette};
 use crate::ui::search::Search;
 use crate::ui::{
-    Links, Outline, complete::Complete, files::Tree, find::Find, history::Past, pick::Picks,
+    Links, Outline, card::Cards, complete::Complete, files::Tree, find::Find, history::Past,
+    pick::Picks,
 };
 use crate::vault::{Vault, is_note, name, stem};
 use crate::watch::Watch;
@@ -342,6 +343,7 @@ pub struct App {
     pub find: Find,
     /// Text that was just turned into a link. It stays visible when another note is chosen.
     pub link_text: Option<String>,
+    pub cards: Cards,
     pub toast: Option<Toast>,
     /// Changes to files that can be taken back, the last one at the end.
     pub changes: Vec<Change>,
@@ -412,6 +414,7 @@ impl App {
             complete: Complete::default(),
             find: Find::default(),
             link_text: None,
+            cards: Cards::default(),
             toast: None,
             changes: Vec::new(),
             trashed: Vec::new(),
@@ -600,9 +603,9 @@ impl App {
             }
             None if is_attachment(target) => return self.say(format!("There is no {target}")),
             None => {
-                let path = PathBuf::from(target);
+                let path = PathBuf::from(target.trim_start_matches('/'));
                 let dir = match path.parent() {
-                    Some(d) if !d.as_os_str().is_empty() => d.to_owned(),
+                    Some(d) if !d.as_os_str().is_empty() || target.starts_with('/') => d.to_owned(),
                     _ => from.parent().unwrap_or(Path::new("")).to_owned(),
                 };
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -617,18 +620,9 @@ impl App {
     }
 
     pub fn jump_to_heading(&mut self, heading: &str) {
-        let last = heading.rsplit('#').next().unwrap_or(heading);
         let Some((tab, file)) = self.front() else { return };
-        // `^name` points to a block instead of a heading.
-        let at = match last.strip_prefix('^') {
-            Some(name) => file.doc.text().find(&format!(" ^{name}")),
-            None => {
-                let mut found = crate::edit::headings(&file.doc).into_iter();
-                found.find(|h| same_heading(&h.text, last)).map(|h| h.pos)
-            }
-        };
-        if let Some(at) = at {
-            tab.view.select(&file.doc, at..at);
+        if let Some(part) = crate::edit::part(&file.doc, heading) {
+            tab.view.select(&file.doc, part.start..part.start);
         }
     }
 
@@ -866,6 +860,19 @@ impl App {
             self.done(change, &text);
         }
         self.reload();
+    }
+
+    /// Writes what was changed in notes that are shown inside of another one.
+    pub fn change_inside(&mut self, texts: Vec<Text>) {
+        if texts.is_empty() || !self.save_all() {
+            return;
+        }
+        let Some(vault) = &self.vault else { return };
+        // They may have been changed somewhere else as well.
+        let same = |t: &Text| vault.notes.get(&t.path).is_some_and(|n| n.text == t.before);
+        let texts: Vec<Text> = texts.into_iter().filter(same).collect();
+        let name = texts.first().map(|t| stem(&t.path)).unwrap_or_default();
+        self.rewrite(texts, |_| format!("Changed \"{name}\""));
     }
 
     /// Takes back the last change to files.

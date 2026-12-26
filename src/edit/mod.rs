@@ -2,6 +2,7 @@
 
 pub mod blocks;
 pub mod doc;
+mod embed;
 pub mod inline;
 mod input;
 pub mod layout;
@@ -13,9 +14,10 @@ mod view;
 
 pub use {
     doc::Doc,
+    embed::{Inner, file_kind, part},
     layout::{Env, mix},
     shown::Look,
-    view::{Place, View},
+    view::{Output, Place, View},
 };
 
 use blocks::Role;

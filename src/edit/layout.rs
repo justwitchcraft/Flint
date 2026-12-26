@@ -96,6 +96,8 @@ pub struct Env<'a> {
     pub look: Look,
     /// Changes whenever a link may lead somewhere else or an image has changed.
     pub revision: u64,
+    /// How many notes this one is shown in.
+    pub depth: u8,
 }
 
 impl Env<'_> {
@@ -340,12 +342,16 @@ impl Layouter<'_, '_> {
         let p = self.model.paragraph(self.text, line);
         let mut elems = inline::parse(&p.text, &self.model.refs);
         for e in &mut elems {
-            self.settle(e);
+            let before = p.text[..e.range.start].rsplit('\n').next().unwrap_or_default();
+            let after = p.text[e.range.end..].split('\n').next().unwrap_or_default();
+            if !(before.trim().is_empty() && after.trim().is_empty()) {
+                self.settle(e);
+            }
         }
         (p, elems)
     }
 
-    /// Attachments that cannot be shown inside the note become links.
+    /// Files that cannot be shown become links when they are part of a sentence.
     fn settle(&self, e: &mut Elem) {
         let Kind::Image { dest, alt } = &e.kind else { return };
         let label = match dest {
@@ -492,12 +498,14 @@ impl Layouter<'_, '_> {
         let (mut x, mut row) = (left, 0.0f32);
         for e in images {
             let Kind::Image { dest, alt } = &e.kind else { continue };
-            let Dest::Note { target, .. } = dest else { continue };
-            let file = self.env.vault.resolve_file(target, self.env.note);
-            let texture = file.filter(|_| is_image(target)).and_then(|f| {
-                let path = self.env.vault.abs(&f);
-                self.env.images.get(self.ui.ctx(), &path)
-            });
+            let texture = match dest {
+                Dest::Note { target, .. } if is_image(target) => {
+                    let file = self.env.vault.resolve_file(target, self.env.note);
+                    let path = file.map(|f| self.env.vault.abs(&f));
+                    path.and_then(|p| self.env.images.get(self.ui.ctx(), &p))
+                }
+                _ => None,
+            };
             let Some(texture) = texture else {
                 laid.embeds.push((dest.clone(), alt.clone()));
                 continue;
