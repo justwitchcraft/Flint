@@ -114,7 +114,7 @@ fn pair(c: char) -> Option<&'static str> {
 }
 
 impl<'a> Note<'a> {
-    fn line_at(&self, pos: usize) -> (usize, &'a Line) {
+    pub(super) fn line_at(&self, pos: usize) -> (usize, &'a Line) {
         let i = self.model.line_of(pos);
         (i, &self.model.lines[i])
     }

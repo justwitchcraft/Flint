@@ -1,13 +1,28 @@
 //! What clicks on links ask for, and what their targets are.
 
 use crate::vault::is_note;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use crate::md::Dest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    Open { dest: Dest, new_tab: bool },
+    Open {
+        dest: Dest,
+        new_tab: bool,
+    },
+    /// Shows one of the pictures in a note large.
+    Look {
+        all: Vec<Sight>,
+        at: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sight {
+    Picture(PathBuf),
+    /// The source of a diagram.
+    Diagram(String),
 }
 
 /// Compares headings loosely, since links often drop punctuation.

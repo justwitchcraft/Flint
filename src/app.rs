@@ -21,6 +21,7 @@ use crate::theme::{self, Palette};
 use crate::ui::bookmarks::{Bookmark, Shown};
 use crate::ui::search::Search;
 use crate::ui::settings::Settings;
+use crate::ui::viewer::Viewer;
 use crate::ui::{
     Links, Outline, card::Cards, complete::Complete, due::Due, files::Tree, find::Find,
     history::Past, month, pick::Picks, tasks::Tasks,
@@ -59,6 +60,8 @@ pub enum Overlay {
     History(PathBuf),
     Trash,
     Settings,
+    /// Shows pictures in the whole window.
+    Viewer,
 }
 
 pub struct App {
@@ -95,6 +98,8 @@ pub struct App {
     /// The month in the calendar, by its first day.
     pub month: NaiveDate,
     pub overlay: Option<Overlay>,
+    /// The pictures that are shown in the whole window.
+    pub viewer: Option<Viewer>,
     pub query: String,
     pub selected: usize,
     pub focus_overlay: bool,
@@ -197,6 +202,7 @@ impl App {
             days: Days::default(),
             month: month::first(Local::now().date_naive()),
             overlay: None,
+            viewer: None,
             query: String::new(),
             selected: 0,
             focus_overlay: false,
@@ -387,6 +393,10 @@ impl App {
             Action::Open { dest: Dest::Tag(tag), .. } => self.search_for(format!("#{tag}")),
             Action::Open { dest: Dest::Day(day), .. } => self.open_daily(day, To::NewTab),
             Action::Open { dest: Dest::Rule { .. }, .. } => {}
+            Action::Look { all, at } => {
+                self.viewer = Some(Viewer::new(all, at, self.now));
+                self.show(Overlay::Viewer);
+            }
             Action::Open { dest: Dest::Note { target, heading }, new_tab } => {
                 self.follow(&target, heading, if new_tab { To::NewTab } else { To::Here });
             }

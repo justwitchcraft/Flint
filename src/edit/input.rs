@@ -23,6 +23,8 @@ pub(super) struct Press {
     pub origin: Range<usize>,
     at: Pos2,
     link: Option<Found>,
+    /// A picture that was pressed, as its place in the text.
+    sight: Option<usize>,
     dragged: bool,
     /// Cursors that stay while another one is added.
     others: Vec<Sel>,
@@ -130,6 +132,8 @@ impl View {
                 if !l.plain {
                     out.hover = Some((l.dest, l.rect.translate(origin.to_vec2())));
                 }
+            } else if !dragging && r.hovered() && self.sight_at(cx, at, read).is_some() {
+                ui.set_cursor_icon(CursorIcon::ZoomIn);
             } else if at.y >= 0.0 {
                 ui.set_cursor_icon(CursorIcon::Text);
             }
@@ -137,9 +141,12 @@ impl View {
 
         if second && r.hovered() {
             self.clicked = self.link_at(cx, at).map(|l| l.dest);
+            let sight = self.sight_at(cx, at, true);
+            self.sight = sight.and_then(|pos| Some((pos, self.look_at(cx, pos)?)));
             // A menu is about to open. It should be about what was clicked.
             let hit = self.hit(cx, at);
-            if !self.sels.iter().any(|s| s.start() <= hit.pos && hit.pos <= s.end()) {
+            let within = |s: &Sel| s.start() <= hit.pos && hit.pos <= s.end();
+            if self.sight.is_none() && !self.sels.iter().any(within) {
                 self.put(cx.now, vec![Sel::at(hit.pos)]);
             }
             r.request_focus();
@@ -171,7 +178,10 @@ impl View {
             self.clicks = (cx.now, pos, count);
             let hit = self.hit(cx, at);
             let link = self.link_at(cx, at).filter(|l| self.follows(l, read, m));
-            let link = link.filter(|_| count == 1 && !m.shift && !m.alt);
+            let plain = !m.shift && !m.alt;
+            let link = link.filter(|_| count == 1 && plain);
+            // While writing, a click on a diagram leads to its source.
+            let sight = self.sight_at(cx, at, read).filter(|_| link.is_none() && plain);
             let mut others = if m.alt && !read { self.sels.clone() } else { Vec::new() };
             let mut origin = self.unit(cx, hit.pos, count);
             if m.shift {
@@ -183,9 +193,10 @@ impl View {
                 self.put(cx.now, others);
                 return;
             }
-            let stay = link.is_some();
+            let stay = link.is_some() || sight.is_some();
             self.calm = false;
-            self.press = Some(Press { count, origin, at: pos, link, dragged: m.shift, others });
+            let dragged = m.shift;
+            self.press = Some(Press { count, origin, at: pos, link, sight, dragged, others });
             if !stay {
                 self.drag(cx, hit);
             }
@@ -198,7 +209,7 @@ impl View {
         if down && let Some(p) = &mut self.press {
             if !p.dragged && p.at.distance(pos) > 4.0 {
                 p.dragged = true;
-                p.link = None;
+                (p.link, p.sight) = (None, None);
             }
             if p.dragged {
                 let hit = self.hit(cx, at);
@@ -221,6 +232,8 @@ impl View {
                 } else {
                     out.actions.push(Action::Open { dest: l.dest, new_tab: m.command });
                 }
+            } else if let Some(pos) = p.sight {
+                out.actions.extend(self.look_at(cx, pos));
             } else if self.sels.iter().any(|s| !s.is_empty()) {
                 let text = ops::copy(&cx.doc.note(), &self.sels).0;
                 ui.send_cmd(OutputCommand::TextSelectionSettled(text));

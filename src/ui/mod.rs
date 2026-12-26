@@ -18,6 +18,7 @@ mod side;
 pub mod tasks;
 #[cfg(test)]
 mod tests;
+pub mod viewer;
 
 pub use side::{Links, Outline};
 

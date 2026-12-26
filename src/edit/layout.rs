@@ -104,6 +104,14 @@ pub struct Sheet {
     pub old: bool,
 }
 
+impl Sheet {
+    pub fn rect(&self) -> Rect {
+        let f = &self.formula;
+        let corner = (self.pos - vec2(0.0, f.up)).to_pos2();
+        Rect::from_min_size(corner, vec2(f.width, f.height()))
+    }
+}
+
 #[derive(Debug)]
 pub struct Link {
     pub frag: usize,
@@ -116,6 +124,8 @@ pub struct Link {
 
 pub struct Picture {
     pub path: PathBuf,
+    /// Where it is written, seen from the start of the line.
+    pub at: usize,
     pub rect: Rect,
 }
 
@@ -734,13 +744,20 @@ impl Layouter<'_, '_> {
                 link.frag += 1;
             }
         }
-        self.pictures(&images, &mut laid, &mut bottom, inset, right);
+        self.pictures(&images, (part.start, at), &mut laid, &mut bottom, inset..right);
         laid.height = bottom + below;
         laid
     }
 
     /// Places images side by side, and remembers notes that are shown inside this one.
-    fn pictures(&mut self, images: &[&Elem], laid: &mut Laid, y: &mut f32, left: f32, right: f32) {
+    fn pictures(
+        &mut self,
+        images: &[&Elem],
+        (from, to): (usize, usize),
+        laid: &mut Laid,
+        y: &mut f32,
+        Range { start: left, end: right }: Range<f32>,
+    ) {
         let (mut x, mut row) = (left, 0.0f32);
         for e in images {
             let Kind::Image { dest, alt } = &e.kind else { continue };
@@ -766,7 +783,8 @@ impl Layouter<'_, '_> {
                 (x, row) = (left, 0.0);
             }
             let rect = Rect::from_min_size(pos2(x, *y + 6.0), size);
-            laid.pictures.push(Picture { path, rect });
+            let at = to + e.range.start.saturating_sub(from);
+            laid.pictures.push(Picture { path, at, rect });
             x += size.x + 8.0;
             row = row.max(size.y + 12.0);
         }

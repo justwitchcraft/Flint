@@ -3,13 +3,15 @@
 use crate::app::App;
 use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::ops::{self, Mark};
+use crate::edit::picture;
 use crate::edit::table::{self, Shape};
 use crate::edit::{
     Look,
     blocks::{Align, Role},
 };
 use crate::md::Dest;
-use crate::render::Action;
+use crate::render::{Action, Sight};
+use crate::system;
 use crate::theme;
 use crate::workspace::To;
 use eframe::egui::{
@@ -77,10 +79,13 @@ impl App {
     pub(super) fn note_menu(&mut self, ui: &mut Ui) {
         let Some((tab, file)) = self.front() else { return };
         let read = tab.look == Look::Read;
-        let link = tab.view.clicked.clone();
+        let (link, sight) = (tab.view.clicked.clone(), tab.view.sight.clone());
         let note = file.doc.note();
         let table = table::spot(&note, tab.view.head()).filter(|_| !read);
         let sels = tab.view.sels.clone();
+        if let Some((pos, look)) = sight {
+            return self.picture_menu(ui, pos, look, read);
+        }
         if let Some(dest) = link {
             self.link_menu(ui, &dest);
             ui.separator();
@@ -175,6 +180,42 @@ impl App {
                     ui.copy_text(url.clone());
                 }
             }
+        }
+    }
+
+    fn picture_menu(&mut self, ui: &mut Ui, pos: usize, look: Action, read: bool) {
+        let Action::Look { all, at } = &look else { return };
+        let sight = &all[*at];
+        if entry(ui, icon::ARROWS_OUT, "Open large", "").clicked() {
+            return self.act(look, ui.ctx());
+        }
+        if entry(ui, icon::COPY_SIMPLE, "Copy picture", "").clicked() {
+            self.copy_picture(ui.ctx(), sight);
+        }
+        if let Sight::Picture(path) = sight
+            && entry(ui, icon::FOLDER_OPEN, "Show in its folder", "").clicked()
+        {
+            self.check("Could not open the folder", system::reveal(path));
+        }
+        if read {
+            return;
+        }
+        ui.separator();
+        let now = self.now;
+        if entry(ui, icon::PENCIL_SIMPLE, "Edit", "").clicked()
+            && let Some((tab, file)) = self.front()
+        {
+            let at = picture::within(&file.doc.note(), pos);
+            tab.view.enter(&file.doc, at);
+            self.focus_editor = true;
+        }
+        if matches!(sight, Sight::Picture(_))
+            && entry(ui, icon::TRASH, "Remove from the note", "").clicked()
+            && let Some((tab, file)) = self.front()
+        {
+            tab.view.edit(&mut file.doc, now, |n, _| picture::remove(n, pos));
+            file.touch();
+            self.focus_editor = true;
         }
     }
 

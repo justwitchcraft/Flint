@@ -180,9 +180,12 @@ impl Inner {
             out.texts.extend(self.changed());
         }
         // Links are read from the note they are in.
-        for Action::Open { dest, new_tab } in found.actions {
-            out.actions.push(Action::Open { dest: env.vault.rooted(dest, &path), new_tab });
-        }
+        out.actions.extend(found.actions.into_iter().map(|a| match a {
+            Action::Open { dest, new_tab } => {
+                Action::Open { dest: env.vault.rooted(dest, &path), new_tab }
+            }
+            a => a,
+        }));
         if let Some((dest, link)) = found.hover {
             out.hover = Some((env.vault.rooted(dest, &path), link));
         }

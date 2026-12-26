@@ -346,7 +346,7 @@ impl App {
                         ui.add_space(8.0);
                         let shown = (full * fit).max(vec2(40.0, 20.0));
                         let (rect, _) = ui.allocate_exact_size(shown, Sense::hover());
-                        self.images.paint(ui, path, rect, &p);
+                        self.images.paint(ui, path, rect, rect.width(), &p);
                         ui.add_space(8.0 - ui.spacing().item_spacing.x);
                     });
                     ui.horizontal(|ui| {

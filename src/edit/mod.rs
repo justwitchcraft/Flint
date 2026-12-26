@@ -8,6 +8,7 @@ mod input;
 pub mod layout;
 pub mod ops;
 mod paint;
+pub mod picture;
 pub mod shown;
 pub mod table;
 mod view;

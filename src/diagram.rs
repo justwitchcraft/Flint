@@ -37,6 +37,13 @@ pub struct Style<'a> {
     pub room: f32,
 }
 
+impl Style<'_> {
+    fn key(&self, source: &str) -> Key {
+        let p = self.palette;
+        (source.to_owned(), mix((p.dark, p.accent.to_array(), self.size.to_bits())))
+    }
+}
+
 #[derive(Clone)]
 pub enum Diagram {
     /// It is being drawn.
@@ -56,8 +63,8 @@ struct Job {
     pixels: f32,
 }
 
-/// The size of a whole diagram, the scale of its picture, and the picture.
-type Drawn = Result<(Vec2, f32, ColorImage), String>;
+/// The size of a whole diagram, the scale of its picture, the picture, and the drawing itself.
+type Drawn = Result<(Vec2, f32, ColorImage, Arc<str>), String>;
 
 struct Worker {
     ask: mpsc::Sender<Job>,
@@ -94,8 +101,11 @@ impl Worker {
     }
 }
 
+/// The same with a picture that can be shown.
+type Ready = Result<(Vec2, f32, Formula, Arc<str>), String>;
+
 struct Entry {
-    done: Option<Result<(Vec2, f32, Formula), String>>,
+    done: Option<Ready>,
     /// The scale that was asked for last.
     asked: f32,
     used: u64,
@@ -123,6 +133,19 @@ impl Diagrams {
         kept.drawn
     }
 
+    /// The drawing itself and its size. `None` until there is one.
+    pub fn whole(&self, ctx: &Context, source: &str, style: Style) -> Option<(Arc<str>, Vec2)> {
+        let find = || {
+            let kept = self.0.borrow();
+            let done = kept.all.get(&style.key(source))?.done.as_ref()?;
+            done.as_ref().ok().map(|d| (d.3.clone(), d.0))
+        };
+        find().or_else(|| {
+            self.get(ctx, source, style);
+            find()
+        })
+    }
+
     pub fn get(&self, ctx: &Context, source: &str, style: Style) -> Diagram {
         if source.len() > LONGEST {
             return Diagram::Wrong("This diagram is too long".to_owned());
@@ -130,7 +153,7 @@ impl Diagrams {
         let kept = &mut *self.0.borrow_mut();
         kept.clock += 1;
         let p = style.palette;
-        let key = (source.to_owned(), mix((p.dark, p.accent.to_array(), style.size.to_bits())));
+        let key = style.key(source);
         let entry =
             kept.all.entry(key.clone()).or_insert(Entry { done: None, asked: f32::NAN, used: 0 });
         entry.used = kept.clock;
@@ -139,7 +162,7 @@ impl Diagrams {
         // The scale is only known once there is something to measure.
         let wanted = match &entry.done {
             None => 0.0,
-            Some(Ok((size, scale, _))) => {
+            Some(Ok((size, scale, ..))) => {
                 let wanted = fit(*size) * pixels;
                 if (wanted / scale - 1.0).abs() < 0.01 { entry.asked } else { wanted }
             }
@@ -163,7 +186,7 @@ impl Diagrams {
         match kept.all.get(&key).and_then(|e| e.done.as_ref()) {
             None => Diagram::Soon,
             Some(Err(e)) => Diagram::Wrong(e.clone()),
-            Some(Ok((size, _, picture))) => {
+            Some(Ok((size, _, picture, _))) => {
                 let size = *size * fit(*size);
                 Diagram::Ready(Formula { size, up: size.y, width: size.x, ..picture.clone() })
             }
@@ -178,9 +201,9 @@ impl Kept {
         let first = if wait.is_zero() { None } else { worker.answers.recv_timeout(wait).ok() };
         for (key, drawn) in first.into_iter().chain(worker.answers.try_iter()) {
             let Some(entry) = self.all.get_mut(&key) else { continue };
-            let done = drawn.map(|(size, scale, picture)| {
+            let done = drawn.map(|(size, scale, picture, svg)| {
                 let texture = ctx.load_texture("diagram", picture, TextureOptions::LINEAR);
-                (size, scale, Formula::picture(texture, size))
+                (size, scale, Formula::picture(texture, size), svg)
             });
             entry.done = Some(done);
             self.drawn += 1;
@@ -209,11 +232,12 @@ impl Kept {
 }
 
 fn draw(job: &Job) -> Drawn {
-    let drawing = Drawing::new(&to_svg(&job.key.0, &job.palette, job.size)?, true)?;
+    let svg = to_svg(&job.key.0, &job.palette, job.size)?;
+    let drawing = Drawing::new(&svg, true)?;
     let fit = (job.room / drawing.size.x).min(1.0);
     let scale = drawing.scale(fit * job.pixels);
     let picture = drawing.paint(scale).ok_or("This diagram is too large")?;
-    Ok((drawing.size, scale, picture))
+    Ok((drawing.size, scale, picture, svg.into()))
 }
 
 fn to_svg(source: &str, p: &Palette, size: f32) -> Result<String, String> {

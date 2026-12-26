@@ -26,6 +26,8 @@ const FADE: f64 = 0.12;
 const SIZES: usize = 3;
 /// What is put behind pictures that cannot be read on the page.
 const PAPER: [Color32; 2] = [Color32::from_gray(0x22), Color32::from_gray(0xf6)];
+/// Drawings can have parts in parts in parts, which takes a lot of stack.
+const STACK: usize = 64 << 20;
 /// The most pixels of a drawing.
 const PIXELS: f32 = 30e6;
 
@@ -45,10 +47,16 @@ impl Images {
             return file.size;
         }
         let size = measure(path);
-        files.count += 1;
-        let file = File { size, version: files.count, sheets: HashMap::new() };
-        files.all.insert(path.to_owned(), file);
+        files.add(path, size, None);
         size
+    }
+
+    /// Makes a drawing known that is not in a file, under a name that ends like one.
+    pub fn add(&self, name: &Path, svg: &Arc<str>, size: Vec2) {
+        let mut files = self.files.borrow_mut();
+        if !files.all.contains_key(name) {
+            files.add(name, Some(size), Some(svg.clone()));
+        }
     }
 
     /// Changes when there is something new to show that needs another amount of space.
@@ -62,9 +70,9 @@ impl Images {
         self.files.borrow_mut().show(ctx, path, size, width)
     }
 
-    /// Paints a picture, or the space for it while it is being read.
-    pub fn paint(&self, ui: &Ui, path: &Path, rect: Rect, p: &Palette) {
-        let found = self.show(ui.ctx(), path, rect.width() * ui.pixels_per_point());
+    /// Paints a picture that is sharp up to a width, or the space for it while it is being read.
+    pub fn paint(&self, ui: &Ui, path: &Path, rect: Rect, width: f32, p: &Palette) {
+        let found = self.show(ui.ctx(), path, width * ui.pixels_per_point());
         let shown = found.as_ref().map_or(0.0, |f| f.appeared);
         if shown < 1.0 {
             ui.painter().rect_filled(rect, 6, p.inset.gamma_multiply(1.0 - shown));
@@ -78,6 +86,19 @@ impl Images {
         let image = Image::new((found.texture.id(), area.size()));
         let image = image.tint(Color32::WHITE.gamma_multiply(shown));
         image.corner_radius(6).paint_at(ui, area);
+    }
+
+    /// A picture in its full size, to be used elsewhere, on paper if it should not be seen through.
+    pub fn whole(&self, path: &Path, paper: Option<Color32>) -> Option<ColorImage> {
+        let size = self.size(path)?;
+        let svg = self.files.borrow().all.get(path).and_then(|f| f.svg.clone());
+        // Drawings are often shown larger than they are.
+        let width = if is_drawing(path) { exact(size, size.x * 2.0, 8192.0) } else { u32::MAX };
+        let image = Job { path: path.to_owned(), svg, version: 0, width }.read()?.image;
+        let Some(paper) = paper else { return Some(image) };
+        let paper = Color32::from_rgb(paper.r(), paper.g(), paper.b());
+        let pixels = image.pixels().iter().map(|c| paper.blend(*c)).collect();
+        Some(ColorImage::new(image.resolution(), pixels))
     }
 
     pub fn clear(&mut self) {
@@ -108,6 +129,8 @@ pub struct Reads {
 }
 
 impl Reads {
+    const ANYWHERE: Self = Self { on_dark: true, on_light: true };
+
     fn new(picture: &ColorImage) -> Self {
         let step = (picture.pixels().len() / 40_000).max(1);
         let (mut all, mut clear, mut solid, mut dark, mut light) = (0, 0, 0, 0, 0);
@@ -136,6 +159,8 @@ impl Reads {
 
 struct File {
     size: Option<Vec2>,
+    /// A drawing that is not on the disk.
+    svg: Option<Arc<str>>,
     /// Tells the pictures of a file apart that was changed.
     version: u64,
     /// By their width in pixels.
@@ -167,6 +192,12 @@ struct Files {
 }
 
 impl Files {
+    fn add(&mut self, path: &Path, size: Option<Vec2>, svg: Option<Arc<str>>) {
+        self.count += 1;
+        let file = File { size, svg, version: self.count, sheets: HashMap::new() };
+        self.all.insert(path.to_owned(), file);
+    }
+
     fn show(&mut self, ctx: &Context, path: &Path, size: Vec2, width: f32) -> Option<Shown> {
         let (now, side) = ctx.input(|i| (i.time, i.max_texture_side));
         let frame = ctx.cumulative_pass_nr();
@@ -179,7 +210,8 @@ impl Files {
         let file = self.all.get_mut(path)?;
         if let Entry::Vacant(place) = file.sheets.entry(width) {
             place.insert(Sheet::Asked);
-            let job = Job { path: path.to_owned(), version: file.version, width };
+            let (svg, version) = (file.svg.clone(), file.version);
+            let job = Job { path: path.to_owned(), svg, version, width };
             self.readers.get_or_insert_with(|| Readers::new(ctx)).ask(job);
             // Tests see everything at once.
             let wait = if cfg!(test) { Duration::from_secs(10) } else { Duration::ZERO };
@@ -277,8 +309,22 @@ pub fn is_drawing(path: &Path) -> bool {
 
 struct Job {
     path: PathBuf,
+    svg: Option<Arc<str>>,
     version: u64,
     width: u32,
+}
+
+impl Job {
+    fn read(&self) -> Option<Picture> {
+        match &self.svg {
+            // It was made in the colors of the page.
+            Some(svg) => {
+                let picture = paint(svg, true, self.width)?;
+                Some(Picture { reads: Reads::ANYWHERE, ..picture })
+            }
+            None => read(&self.path, self.width),
+        }
+    }
 }
 
 struct Picture {
@@ -309,7 +355,7 @@ impl Readers {
             let (queue, tell, ctx) = (queue.clone(), tell.clone(), ctx.clone());
             let work = move || {
                 while let Some(job) = queue.next() {
-                    let picture = catch_unwind(|| read(&job.path, job.width)).ok().flatten();
+                    let picture = catch_unwind(|| job.read()).ok().flatten();
                     if tell.send((job, picture)).is_err() {
                         return;
                     }
@@ -317,7 +363,8 @@ impl Readers {
                 }
             };
             // Without any threads, pictures just never appear.
-            let _ = std::thread::Builder::new().name("pictures".into()).spawn(work);
+            let _ =
+                std::thread::Builder::new().name("pictures".into()).stack_size(STACK).spawn(work);
         }
         Self { queue, done }
     }
@@ -379,12 +426,15 @@ fn measure(path: &Path) -> Option<Vec2> {
     Some(if across(turned) { size.yx() } else { size }).filter(|s| s.min_elem() >= 1.0)
 }
 
+fn paint(svg: &str, trim: bool, width: u32) -> Option<Picture> {
+    let drawing = Drawing::new(svg, trim).ok()?;
+    let image = drawing.paint(drawing.scale(width as f32 / drawing.size.x))?;
+    Some(Picture { reads: Reads::new(&image), image, size: drawing.size })
+}
+
 fn read(path: &Path, width: u32) -> Option<Picture> {
     if is_drawing(path) {
-        let drawing = Drawing::new(&std::fs::read_to_string(path).ok()?, false).ok()?;
-        let scale = drawing.scale(width as f32 / drawing.size.x);
-        let image = drawing.paint(scale)?;
-        return Some(Picture { reads: Reads::new(&image), image, size: drawing.size });
+        return paint(&std::fs::read_to_string(path).ok()?, false, width);
     }
     let (decoder, turned) = open(path)?;
     let mut picture = DynamicImage::from_decoder(decoder).ok()?;
@@ -519,9 +569,9 @@ mod tests {
         for i in 0..4u32 {
             let picture = ColorImage::filled([16, 16], Color32::BLACK);
             let texture = ctx.load_texture("x", picture, TextureOptions::LINEAR);
-            let reads = Reads { on_dark: true, on_light: true };
+            let reads = Reads::ANYWHERE;
             let sheet = Sheet::Ready { texture, reads, since: 0.0, used: u64::from(i) };
-            let file = File { size: None, version: 0, sheets: [(0, sheet)].into() };
+            let file = File { size: None, svg: None, version: 0, sheets: [(0, sheet)].into() };
             files.all.insert(PathBuf::from(i.to_string()), file);
         }
         let left = |files: &Files| {

@@ -167,6 +167,8 @@ pub struct View {
     pub typewriter: bool,
     /// The link that was under the last right click.
     pub clicked: Option<Dest>,
+    /// The picture that was under it: where it is written, and all pictures of the note.
+    pub sight: Option<(usize, Action)>,
     /// Something is being dragged over the text and is here now.
     pub drop: Option<Pos2>,
     /// Buttons that float over the text. Pressing them leaves the caret where it is.
@@ -321,6 +323,7 @@ impl View {
             current: None,
             typewriter: false,
             clicked: None,
+            sight: None,
             drop: None,
             guard: None,
             flat: false,
@@ -381,6 +384,12 @@ impl View {
         self.row_end = false;
         self.aim = Some(Aim::Place(a, None));
         self.unfold(doc);
+    }
+
+    /// Puts the cursor somewhere and shows what is written there.
+    pub fn enter(&mut self, doc: &Doc, at: usize) {
+        self.select(doc, at..at);
+        self.calm = false;
     }
 
     /// True once the mouse has finished selecting.

@@ -45,6 +45,8 @@ enum Click {
     Shape(usize, Shape),
     /// Leads to a place in the note.
     Go(usize),
+    /// Shows a diagram in the whole window.
+    Look(usize),
 }
 
 type Lines = [(usize, Rc<Laid>)];
@@ -94,7 +96,7 @@ impl View {
             for picture in &laid.pictures {
                 let rect = picture.rect.translate(at.to_vec2());
                 if rect.intersects(view) {
-                    cx.env.images.paint(cx.ui, &picture.path, rect, &p);
+                    cx.env.images.paint(cx.ui, &picture.path, rect, rect.width(), &p);
                 }
             }
             self.marks(cx, &painter, at, *i, laid, &mut click);
@@ -124,6 +126,7 @@ impl View {
             }
             Some(Click::Fold(line)) => self.toggle_fold(cx.doc, line),
             Some(Click::Go(pos)) => self.select(cx.doc, pos..pos),
+            Some(Click::Look(pos)) => out.actions.extend(self.look_at(cx, pos)),
             Some(Click::Shape(pos, shape)) => {
                 if let Some(edit) = table::reshape(&cx.doc.note(), pos, shape) {
                     self.edit(cx.doc, now, |_, _| edit);
@@ -281,6 +284,15 @@ impl View {
                             });
                             ui.copy_text(code.collect::<Vec<_>>().join("\n"));
                             self.copied = Some((l.block, cx.now));
+                        }
+                        if over && m.draws(l.block) {
+                            let at = at - vec2(28.0, 0.0);
+                            let id = self.id.with(("large", block.lines.start));
+                            let glyph = icon::ARROWS_OUT;
+                            if button(ui, painter, at, glyph, "Open large", id, false, &p).clicked()
+                            {
+                                *click = Some(Click::Look(first.start));
+                            }
                         }
                     }
                 }

@@ -11,6 +11,9 @@ fn dialog(ctx: &egui::Context) -> Frame {
 impl App {
     pub(super) fn overlays(&mut self, ctx: &egui::Context) {
         let Some(overlay) = self.overlay.clone() else { return };
+        if overlay == Overlay::Viewer {
+            return self.viewer(ctx);
+        }
         let area = egui::Modal::default_area(egui::Id::unique("overlay"))
             .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0));
         let modal = egui::Modal::new(egui::Id::unique("overlay"))
@@ -42,6 +45,7 @@ impl App {
                     | Overlay::Headings
                     | Overlay::Templates
                     | Overlay::Move(_) => self.picker_list(ui, &overlay),
+                    Overlay::Viewer => {}
                 }
             });
         // Only close what was open before this frame, since a command may open another overlay.

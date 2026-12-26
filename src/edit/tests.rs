@@ -717,6 +717,28 @@ fn moving_through_a_diagram() {
 }
 
 #[test]
+fn every_picture_can_be_opened() {
+    let text = "Words\nand ![[photo.png|60]] more\n![a](photo.png) ![b|40](photo.png)\n\n> - ![[photo.png|50]]";
+    let mut h = pad("pictures-open", text, Look::Read);
+    shot(&mut h, "pictures-open");
+    // The middle of each of them.
+    for (i, (x, y)) in
+        [(120.0, 126.0), (240.0, 230.0), (418.0, 164.0), (158.0, 356.0)].into_iter().enumerate()
+    {
+        h.state_mut().actions.clear();
+        click(&mut h, Pos2::new(x, y), Modifiers::NONE);
+        wait(&mut h);
+        let looked = h.state().actions.first();
+        let Some(Action::Look { all, at }) = looked else { panic!("{i}: {looked:?}") };
+        assert_eq!((all.len(), *at), (4, i));
+    }
+    // Next to them, a click only moves the cursor.
+    h.state_mut().actions.clear();
+    click(&mut h, Pos2::new(418.0, 230.0), Modifiers::NONE);
+    assert_eq!(h.state().actions, []);
+}
+
+#[test]
 fn drawings_can_be_read_on_every_page() {
     let house = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" fill="none"
         stroke="black" stroke-width="3"><path d="M20 40L60 10L100 40M30 34V70H90V34M52 70V50H68V70"/>

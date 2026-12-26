@@ -1935,3 +1935,93 @@ fn every_view_draws() {
     h.state_mut().show(Overlay::Trash);
     shot(&mut h, "trash");
 }
+
+#[test]
+fn pictures_are_shown_large() {
+    let text = "![[a.png]]\n\nIcon\n\n![[b.svg|200]]\n\n```mermaid\ngraph LR\n A[Idea] --> B[Note]\n```\n\n![[no.png]]";
+    let (d, mut h) = harness("viewer", &[("A.md", text), ("a.png", ""), ("b.svg", "")], Look::Live);
+    let photo = image::RgbImage::from_fn(2000, 1000, |x, y| {
+        image::Rgb([
+            (x / 10) as u8,
+            (y / 5) as u8,
+            if (x / 100 + y / 100) % 2 == 0 { 90 } else { 160 },
+        ])
+    });
+    photo.save(d.0.join("Notes/a.png")).unwrap();
+    let drawing = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60">
+        <circle cx="50" cy="30" r="25" fill="#50a070"/></svg>"##;
+    fs::write(d.0.join("Notes/b.svg"), drawing).unwrap();
+    for name in ["Notes/a.png", "Notes/b.svg"] {
+        h.state_mut().images.forget(&d.0.join(name));
+    }
+    let (_, file) = h.state_mut().front().unwrap();
+    let pos = file.doc.text().find("Icon").unwrap();
+    h.run_steps(3);
+    let at = spot(&mut h, pos) - vec2(-60.0, 100.0);
+    let state = |h: &Ui| h.state().viewer.as_ref().map(|v| v.state());
+    click(&mut h, at, PointerButton::Primary, 1);
+    assert_eq!(state(&h), Some((0, 3, 1.0)));
+    shot(&mut h, "viewer-photo");
+    // Larger with the wheel, around the pointer. Dragging moves it.
+    let middle = pos2(600.0, 390.0);
+    h.event(Event::PointerMoved(middle));
+    for _ in 0..4 {
+        h.event(Event::MouseWheel {
+            unit: eframe::egui::MouseWheelUnit::Line,
+            source: eframe::egui::MouseWheelSource::Wheel,
+            delta: vec2(0.0, 1.0),
+            phase: eframe::egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(10);
+    }
+    assert!(state(&h).unwrap().2 > 1.3);
+    drag(&mut h, middle, middle + vec2(2000.0, 40.0));
+    shot(&mut h, "viewer-zoom");
+    assert!(state(&h).unwrap().2 > 1.3);
+    key(&mut h, Modifiers::NONE, Key::Num0);
+    assert_eq!(state(&h).unwrap().2, 1.0);
+    // A click shows it in its full size, and another one all of it.
+    click(&mut h, middle, PointerButton::Primary, 1);
+    let zoom = state(&h).unwrap().2;
+    assert!(zoom > 1.5, "{zoom}");
+    click(&mut h, middle, PointerButton::Primary, 1);
+    assert_eq!(state(&h).unwrap().2, 1.0);
+    // The others are next to it.
+    key(&mut h, Modifiers::NONE, Key::ArrowRight);
+    assert_eq!(state(&h), Some((1, 3, 1.0)));
+    shot(&mut h, "viewer-drawing");
+    h.get_by_label("Next (→)").click();
+    h.run_steps(3);
+    assert_eq!(state(&h), Some((2, 3, 1.0)));
+    shot(&mut h, "viewer-diagram");
+    key(&mut h, Modifiers::NONE, Key::ArrowRight);
+    assert_eq!(state(&h), Some((2, 3, 1.0)));
+    h.event(Event::Copy);
+    h.run_steps(2);
+    assert_eq!(h.state().toast.as_ref().unwrap().text, "Copied");
+    // Writing goes on where it was.
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(4);
+    assert!(h.state().overlay.is_none() && h.state().viewer.is_none());
+    typed(&mut h, "x");
+    assert_eq!(h.state_mut().front().unwrap().1.doc.text().len(), text.len() + 1);
+    click(&mut h, at, PointerButton::Primary, 1);
+    assert!(state(&h).is_some());
+    click(&mut h, pos2(600.0, 70.0), PointerButton::Primary, 1);
+    assert!(state(&h).is_none());
+    // A diagram is edited with a click, so it has a button for this.
+    let pos = h.state_mut().front().unwrap().1.doc.text().find("```mermaid").unwrap();
+    let at = spot(&mut h, pos) + vec2(300.0, 40.0);
+    click(&mut h, at, PointerButton::Secondary, 1);
+    shot(&mut h, "viewer-menu");
+    h.get_by_label_contains("Copy picture");
+    assert!(h.query_by_label_contains("Paste").is_none());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    h.event(Event::PointerMoved(at));
+    h.run_steps(3);
+    shot(&mut h, "viewer-button");
+    h.get_by_label("Open large").click();
+    h.run_steps(3);
+    assert_eq!(state(&h), Some((2, 3, 1.0)));
+}

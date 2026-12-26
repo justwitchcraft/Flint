@@ -16,7 +16,7 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 - **Tables:** edited in place, cell by cell, with columns that line themselves up
 - **Checklists:** click a box and the file updates
 - **Links:** `[[wikilinks]]` with suggestions, previews under the pointer, embeds, backlinks, and link updates when you rename or move notes, files and folders
-- **Pictures and files:** paste a screenshot, drop a file, or drag a note into the text to link it
+- **Pictures and files:** paste a screenshot, drop a file, or drag a note into the text to link it. A click shows pictures and diagrams in the whole window
 - **Workspace:** notes side by side, tabs you can drag and pin, and everything reopens where you left it
 - **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
 - **Finding things:** bookmarks, quick open, search in all notes with operators such as `tag:` and `line:`, find and replace, tags and outline
