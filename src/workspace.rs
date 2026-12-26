@@ -7,12 +7,14 @@ use crate::edit::{Doc, Look, Place, View};
 use crate::graph::Options;
 use crate::history;
 use crate::moves::follow;
+use crate::pdf::is_pdf;
 use crate::search::Sort;
 use crate::ui::bookmarks::Bookmark;
 use crate::ui::files::{Order, Tree};
+use crate::ui::paper::Reader;
 use crate::ui::search::Search;
 use crate::ui::tags::Tags;
-use crate::vault::{Vault, stem};
+use crate::vault::{Vault, name, stem};
 use chrono::{DateTime, Utc};
 use eframe::egui::Id;
 use serde::{Deserialize, Serialize};
@@ -27,6 +29,8 @@ const LONGEST: Duration = Duration::from_secs(5);
 const KEPT: usize = 40;
 /// Panes narrower than this are of no use, so no more are added.
 const MOST_PANES: usize = 4;
+/// Files of which it is remembered how far they were read.
+const BOOKS: usize = 200;
 
 /// What a tab shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +38,8 @@ pub enum Page {
     /// Recent notes and a few commands, for new tabs.
     Start,
     Note(PathBuf),
+    /// A PDF file.
+    Pdf(PathBuf),
     Graph,
     Tasks,
 }
@@ -46,10 +52,23 @@ impl Page {
         }
     }
 
+    pub fn pdf(&self) -> Option<&Path> {
+        match self {
+            Page::Pdf(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// The file that is shown.
+    pub fn path(&self) -> Option<&Path> {
+        self.note().or(self.pdf())
+    }
+
     pub fn name(&self) -> String {
         match self {
             Page::Start => "New tab".into(),
             Page::Note(p) => stem(p),
+            Page::Pdf(p) => name(p),
             Page::Graph => "Graph".into(),
             Page::Tasks => "Tasks".into(),
         }
@@ -157,6 +176,8 @@ pub struct Tab {
     pub page: Page,
     pub look: Look,
     pub view: View,
+    /// The place in a PDF, instead of a view of a note.
+    pub reader: Reader,
     pub pinned: bool,
     /// The title while it is being edited.
     pub title: Option<String>,
@@ -304,18 +325,33 @@ impl App {
         view
     }
 
-    fn fresh_tab(&mut self, page: Page, look: Look, place: Option<&Place>) -> Tab {
-        let (id, view) = (self.number(), self.fresh_view(&page, place));
-        let (back, forward) = Default::default();
-        Tab { id, page, look, view, pinned: false, title: None, back, forward }
+    fn fresh_reader(&self, page: &Page, place: Option<&Place>) -> Reader {
+        let place = place.or_else(|| self.memory.places.get(page.pdf()?));
+        Reader::new(place.map(Place::page).unwrap_or_default())
     }
 
-    /// Shows a page. Returns false if it is a note that does not exist.
+    fn fresh_tab(&mut self, page: Page, look: Look, place: Option<&Place>) -> Tab {
+        let (id, view) = (self.number(), self.fresh_view(&page, place));
+        let reader = self.fresh_reader(&page, place);
+        let (back, forward) = Default::default();
+        Tab { id, page, look, view, reader, pinned: false, title: None, back, forward }
+    }
+
+    /// Makes sure that a page can be shown. Notes and files may be gone.
+    fn ready(&mut self, page: &Page) -> bool {
+        match page {
+            Page::Note(path) => self.load(path),
+            Page::Pdf(path) => self.vault.as_ref().is_some_and(|v| v.abs(path).is_file()),
+            _ => true,
+        }
+    }
+
+    /// Shows a page. Returns false if it is a note or a file that does not exist.
     pub fn open(&mut self, page: Page, to: To) -> bool {
+        if !self.ready(&page) {
+            return false;
+        }
         if let Page::Note(path) = &page {
-            if !self.load(path) {
-                return false;
-            }
             self.used(path);
         }
         if to == To::Side {
@@ -337,11 +373,11 @@ impl App {
         // Empty tabs are there to be filled, pinned ones keep what they show.
         if pane.tab().is_some_and(|t| t.page == Page::Start || stay && !t.pinned) {
             let past = self.leave(self.focus);
-            let view = self.fresh_view(&page, None);
+            let (view, reader) = (self.fresh_view(&page, None), self.fresh_reader(&page, None));
             let Some(tab) = self.tab_mut() else { return false };
             tab.back.extend(past.filter(|p| p.page != Page::Start));
             tab.forward.clear();
-            (tab.page, tab.view, tab.title) = (page, view, None);
+            (tab.page, tab.view, tab.reader, tab.title) = (page, view, reader, None);
         } else {
             let tab = self.fresh_tab(page, look, None);
             let pane = &mut self.panes[self.focus];
@@ -374,8 +410,20 @@ impl App {
                 self.memory.places.insert(path.clone(), place.clone());
             }
             self.save(&path);
+        } else if let Some(path) = page.pdf() {
+            place = Place::on_page(tab.reader.place);
+            self.memory.places.insert(path.to_owned(), place.clone());
         }
         Some(Past { page, place })
+    }
+
+    /// Lets the way back lead to the place that is shown now.
+    pub fn step_from(&mut self) {
+        let past = self.leave(self.focus);
+        if let Some(tab) = self.tab_mut() {
+            tab.back.extend(past);
+            tab.forward.clear();
+        }
     }
 
     /// The pane to the right of the current one, which is added if necessary.
@@ -393,18 +441,18 @@ impl App {
             let Some(tab) = self.tab_mut() else { return };
             let from = if back { &mut tab.back } else { &mut tab.forward };
             let Some(past) = from.pop() else { return };
-            // Notes may be gone by now.
-            if past.page.note().is_some_and(|p| !self.load(p)) {
+            if !self.ready(&past.page) {
                 continue;
             }
             let here = self.leave(self.focus);
             let view = self.fresh_view(&past.page, Some(&past.place));
+            let reader = self.fresh_reader(&past.page, Some(&past.place));
             if let Some(p) = past.page.note() {
                 self.used(p);
             }
             let Some(tab) = self.tab_mut() else { return };
             if back { &mut tab.forward } else { &mut tab.back }.extend(here);
-            (tab.page, tab.view, tab.title) = (past.page, view, None);
+            (tab.page, tab.view, tab.reader, tab.title) = (past.page, view, reader, None);
             self.focus_editor = true;
             return self.remember();
         }
@@ -463,7 +511,7 @@ impl App {
 
     pub fn reopen_tab(&mut self) {
         while let Some(c) = self.memory.closed.pop() {
-            if c.tab.page.note().is_some_and(|p| !self.load(p)) {
+            if !self.ready(&c.tab.page) {
                 continue;
             }
             let mut tab = self.fresh_tab(c.tab.page, c.tab.look, Some(&c.tab.place));
@@ -624,7 +672,7 @@ impl App {
         self.recent.retain(|p| !p.starts_with(path));
         for pane in (0..self.panes.len()).rev() {
             for i in (0..self.panes[pane].tabs.len()).rev() {
-                let Some(p) = self.panes[pane].tabs[i].page.note() else { continue };
+                let Some(p) = self.panes[pane].tabs[i].page.path() else { continue };
                 if p.starts_with(path) {
                     self.panes[pane].tabs.remove(i);
                     let before = self.panes.len();
@@ -644,7 +692,7 @@ impl App {
         }
         let fix = |p: &mut PathBuf| *p = follow(p, from, to);
         let page = |p: &mut Page| {
-            if let Page::Note(p) = p {
+            if let Page::Note(p) | Page::Pdf(p) = p {
                 fix(p);
             }
         };
@@ -704,20 +752,24 @@ impl App {
             let mut tabs = Vec::new();
             for t in &mut pane.tabs {
                 let file = t.page.note().and_then(|p| self.files.get(p));
-                let place = file.map(|f| t.view.place(&f.doc)).unwrap_or_default();
-                if let Some(p) = t.page.note() {
+                let place = match file {
+                    Some(f) => t.view.place(&f.doc),
+                    None => Place::on_page(t.reader.place),
+                };
+                if let Some(p) = t.page.path() {
                     self.memory.places.insert(p.to_owned(), place.clone());
                 }
                 tabs.push(SavedTab { page: t.page.clone(), look: t.look, pinned: t.pinned, place });
             }
             panes.push(SavedPane { tabs, active: pane.active, share: pane.share });
         }
-        // Only the places of recent notes are worth keeping.
+        // Only the places of recent notes are worth keeping, but books take longer to read.
         let place = |p: &PathBuf| Some((p.clone(), self.memory.places.get(p)?.clone()));
+        let books = self.memory.places.keys().filter(|p| is_pdf(p)).take(BOOKS);
         let session = Session {
             panes,
             focus: self.focus,
-            places: self.recent.iter().filter_map(place).collect(),
+            places: self.recent.iter().chain(books).filter_map(place).collect(),
             recent: self.recent.clone(),
             expanded: self.expanded.iter().cloned().collect(),
             searches: self.search.history.clone(),
@@ -757,7 +809,7 @@ impl App {
         for (k, saved) in s.panes.into_iter().enumerate() {
             let mut pane = Pane { share: saved.share.clamp(0.05, 1.0), ..Default::default() };
             for (i, t) in saved.tabs.into_iter().enumerate() {
-                if t.page.note().is_some_and(|p| !self.load(p)) {
+                if !self.ready(&t.page) {
                     continue;
                 }
                 if i <= saved.active {

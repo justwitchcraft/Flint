@@ -12,6 +12,7 @@ use crate::date;
 use crate::edit::{Asked, Env, Look};
 use crate::export::For;
 use crate::names::{REFUSED, clean_name};
+use crate::pdf::is_pdf;
 use crate::render::same_heading;
 use crate::theme::{self, Palette};
 use crate::vault::stem;
@@ -160,6 +161,7 @@ impl App {
         match &shown {
             None | Some(Page::Start) => self.start(&mut child),
             Some(Page::Note(path)) => self.note(&mut child, i, page, path),
+            Some(Page::Pdf(path)) => self.pdf_page(&mut child, i, page, path),
             Some(Page::Graph) => self.graph_page(&mut child, i),
             Some(Page::Tasks) => self.tasks_page(&mut child, i),
         }
@@ -179,7 +181,7 @@ impl App {
             }
             Some(Act::Split(k)) => self.split_tab((i, k), i),
             Some(Act::Bookmark(k)) => {
-                if let Some(path) = self.panes[i].tabs[k].page.note().map(Path::to_owned) {
+                if let Some(path) = self.panes[i].tabs[k].page.path().map(Path::to_owned) {
                     self.bookmark(Bookmark::File(path));
                 }
             }
@@ -340,7 +342,7 @@ impl App {
                 *act = Some(what);
             }
         }
-        if let Some(path) = tab.page.note() {
+        if let Some(path) = tab.page.path() {
             ui.separator();
             let on = self.bookmarked(&Bookmark::File(path.to_owned()));
             let name = if on { "Remove bookmark" } else { "Bookmark" };
@@ -352,7 +354,9 @@ impl App {
                 let link = self.vault.as_ref().map(|v| v.link_to(path)).unwrap_or_default();
                 ui.copy_text(format!("[[{link}]]"));
             }
-            if let Some(what) = export_menu(ui) {
+            if tab.page.note().is_some()
+                && let Some(what) = export_menu(ui)
+            {
                 *act = Some(Act::Export(k, what));
             }
         }
@@ -379,7 +383,7 @@ impl App {
             Drag::Tab(p, i) => self.move_tab((*p, *i), (pane, at)),
             Drag::Path(path) | Drag::Bookmark(_, Some(path)) => {
                 self.focus = pane;
-                self.open_note(path, To::NewTab);
+                self.open_path(path, To::NewTab);
             }
             Drag::Bookmark(_, None) => {}
         }
@@ -399,7 +403,7 @@ impl App {
             let text = self.panes[pane].tab();
             let text = text.is_some_and(|t| t.page.note().is_some() && t.look != Look::Read);
             // Over text it becomes a link.
-            if !crate::vault::is_note(p) || text && !side {
+            if !crate::vault::is_note(p) && !is_pdf(p) || text && !side {
                 return;
             }
         }
@@ -424,7 +428,7 @@ impl App {
             Drag::Bookmark(_, None) => {}
             Drag::Path(path) | Drag::Bookmark(_, Some(path)) => {
                 self.focus = pane;
-                self.open_note(path, if side { To::Side } else { To::Reuse });
+                self.open_path(path, if side { To::Side } else { To::Reuse });
             }
         }
     }

@@ -9,7 +9,7 @@ use crate::edit::{Look, inline};
 use crate::find::{Options, Pattern, fold};
 use crate::graph::Web;
 use crate::md;
-use crate::vault::{Note, Vault};
+use crate::vault::{Note, Vault, is_note};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -647,9 +647,18 @@ pub fn everywhere<T: Send>(vault: &Vault, f: impl Fn(&Note) -> Option<T> + Sync)
 
 /// Notes that link to `path`, with the lines the links are on.
 pub fn backlinks(vault: &Vault, web: &Web, path: &Path) -> Vec<Found> {
-    let from = web.leading_to(path).filter_map(|p| vault.notes.get(p));
-    let found = from.filter_map(|n| {
-        let mine = |l: &&md::Link| vault.resolve(&l.target, &n.path).as_deref() == Some(path);
+    // Only notes are part of the web, but other files have links to them as well.
+    let note = is_note(path);
+    let from: Vec<&Note> = if note {
+        web.leading_to(path).filter_map(|p| vault.notes.get(p)).collect()
+    } else {
+        vault.notes.values().collect()
+    };
+    let found = from.into_iter().filter_map(|n| {
+        let mine = |l: &&md::Link| {
+            let to = if note { Vault::resolve } else { Vault::resolve_file };
+            to(vault, &l.target, &n.path).as_deref() == Some(path)
+        };
         let marks: Vec<_> = n.info.links.iter().filter(mine).map(|l| l.range.clone()).collect();
         (!marks.is_empty()).then(|| Found::new(n, marks))
     });

@@ -72,7 +72,7 @@ Items are checked off in the commit that finishes them.
 
 - [x] Rename tags in all notes
 - [x] Turn a selection or section into a note of its own
-- [ ] Pages of a PDF in the note
+- [x] PDF files, to read beside notes and to show in them
 - [ ] Canvas files, in the open format that Obsidian uses for them
 - [ ] A table of notes by their properties
 - [x] Spelling, with the dictionaries of the system

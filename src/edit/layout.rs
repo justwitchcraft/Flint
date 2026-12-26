@@ -790,9 +790,8 @@ impl Layouter<'_, '_> {
         for e in images {
             let Kind::Image { dest, alt } = &e.kind else { continue };
             let picture = match dest {
-                Dest::Note { target, .. } if is_image(target) => {
-                    let file = self.env.vault.resolve_file(target, self.env.note);
-                    let path = file.map(|f| self.env.vault.abs(&f));
+                Dest::Note { target, heading } => {
+                    let path = picture::file(self.env.vault, target, heading, self.env.note);
                     path.and_then(|p| Some((self.env.images.size(&p)?, p)))
                 }
                 _ => None,

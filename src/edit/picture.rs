@@ -8,14 +8,25 @@ use super::shown::Look;
 use super::view::{Cx, Output, View};
 use crate::buffer::{Change, Edit, Sel};
 use crate::md::Dest;
+use crate::pdf;
 use crate::render::{Action, Sight, is_image};
+use crate::vault::Vault;
 use eframe::egui::{Align2, Color32, CursorIcon, Painter, Pos2, Rect, Response, Vec2, vec2};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 /// Pictures cannot be made smaller than this with the mouse.
 const SMALLEST: f32 = 24.0;
 /// Where the mouse can take the edge of a picture.
 const EDGE: f32 = 14.0;
+
+/// The file of a picture that a note shows, or the page of a PDF.
+pub fn file(vault: &Vault, target: &str, heading: &Option<String>, note: &Path) -> Option<PathBuf> {
+    let paged = pdf::is_pdf(Path::new(target));
+    let file = vault.resolve_file(target, note).filter(|_| paged || is_image(target))?;
+    let path = vault.abs(&file);
+    Some(if paged { pdf::page(&path, pdf::page_in(heading.as_deref())) } else { path })
+}
 
 /// Everything that is written for the picture that starts at a position.
 pub fn written(n: &Note, pos: usize) -> Option<Range<usize>> {
@@ -251,14 +262,19 @@ impl View {
             if l.inline() && text[from..to].contains("![") {
                 let para = m.paragraph(text, i);
                 for e in inline::parse(&para.text, &m.refs) {
-                    if let Kind::Image { dest: Dest::Note { target, .. }, .. } = &e.kind
-                        && is_image(target)
-                        && let Some(file) = cx.env.vault.resolve_file(target, cx.env.note)
-                        && let path = cx.env.vault.abs(&file)
-                        && cx.env.images.size(&path).is_some()
-                    {
-                        all.push((para.to_note(e.range.start), Sight::Picture(path)));
+                    let Kind::Image { dest, .. } = &e.kind else { continue };
+                    let Dest::Note { target, heading } = dest else { continue };
+                    let path = file(cx.env.vault, target, heading, cx.env.note);
+                    let Some(path) = path.filter(|p| cx.env.images.size(p).is_some()) else {
+                        continue;
+                    };
+                    let at = para.to_note(e.range.start);
+                    // There is more to a file than the page that is shown of it.
+                    if at == pos && pdf::split(&path).is_some() {
+                        let new_tab = cx.ui.input(|i| i.modifiers.command);
+                        return Some(Action::Open { dest: dest.clone(), new_tab });
                     }
+                    all.push((at, Sight::Picture(path)));
                 }
             }
             i = span.end.max(i + 1);

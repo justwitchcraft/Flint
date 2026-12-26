@@ -2,10 +2,12 @@
 
 use crate::diagram::Diagrams;
 use crate::math::Formulas;
+use crate::pdf::{self, Paper, Papers, Trouble};
 use crate::svg::{self, Drawing};
 use crate::theme::{Palette, contrast};
 use eframe::egui::{
-    Color32, ColorImage, Context, Image, Rect, TextureHandle, TextureOptions, Ui, Vec2, vec2,
+    Color32, ColorImage, Context, Image, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions,
+    Ui, Vec2, vec2,
 };
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader};
@@ -46,9 +48,24 @@ impl Images {
         if let Some(file) = files.all.get(path) {
             return file.size;
         }
-        let size = measure(path);
+        let size = match pdf::split(path) {
+            // Large files are not read right here. Their pages may turn out to be different.
+            Some((file, n)) => files.papers.size(file, n),
+            None => measure(path),
+        };
         files.add(path, size, None);
         size
+    }
+
+    /// A PDF file, once it was read.
+    pub fn paper(&self, ctx: &Context, file: &Path) -> Option<Result<Arc<Paper>, Trouble>> {
+        let first = pdf::page(file, 0);
+        let known = || self.files.borrow().papers.known(file);
+        if known().is_none() {
+            // Whoever paints a page reads the file first.
+            self.show(ctx, &first, 1.0);
+        }
+        known().or_else(|| self.size(&first).is_none().then_some(Err(Trouble::Missing)))
     }
 
     /// Makes a drawing known that is not in a file, under a name that ends like one.
@@ -74,6 +91,17 @@ impl Images {
     pub fn paint(&self, ui: &Ui, path: &Path, rect: Rect, width: f32, p: &Palette) {
         let found = self.show(ui.ctx(), path, width * ui.pixels_per_point());
         let shown = found.as_ref().map_or(0.0, |f| f.appeared);
+        if pdf::split(path).is_some() {
+            ui.painter().rect_filled(rect, 3, Color32::WHITE);
+            if let Some(found) = found {
+                let image = Image::new((found.texture.id(), rect.size()));
+                let image = image.tint(Color32::WHITE.gamma_multiply(shown));
+                image.corner_radius(3).paint_at(ui, rect);
+            }
+            let line = Stroke::new(1.0, p.line);
+            ui.painter().rect_stroke(rect, 3, line, StrokeKind::Outside);
+            return;
+        }
         if shown < 1.0 {
             ui.painter().rect_filled(rect, 6, p.inset.gamma_multiply(1.0 - shown));
         }
@@ -92,9 +120,10 @@ impl Images {
     pub fn whole(&self, path: &Path, paper: Option<Color32>) -> Option<ColorImage> {
         let size = self.size(path)?;
         let svg = self.files.borrow().all.get(path).and_then(|f| f.svg.clone());
+        let papers = self.files.borrow().papers.clone();
         // Drawings are often shown larger than they are.
-        let width = if is_drawing(path) { exact(size, size.x * 2.0, 8192.0) } else { u32::MAX };
-        let image = Job { path: path.to_owned(), svg, version: 0, width }.read()?.image;
+        let width = if is_sharp(path) { exact(size, size.x * 2.0, 8192.0) } else { u32::MAX };
+        let image = Job { path: path.to_owned(), svg, version: 0, width, papers }.read()?.image;
         let Some(paper) = paper else { return Some(image) };
         let paper = Color32::from_rgb(paper.r(), paper.g(), paper.b());
         let pixels = image.pixels().iter().map(|c| paper.blend(*c)).collect();
@@ -102,13 +131,19 @@ impl Images {
     }
 
     pub fn clear(&mut self) {
-        self.files.borrow_mut().all.clear();
+        let mut files = self.files.borrow_mut();
+        files.all.clear();
+        files.papers = Papers::default();
     }
 
     /// Reads a picture again the next time it is shown.
     pub fn forget(&mut self, path: &Path) {
         let mut files = self.files.borrow_mut();
-        if files.all.remove(path).is_some() {
+        files.papers.forget(path);
+        let before = files.all.len();
+        // The pages of a file go with it.
+        files.all.retain(|p, _| !p.starts_with(path));
+        if files.all.len() != before {
             files.changes += 1;
         }
     }
@@ -184,6 +219,7 @@ impl Sheet {
 #[derive(Default)]
 struct Files {
     all: HashMap<PathBuf, File>,
+    papers: Papers,
     readers: Option<Readers>,
     /// How many files there were.
     count: u64,
@@ -202,7 +238,7 @@ impl Files {
         let (now, side) = ctx.input(|i| (i.time, i.max_texture_side));
         let frame = ctx.cumulative_pass_nr();
         self.listen(ctx, Duration::ZERO, now);
-        let width = if is_drawing(path) {
+        let width = if is_sharp(path) {
             exact(size, width, side as f32)
         } else {
             enough(size, width, side as f32)
@@ -210,8 +246,8 @@ impl Files {
         let file = self.all.get_mut(path)?;
         if let Entry::Vacant(place) = file.sheets.entry(width) {
             place.insert(Sheet::Asked);
-            let (svg, version) = (file.svg.clone(), file.version);
-            let job = Job { path: path.to_owned(), svg, version, width };
+            let (svg, version, papers) = (file.svg.clone(), file.version, self.papers.clone());
+            let job = Job { path: path.to_owned(), svg, version, width, papers };
             self.readers.get_or_insert_with(|| Readers::new(ctx)).ask(job);
             // Tests see everything at once.
             let wait = if cfg!(test) { Duration::from_secs(10) } else { Duration::ZERO };
@@ -307,11 +343,17 @@ pub fn is_drawing(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))
 }
 
+/// Whether something can be painted in any size without getting blurry.
+pub fn is_sharp(path: &Path) -> bool {
+    is_drawing(path) || pdf::split(path).is_some()
+}
+
 struct Job {
     path: PathBuf,
     svg: Option<Arc<str>>,
     version: u64,
     width: u32,
+    papers: Papers,
 }
 
 impl Job {
@@ -322,7 +364,7 @@ impl Job {
                 let picture = paint(svg, true, self.width)?;
                 Some(Picture { reads: Reads::ANYWHERE, ..picture })
             }
-            None => read(&self.path, self.width),
+            None => read(&self.path, self.width, &self.papers),
         }
     }
 }
@@ -413,6 +455,9 @@ fn across(turned: Orientation) -> bool {
 
 /// The size of a picture, for which only its beginning has to be read.
 pub fn measure(path: &Path) -> Option<Vec2> {
+    if let Some((file, n)) = pdf::split(path) {
+        return Papers::default().read(file).ok()?.pages.get(n).copied();
+    }
     if is_drawing(path) {
         let mut start = String::new();
         // Comments and the like come before the size.
@@ -428,7 +473,7 @@ pub fn measure(path: &Path) -> Option<Vec2> {
 
 /// A picture that is not wider than asked for, and stands upright.
 pub fn reduced(path: &Path, width: u32) -> Option<ColorImage> {
-    read(path, width).map(|p| p.image)
+    read(path, width, &Papers::default()).map(|p| p.image)
 }
 
 fn paint(svg: &str, trim: bool, width: u32) -> Option<Picture> {
@@ -437,7 +482,14 @@ fn paint(svg: &str, trim: bool, width: u32) -> Option<Picture> {
     Some(Picture { reads: Reads::new(&image), image, size: drawing.size })
 }
 
-fn read(path: &Path, width: u32) -> Option<Picture> {
+fn read(path: &Path, width: u32, papers: &Papers) -> Option<Picture> {
+    if let Some((file, n)) = pdf::split(path) {
+        let paper = papers.read(file).ok()?;
+        let (size, image) = (*paper.pages.get(n)?, paper.paint(n, width)?);
+        // Whoever sees a page can also select what is on it.
+        paper.write_out(n);
+        return Some(Picture { reads: Reads::ANYWHERE, image, size });
+    }
     if is_drawing(path) {
         return paint(&std::fs::read_to_string(path).ok()?, false, width);
     }
@@ -482,7 +534,8 @@ mod tests {
         encoder.write_image(&pixels, 32, 16, ExtendedColorType::L8).unwrap();
         assert_eq!(measure(&path), Some(vec2(16.0, 32.0)));
         for width in [16, 8] {
-            let Picture { image: picture, size, .. } = read(&path, width).unwrap();
+            let Picture { image: picture, size, .. } =
+                read(&path, width, &Papers::default()).unwrap();
             let [w, h] = picture.resolution();
             assert_eq!(([w, h], size), ([width as usize, width as usize * 2], vec2(16.0, 32.0)));
             assert!(picture[(w / 2, h / 8)].r() < 40 && picture[(w / 2, h - 2)].r() > 200);

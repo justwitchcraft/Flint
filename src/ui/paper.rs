@@ -1,0 +1,532 @@
+//! The page on which PDF files are read.
+
+use super::menu::entry;
+use super::{job, pane::FOOT};
+use crate::app::App;
+use crate::cmd::{Cmd, shortcut_text};
+use crate::pdf::{self, Paper, Place, Text, To, Trouble};
+use crate::render::{Action, Dest};
+use crate::vault::{name, stem};
+use crate::workspace::{self, Page};
+use eframe::egui::{
+    self, Align, CursorIcon, Event, EventFilter, Id, Key, Label, Layout, Modifiers, Pos2, Rect,
+    ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
+};
+use egui_phosphor::regular as icon;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Room between the pages, and beside them.
+const GAP: f32 = 14.0;
+const SIDE: f32 = 18.0;
+/// Pages are not larger than this at first, compared to paper. Wide windows would make them huge.
+const LARGE: f32 = 1.45;
+/// How much smaller and larger they can be made.
+const ZOOM: (f32, f32) = (0.3, 6.0);
+/// Pages are only painted again once their size has stayed the same for this long.
+const PAUSE: f64 = 0.12;
+/// Where a page is seen after going to something on it.
+const ABOVE: f32 = 24.0;
+
+/// A letter: its page, and where it is in the text of that.
+type Spot = (usize, usize);
+
+/// How far someone has read in a PDF, and what they look at.
+pub struct Reader {
+    /// What is at the top edge.
+    pub place: Place,
+    /// The place is new, and the view has to go there first.
+    moved: bool,
+    zoom: f32,
+    /// How far the middle of the window is from the middle of the pages, in points.
+    aside: f32,
+    /// How large pages were when they were seen last.
+    scale: f32,
+    /// How large they were painted, and since when another size is wanted.
+    painted: f32,
+    since: f64,
+    /// Selected text, from where it was started to where it goes.
+    chosen: Option<(Spot, Spot)>,
+    /// The number of a page that is being typed.
+    asked: Option<String>,
+    #[cfg(test)]
+    probe: Vec<Pos2>,
+}
+
+impl Reader {
+    pub fn new(place: Place) -> Self {
+        Self {
+            place,
+            moved: true,
+            zoom: 1.0,
+            aside: 0.0,
+            scale: 0.0,
+            painted: 0.0,
+            since: 0.0,
+            chosen: None,
+            asked: None,
+            #[cfg(test)]
+            probe: Vec::new(),
+        }
+    }
+
+    pub fn go(&mut self, (page, y): Place) {
+        // What is meant should not stick to the edge.
+        let y = if y > 0.0 { (y - ABOVE).max(0.0) } else { -GAP * 0.6 };
+        (self.place, self.moved) = ((page, y), true);
+    }
+
+    /// Where a page is on the screen, and how large.
+    #[cfg(test)]
+    pub fn probe(&self, n: usize) -> (Pos2, f32) {
+        (self.probe[n], self.scale)
+    }
+
+    /// The selected part of a page.
+    fn part(&self, n: usize, text: &Text) -> Option<Range<usize>> {
+        let (a, b) = self.chosen.map(|(a, b)| (a.min(b), a.max(b)))?;
+        let from = if n == a.0 { a.1 } else { 0 };
+        let to = if n == b.0 { b.1 } else { text.all.len() };
+        (a.0 <= n && n <= b.0 && from < to).then_some(from..to)
+    }
+
+    /// The selected text, and the page on which it begins.
+    pub fn text(&self, paper: &Paper) -> Option<(usize, String)> {
+        let (a, b) = self.chosen?;
+        let mut out = String::new();
+        let mut first = None;
+        for n in a.0.min(b.0)..=a.0.max(b.0) {
+            let Some(text) = paper.written(n).map(|w| &w.text) else { continue };
+            let Some(part) = self.part(n, text).map(|p| text.copy(&p)) else { continue };
+            if part.is_empty() {
+                continue;
+            }
+            // Sentences go on across the edge of a page.
+            let open = out.ends_with(|c: char| c.is_alphanumeric() || ",;-–".contains(c));
+            let open = open && part.starts_with(char::is_lowercase);
+            out.push_str(if out.is_empty() {
+                ""
+            } else if open {
+                " "
+            } else {
+                "\n\n"
+            });
+            out.push_str(&part);
+            first = first.or(Some(n));
+        }
+        first.map(|n| (n, out))
+    }
+}
+
+/// Where the pages are, from the top left of all of them.
+struct Sheets<'a> {
+    pages: &'a [Vec2],
+    scale: f32,
+    tops: Vec<f32>,
+    size: Vec2,
+}
+
+impl<'a> Sheets<'a> {
+    fn new(pages: &'a [Vec2], room: Vec2, zoom: f32) -> Self {
+        let widest = pages.iter().map(|p| p.x).fold(1.0, f32::max);
+        let scale = ((room.x - SIDE * 2.0).max(60.0) / widest).min(LARGE) * zoom;
+        let mut y = GAP;
+        let top = |p: &Vec2| {
+            let top = y;
+            y += (p.y * scale).round() + GAP;
+            top
+        };
+        let tops = pages.iter().map(top).collect();
+        Self { pages, scale, tops, size: vec2(room.x.max(widest * scale + SIDE * 2.0), y) }
+    }
+
+    fn rect(&self, n: usize) -> Rect {
+        let size = (self.pages[n] * self.scale).round();
+        Rect::from_min_size(pos2(((self.size.x - size.x) / 2.0).round(), self.tops[n]), size)
+    }
+
+    /// The page at a height, and how far from its top that is, in points.
+    fn place(&self, y: f32) -> Place {
+        // The room above a page belongs to it.
+        let n = self.tops.partition_point(|t| *t - GAP <= y).saturating_sub(1);
+        (n, (y - self.tops[n]) / self.scale)
+    }
+
+    fn y(&self, (n, y): Place) -> f32 {
+        self.tops[n.min(self.tops.len() - 1)] + y * self.scale
+    }
+}
+
+impl App {
+    /// Opens a file that is not a note the way that fits it.
+    pub fn open_page(&mut self, path: &Path, n: usize, to: workspace::To) -> bool {
+        let page = Page::Pdf(path.to_owned());
+        let known = self.on_page(&page);
+        if !self.open(page, to) {
+            self.say(format!("There is no {}", name(path)));
+            return false;
+        }
+        // Without a page to go to, reading goes on where it was left.
+        if let Some(tab) = self.tab_mut().filter(|_| n > 0 || known) {
+            tab.reader.go((n, 0.0));
+        }
+        true
+    }
+
+    /// Follows a link inside of a file. The way back is remembered.
+    pub(super) fn turn_to(&mut self, place: Place) {
+        self.step_from();
+        if let Some(tab) = self.tab_mut() {
+            tab.reader.go(place);
+        }
+        self.focus_editor = true;
+    }
+
+    /// The PDF in front, if it was read.
+    pub fn paper_in_front(&self, ctx: &egui::Context) -> Option<Arc<Paper>> {
+        let path = self.tab()?.page.pdf()?;
+        self.images.paper(ctx, &self.vault.as_ref()?.abs(path))?.ok()
+    }
+
+    pub(super) fn pdf_page(&mut self, ui: &mut Ui, pane: usize, page: Rect, path: &Path) {
+        let p = self.palette;
+        let front = pane == self.focus;
+        let body = Rect::from_min_max(page.min, page.max - vec2(0.0, FOOT));
+        let Some(file) = self.vault.as_ref().map(|v| v.abs(path)) else { return };
+        let paper = match self.images.paper(ui.ctx(), &file) {
+            Some(Ok(paper)) => paper,
+            Some(Err(trouble)) => return self.no_pages(ui, path, trouble),
+            None => return,
+        };
+        let active = self.panes[pane].active;
+        let Some(tab) = self.panes[pane].tabs.get_mut(active) else { return };
+        let id = tab.view.id;
+        let reader = &mut tab.reader;
+        reader.place.0 = reader.place.0.min(paper.pages.len() - 1);
+
+        let r = ui.interact(body, id, Sense::click_and_drag());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, true, name(path)));
+        let free = ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        if front && self.focus_editor && free {
+            self.focus_editor = false;
+            ui.memory_mut(|m| m.request_focus(id));
+        } else if r.clicked() || r.drag_started() {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let focused = ui.memory(|m| m.has_focus(id));
+        if focused {
+            let keys = EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|m| m.set_focus_lock_filter(id, keys));
+        }
+        let ctx = ui.ctx().clone();
+        let key = |k: Key| focused && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+
+        // What is under the pointer stays there when the pages become larger.
+        let pointer = ui.ctx().pointer_latest_pos().filter(|_| r.contains_pointer());
+        let pinch = if pointer.is_some() { ui.input(|i| i.zoom_delta()) } else { 1.0 };
+        let mut by = pinch;
+        by *= if key(Key::Plus) || key(Key::Equals) { 1.2 } else { 1.0 };
+        by /= if key(Key::Minus) { 1.2 } else { 1.0 };
+        let zoom = if key(Key::Num0) { 1.0 } else { (reader.zoom * by).clamp(ZOOM.0, ZOOM.1) };
+        let before = Sheets::new(&paper.pages, body.size(), reader.zoom);
+        let sheets = Sheets::new(&paper.pages, body.size(), zoom);
+        let middle = body.width() / 2.0;
+        if zoom != reader.zoom {
+            let at = pointer.filter(|_| pinch != 1.0).map_or(vec2(middle, 0.0), |x| x - body.min);
+            let held = before.place(before.y(reader.place) + at.y);
+            let across = reader.aside + (at.x - middle) / before.scale;
+            reader.place = sheets.place(sheets.y(held) - at.y);
+            reader.aside = across - (at.x - middle) / sheets.scale;
+            reader.zoom = zoom;
+        }
+        // Pages are painted as large as they are shown, but not for every step on the way.
+        if reader.painted != sheets.scale {
+            if reader.scale != sheets.scale {
+                reader.since = self.now;
+            }
+            if reader.painted == 0.0 || self.now - reader.since >= PAUSE {
+                reader.painted = sheets.scale;
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
+        let start = reader.moved || reader.scale != sheets.scale;
+        (reader.moved, reader.scale) = (false, sheets.scale);
+
+        let mut child = ui.new_child(UiBuilder::new().max_rect(body).id_salt(id));
+        child.set_clip_rect(body.intersect(ui.clip_rect()));
+        // On white pages, a shadow at the edge of the window looks like dirt.
+        child.spacing_mut().scroll.fade.strength = 0.0;
+        let mut area = ScrollArea::both().id_salt("pages").auto_shrink(false);
+        if start {
+            let x = (sheets.size.x - body.width()) / 2.0 + reader.aside * sheets.scale;
+            area = area.scroll_offset(vec2(x.max(0.0), sheets.y(reader.place).max(0.0)));
+        }
+        let mut step = 0.0;
+        step += if key(Key::ArrowDown) { 60.0 } else { 0.0 };
+        step -= if key(Key::ArrowUp) { 60.0 } else { 0.0 };
+        step += if key(Key::PageDown) || key(Key::Space) { body.height() * 0.9 } else { 0.0 };
+        step -= if key(Key::PageUp) { body.height() * 0.9 } else { 0.0 };
+        let turn = i32::from(key(Key::ArrowRight)) - i32::from(key(Key::ArrowLeft));
+        let end = (key(Key::Home), key(Key::End));
+
+        let mut go = None;
+        let sharp = reader.painted;
+        let out = area.show_viewport(&mut child, |ui, view| {
+            let (all, _) = ui.allocate_exact_size(sheets.size, Sense::hover());
+            let first = sheets.place(view.top()).0;
+            for n in first..paper.pages.len() {
+                let rect = sheets.rect(n);
+                if rect.top() > view.bottom() {
+                    break;
+                }
+                let rect = rect.translate(all.min.to_vec2());
+                let rect = egui::emath::GuiRounding::round_to_pixels(rect, ui.pixels_per_point());
+                let width = (paper.pages[n].x * sharp).round();
+                self.images.paint(ui, &pdf::page(&file, n), rect, width, &p);
+                let Some(written) = paper.written(n) else { continue };
+                if let Some(part) = reader.part(n, &written.text) {
+                    for area in written.text.areas(&part) {
+                        let area = (area * sheets.scale).translate(rect.min.to_vec2());
+                        let color = p.accent.gamma_multiply(0.34);
+                        ui.painter().rect_filled(area.expand2(vec2(0.5, 0.0)), 2, color);
+                    }
+                }
+            }
+            if step != 0.0 {
+                ui.scroll_with_delta(vec2(0.0, -step));
+            }
+            all.min
+        });
+        #[cfg(test)]
+        {
+            let all = 0..paper.pages.len();
+            reader.probe = all.map(|n| sheets.rect(n).min + out.inner.to_vec2()).collect();
+        }
+        let offset = out.state.clamped_offset();
+        reader.place = sheets.place(offset.y);
+        let hidden = (sheets.size.x - body.width()).max(0.0);
+        reader.aside = (offset.x - hidden / 2.0) / sheets.scale;
+        let here = |pos: Pos2| {
+            let at = pos - out.inner.to_vec2();
+            let n = sheets.place(at.y).0;
+            // The room between two pages is closer to one of them.
+            let next = sheets.tops.get(n + 1).is_some_and(|t| at.y > *t - GAP / 2.0);
+            let n = n + usize::from(next);
+            (n, pos2(0.0, 0.0) + (at - sheets.rect(n).min) / sheets.scale)
+        };
+        let find = |pos: Pos2| {
+            let (n, at) = here(pos);
+            Some((n, paper.written(n)?.text.at(at)?))
+        };
+
+        // The mouse selects text, follows links, and moves pages that have no text.
+        let (shift, held) = ui.input(|i| (i.modifiers.shift, i.pointer.press_origin()));
+        let mut link = None;
+        if let Some(pos) = pointer {
+            let (n, at) = here(pos);
+            let written = paper.written(n);
+            let hit = |l: &&(Rect, To)| l.0.expand(1.0).contains(at);
+            link = written.and_then(|w| w.links.iter().find(hit)).map(|l| l.1.clone());
+            let text = written.is_some_and(|w| w.text.is_at(at));
+            if link.is_some() && !r.dragged() {
+                ui.set_cursor_icon(CursorIcon::PointingHand);
+            } else if text || r.dragged() && reader.chosen.is_some() {
+                ui.set_cursor_icon(CursorIcon::Text);
+            }
+        }
+        if r.drag_started_by(egui::PointerButton::Primary) {
+            let from = held.and_then(find);
+            reader.chosen = from.map(|f| (f, f));
+        }
+        let pos = ui.ctx().pointer_latest_pos();
+        if r.dragged_by(egui::PointerButton::Primary)
+            && let Some(pos) = pos
+        {
+            match &mut reader.chosen {
+                Some((_, to)) => {
+                    *to = find(pos.clamp(body.min, body.max)).unwrap_or(*to);
+                    // The view follows when the text goes on outside of it.
+                    let over = pos.y - pos.y.clamp(body.top() + 16.0, body.bottom() - 16.0);
+                    if over != 0.0 {
+                        let y = sheets.y(reader.place) + over.clamp(-40.0, 40.0) * 0.5;
+                        (reader.place, reader.moved) = (sheets.place(y.max(0.0)), true);
+                        ui.ctx().request_repaint();
+                    }
+                }
+                None => {
+                    let y = sheets.y(reader.place) - r.drag_delta().y;
+                    reader.place = sheets.place(y.clamp(0.0, sheets.size.y));
+                    reader.aside -= r.drag_delta().x / sheets.scale;
+                    reader.moved = true;
+                    ui.set_cursor_icon(CursorIcon::Grabbing);
+                }
+            }
+        }
+        if (r.double_clicked() || r.triple_clicked())
+            && let Some((n, at)) = pointer.and_then(find)
+            && let Some(text) = paper.written(n).map(|w| &w.text)
+        {
+            let part = if r.triple_clicked() { text.line(at) } else { text.word(at) };
+            reader.chosen = Some(((n, part.start), (n, part.end)));
+        } else if r.clicked() {
+            match (&link, reader.chosen, pointer.and_then(find)) {
+                (Some(To::Page(place)), ..) => go = Some(*place),
+                (Some(To::Web(_)), ..) => {}
+                (_, Some((from, _)), Some(to)) if shift => reader.chosen = Some((from, to)),
+                _ => reader.chosen = None,
+            }
+        }
+        if let (true, Some(To::Web(url))) = (r.clicked(), &link) {
+            let dest = Dest::Url(url.clone());
+            self.act(Action::Open { dest, new_tab: false }, ui.ctx());
+        } else if let Some(To::Web(url)) = &link {
+            r.clone().on_hover_text_at_pointer(url);
+        }
+
+        let Some(tab) = self.panes[pane].tabs.get_mut(active) else { return };
+        let reader = &mut tab.reader;
+        // The page that is being read is the one in the middle of the window.
+        let now = sheets.place(offset.y + body.height() * 0.4).0;
+        let last = paper.pages.len() - 1;
+        if turn != 0 {
+            go = Some((now.saturating_add_signed(turn as isize).min(last), 0.0));
+        }
+        if end.0 || end.1 {
+            go = Some((if end.1 { last } else { 0 }, 0.0));
+        }
+        if key(Key::Escape) {
+            reader.chosen = None;
+        }
+        let select = Modifiers::COMMAND;
+        if focused && ui.input_mut(|i| i.consume_key(select, Key::A)) {
+            let text = paper.written(now).map_or(0, |w| w.text.all.len());
+            reader.chosen = Some(((now, 0), (now, text)));
+        }
+        if focused && ui.input(|i| i.events.contains(&Event::Copy)) {
+            self.copy_from_page(ui, &paper, pane);
+        }
+        r.context_menu(|ui| self.page_menu(ui, &paper, pane, path, now));
+        self.page_foot(ui, page, pane, (now, last));
+        if let Some(place) = go {
+            self.focus = pane;
+            self.turn_to(place);
+        }
+    }
+
+    fn copy_from_page(&mut self, ui: &Ui, paper: &Paper, pane: usize) {
+        let text = self.panes[pane].tab().and_then(|t| t.reader.text(paper));
+        if let Some((_, text)) = text {
+            ui.copy_text(text);
+        }
+    }
+
+    fn page_menu(&mut self, ui: &mut Ui, paper: &Paper, pane: usize, path: &Path, n: usize) {
+        let text = self.panes[pane].tab().and_then(|t| t.reader.text(paper));
+        if text.is_some() {
+            if entry(ui, icon::COPY, "Copy", "Ctrl+C").clicked() {
+                self.copy_from_page(ui, paper, pane);
+            }
+            ui.separator();
+        }
+        if entry(ui, icon::LINK, "Copy link to this page", "").clicked() {
+            ui.copy_text(self.page_link(path, n));
+            self.say("Copied");
+        }
+        let keys = shortcut_text(Cmd::Bookmark);
+        if entry(ui, icon::BOOKMARK_SIMPLE, "Bookmark", &keys).clicked() {
+            self.bookmark(super::bookmarks::Bookmark::File(path.to_owned()));
+        }
+        ui.separator();
+        if entry(ui, icon::ARROW_SQUARE_OUT, "Open in another program", "").clicked() {
+            self.open_outside(path);
+        }
+        if entry(ui, icon::FOLDER_OPEN, "Show in its folder", "").clicked() {
+            self.reveal(path);
+        }
+    }
+
+    /// A link to a page, counted from zero.
+    pub(super) fn page_link(&self, path: &Path, n: usize) -> String {
+        let target = self.vault.as_ref().map(|v| v.link_to(path)).unwrap_or_default();
+        format!("[[{target}#page={}|{}, page {}]]", n + 1, stem(path), n + 1)
+    }
+
+    /// The number of the page, and how large pages are.
+    fn page_foot(&mut self, ui: &mut Ui, page: Rect, pane: usize, (now, last): (usize, usize)) {
+        let p = self.palette;
+        let foot = Rect::from_min_max(pos2(page.left(), page.bottom() - FOOT), page.max);
+        let foot = foot.shrink2(vec2(12.0, 1.0));
+        let active = self.panes[pane].active;
+        let mut go = None;
+        let layout = Layout::right_to_left(Align::Center);
+        ui.scope_builder(UiBuilder::new().max_rect(foot).layout(layout), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let Some(tab) = self.panes[pane].tabs.get_mut(active) else { return };
+            let reader = &mut tab.reader;
+            let quiet = |ui: &mut Ui, text: &str| {
+                let label = Label::new(job(text, 11.5, 450.0, p.faint)).selectable(false);
+                ui.add(label.sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand)
+            };
+            if let Some(asked) = &mut reader.asked {
+                quiet(ui, &format!("of {}", last + 1));
+                let id = Id::unique(("page number", tab.id));
+                let field = TextEdit::singleline(asked).id(id).desired_width(34.0);
+                let field = field.font(egui::FontId::proportional(11.5));
+                let r = ui.add(field.margin(egui::Margin::symmetric(4, 1)));
+                if r.lost_focus() {
+                    if ui.input(|i| i.key_pressed(Key::Enter))
+                        && let Ok(n) = asked.trim().parse::<usize>()
+                    {
+                        go = Some((n.saturating_sub(1).min(last), 0.0));
+                    }
+                    reader.asked = None;
+                    self.focus_editor = true;
+                } else {
+                    r.request_focus();
+                }
+            } else {
+                let r = quiet(ui, &format!("Page {} of {}", now + 1, last + 1));
+                if r.on_hover_text("Go to a page").clicked() {
+                    reader.asked = Some(String::new());
+                }
+            }
+            if (reader.zoom - 1.0).abs() > 0.005 {
+                ui.add_space(6.0);
+                let r = quiet(ui, &format!("{:.0}%", reader.zoom * 100.0));
+                if r.on_hover_text("As wide as the window (0)").clicked() {
+                    reader.zoom = 1.0;
+                }
+            }
+        });
+        if let Some(place) = go {
+            self.focus = pane;
+            self.turn_to(place);
+        }
+    }
+
+    fn no_pages(&mut self, ui: &mut Ui, path: &Path, trouble: Trouble) {
+        let p = self.palette;
+        let text = match trouble {
+            Trouble::Missing => "This file is not there any more",
+            Trouble::Locked => "This file can only be read with a password",
+            Trouble::Broken => "This file cannot be shown",
+        };
+        let room = ui.available_height();
+        ui.vertical_centered(|ui| {
+            ui.add_space(room * 0.36);
+            ui.label(job(&name(path), 15.0, 600.0, p.text));
+            ui.add_space(4.0);
+            ui.label(job(text, 13.0, 450.0, p.muted));
+            ui.add_space(12.0);
+            if trouble != Trouble::Missing && ui.button("Open in another program").clicked() {
+                self.open_outside(path);
+            }
+        });
+    }
+}

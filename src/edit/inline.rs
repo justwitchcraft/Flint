@@ -2,11 +2,13 @@
 
 use super::shown::Style;
 use crate::md::{self, Dest};
+use crate::pdf::{is_pdf, page_in};
 use crate::tasks::{self, Sign, When};
 use chrono::NaiveDate;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -269,6 +271,10 @@ fn finish(e: &mut Elem, text: &str) {
     } else if src.starts_with("[[") && !src.contains('|') {
         // Show `Note#Part` as `Note > Part`.
         if let Dest::Note { target, heading: Some(h) } = dest {
+            if is_pdf(Path::new(target)) && h.contains("page=") {
+                e.shown = Some(format!("{target}, page {}", page_in(Some(h)) + 1));
+                return;
+            }
             let path = h.split('#').map(str::trim).filter(|p| !p.is_empty());
             let parts = Some(target.as_str()).into_iter().filter(|t| !t.is_empty()).chain(path);
             e.shown = Some(parts.collect::<Vec<_>>().join(" \u{203a} "));

@@ -177,6 +177,10 @@ impl App {
             });
         });
         ui.add_space(BAR - 4.0);
+        if let Some(path) = self.tab().and_then(|t| t.page.pdf()).map(Path::to_owned) {
+            self.contents(ui);
+            return self.links(ui, &path);
+        }
         let Some(path) = self.subject().map(Path::to_owned) else { return };
         if self.config.map {
             self.map(ui, &path);
@@ -259,6 +263,37 @@ impl App {
         let texts: Vec<Text> = texts.collect();
         let text = |notes| format!("Linked {} in {}", many(count, "place"), many(notes, "note"));
         self.rewrite(texts, text);
+    }
+
+    /// The table of contents of a PDF.
+    fn contents(&mut self, ui: &mut Ui) {
+        self.heading(ui, "Contents");
+        let Some(paper) = self.paper_in_front(ui.ctx()) else { return };
+        if paper.parts.is_empty() {
+            let text = RichText::new("This file has no table of contents").size(12.5);
+            ui.add(Label::new(text.color(self.palette.faint)).wrap());
+        }
+        let here = self.tab().map_or((0, 0.0), |t| t.reader.place);
+        // What is a little below the edge is what someone looks at.
+        let here = (here.0, here.1 + 60.0);
+        let current = paper.parts.iter().rposition(|p| p.place <= here);
+        let mut go = None;
+        let half = ui.available_height() * 0.65;
+        ScrollArea::vertical().id_salt("contents").max_height(half).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, part) in paper.parts.iter().enumerate() {
+                let indent = f32::from(part.level - 1) * 12.0;
+                ui.push_id(i, |ui| {
+                    if self.row(ui, "", &part.text, indent, current == Some(i)).clicked() {
+                        go = Some(part.place);
+                    }
+                });
+            }
+        });
+        if let Some(place) = go {
+            self.turn_to(place);
+        }
+        ui.add_space(10.0);
     }
 
     /// Headings of a note. The one being read or written is marked.

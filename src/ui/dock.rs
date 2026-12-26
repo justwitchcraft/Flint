@@ -56,7 +56,8 @@ impl App {
 
     /// Whether a panel has nothing to show on this page.
     pub(super) fn empty(&self, edge: Edge) -> bool {
-        edge == Edge::Right && self.subject().is_none()
+        let book = self.tab().is_some_and(|t| t.page.pdf().is_some());
+        edge == Edge::Right && self.subject().is_none() && !book
     }
 
     /// Whether a panel can be seen, beside the notes or over them.

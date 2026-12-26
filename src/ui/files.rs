@@ -7,6 +7,7 @@ use crate::cmd::{Cmd, shortcut_text};
 use crate::edit::mix;
 use crate::find::fold;
 use crate::names::clean_name;
+use crate::pdf::is_pdf;
 use crate::theme;
 use crate::vault::{self, Vault};
 use crate::workspace::To;
@@ -276,7 +277,8 @@ impl App {
     pub fn enter_tree(&mut self) {
         self.show_panel(super::dock::Edge::Left);
         self.side = crate::app::Side::Files;
-        self.tree.at = self.current().map(Path::to_owned).or(self.tree.at.take());
+        let shown = self.tab().and_then(|t| t.page.path()).map(Path::to_owned);
+        self.tree.at = shown.or(self.tree.at.take());
         self.tree.follow = true;
         self.focus_editor = false;
         self.tree.focus = true;
@@ -294,7 +296,7 @@ impl App {
         match row.kind {
             Kind::Folder => self.toggle_folder(&row.path),
             Kind::Note => _ = self.open_note(&row.path, to),
-            Kind::File => self.open_file(&row.path),
+            Kind::File => self.open_file(&row.path, to),
         }
     }
 
@@ -310,7 +312,7 @@ impl App {
             let rows = rows(v, &self.expanded, tree.order, tree.notes_only);
             (self.tree.rows, self.tree.key) = (rows, key);
         }
-        let current = self.current().map(Path::to_owned);
+        let current = self.tab().and_then(|t| t.page.path()).map(Path::to_owned);
         self.bookmarks(ui);
         if current != self.tree.front {
             // Notes that are opened elsewhere come into view here.
@@ -432,14 +434,15 @@ impl App {
         if r.clicked() || r.middle_clicked() {
             self.tree.at = Some(path.clone());
             let new = r.middle_clicked() || ui.input(|i| i.modifiers.command);
-            if row.kind != Kind::File {
+            // Other programs take a while to start, so they need a second click.
+            if row.kind != Kind::File || is_pdf(path) {
                 self.open_entry(row, To::click(new));
             }
             if row.kind != Kind::Note {
                 ui.memory_mut(|m| m.request_focus(id()));
             }
-        } else if row.kind == Kind::File && r.double_clicked() {
-            self.open_file(path);
+        } else if row.kind == Kind::File && r.double_clicked() && !is_pdf(path) {
+            self.open_file(path, To::Reuse);
         }
         self.entry_menu(&r, row);
     }
@@ -470,8 +473,16 @@ impl App {
                     }
                 }
                 Kind::File => {
-                    if entry(ui, icon::ARROW_SQUARE_OUT, "Open", "").clicked() {
-                        self.open_file(path);
+                    if is_pdf(path) {
+                        if entry(ui, icon::TABS, "Open in new tab", "").clicked() {
+                            self.open_file(path, To::NewTab);
+                        }
+                        if entry(ui, icon::COLUMNS, "Open to the side", "").clicked() {
+                            self.open_file(path, To::Side);
+                        }
+                    }
+                    if entry(ui, icon::ARROW_SQUARE_OUT, "Open in another program", "").clicked() {
+                        self.open_outside(path);
                     }
                 }
             }

@@ -81,6 +81,8 @@
 - Properties are shown as what they are: boxes for `true` and `false`, days that open a calendar, addresses and links that open with a click. Quotes and brackets only appear next to the cursor, and nothing moves when it gets there.
 - "Add a property" (Ctrl+;) begins a new one at the top of a note, also in the `/` menu. The names and values that other notes use are suggested, the most common ones first, and a word such as "friday" becomes a date. Enter on an empty line goes on to the text.
 - The list of suggestions stays in its place while you type, and grows again when there is more to show.
+- PDF files open in a tab, also beside a note, where they are read page by page and remember how far you came. Text can be selected and copied without the line breaks of the page, links in the file work, and the right panel has its table of contents and the notes that link to it. Pinch or hold Ctrl and scroll to make pages larger.
+- `[[file.pdf#page=3]]` opens a PDF on that page, and `![[file.pdf#page=3]]` shows the page in the note.
 - Spelling: dots appear under words that are in none of the Hunspell dictionaries on your computer. F7 goes from one to the next and offers corrections, and a right click does the same. Words you add are kept in `~/.config/flint/words.txt`. Code, links, tags, names such as GitHub and other alphabets are left alone.
 - In a `query` block, the parts of a search are suggested as well: operators with what they do, tags, folders, and properties with their values.
 - Selected text can be dragged to another place, or copied there with Ctrl. On Linux, a click with the middle button inserts what is selected in any program, and text selected in Flint with the keyboard can be inserted elsewhere like this too.

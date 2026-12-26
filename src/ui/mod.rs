@@ -13,6 +13,7 @@ mod menu;
 pub mod month;
 mod overlay;
 mod pane;
+pub mod paper;
 pub mod pick;
 pub mod search;
 pub mod settings;

@@ -4,7 +4,8 @@ use super::{job, many};
 use crate::app::App;
 use crate::date;
 use crate::edit::{Env, Inner, Look, Output, file_kind};
-use crate::render::{Action, Dest, is_image};
+use crate::pdf;
+use crate::render::{Action, Dest};
 use crate::theme;
 use crate::vault::{Vault, name, stem};
 use chrono::Local;
@@ -42,6 +43,10 @@ pub struct Over {
 impl Over {
     fn same(&self, other: &Self) -> bool {
         self.dest == other.dest && self.from == other.from && self.pane == other.pane
+    }
+
+    fn heading(&self) -> Option<String> {
+        if let Dest::Note { heading, .. } = &self.dest { heading.clone() } else { None }
     }
 }
 
@@ -160,12 +165,16 @@ impl App {
                 let id = Id::unique(("card", self.cards.count));
                 return Inner::new(vault, id, &path, heading).map(|i| What::Note(Box::new(i)));
             }
-            let file = vault.resolve_file(target, &link.from).filter(|_| is_image(target));
-            if let Some(file) = file
-                && let path = vault.abs(&file)
+            let file = crate::edit::picture::file(vault, target, &link.heading(), &link.from);
+            if let Some(path) = file
                 && let Some(size) = self.images.size(&path)
             {
-                return Some(What::Picture(path, size, name(&file)));
+                let name = match pdf::split(&path) {
+                    Some((file, 0)) => name(file),
+                    Some((file, n)) => format!("{}, page {}", name(file), n + 1),
+                    None => name(&path),
+                };
+                return Some(What::Picture(path, size, name));
             }
         }
         let (glyph, text, detail) = words(vault, &link.dest, &link.from);

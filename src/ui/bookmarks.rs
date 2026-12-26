@@ -185,8 +185,7 @@ impl App {
 
     fn open_bookmark(&mut self, i: usize, to: To) {
         match self.bookmarks[i].clone() {
-            Bookmark::File(p) if is_note(&p) => _ = self.open_note(&p, to),
-            Bookmark::File(p) => self.open_file(&p),
+            Bookmark::File(p) => self.open_path(&p, to),
             Bookmark::Heading(p, heading) => {
                 if self.open_note(&p, to) {
                     self.jump_to_heading(&heading);

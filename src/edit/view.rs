@@ -109,6 +109,17 @@ pub struct Place {
     folds: Vec<usize>,
 }
 
+impl Place {
+    /// A place in a file that has pages.
+    pub fn on_page((page, y): (usize, f32)) -> Self {
+        Self { top: page, y, ..Default::default() }
+    }
+
+    pub fn page(&self) -> (usize, f32) {
+        (self.top, self.y)
+    }
+}
+
 /// What keeps its place on the screen while things around it change size.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Mark {

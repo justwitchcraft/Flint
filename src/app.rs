@@ -15,6 +15,7 @@ use crate::html;
 use crate::images::Images;
 use crate::moves::{Change, Text};
 use crate::obsidian::{self, Setup};
+use crate::pdf::{is_pdf, page_in};
 use crate::render::{Action, Dest, is_attachment};
 use crate::scheme::Scheme;
 use crate::spell::{Found, Spelling};
@@ -380,6 +381,15 @@ impl App {
         self.open(Page::Note(path.to_owned()), to)
     }
 
+    /// Opens a note or another file.
+    pub fn open_path(&mut self, path: &Path, to: To) {
+        if is_note(path) {
+            self.open_note(path, to);
+        } else {
+            self.open_file(path, to);
+        }
+    }
+
     /// Picks up changes made by other programs and saves edits once typing pauses.
     pub fn tick(&mut self, ctx: &egui::Context) {
         self.follow_scheme(ctx);
@@ -440,7 +450,7 @@ impl App {
         pause.saturating_sub(self.scanned.elapsed())
     }
 
-    fn take_changes(&mut self, paths: &[PathBuf]) {
+    pub fn take_changes(&mut self, paths: &[PathBuf]) {
         let Some(vault) = self.vault.as_mut() else { return };
         for path in paths.iter().filter(|p| !is_note(p)) {
             self.images.forget(&vault.abs(path));
@@ -499,7 +509,12 @@ impl App {
         let path = match vault.resolve(target, &from) {
             Some(p) => p,
             None if let Some(file) = vault.resolve_file(target, &from) => {
-                return self.open_file(&file);
+                if is_pdf(&file) {
+                    self.open_page(&file, page_in(heading.as_deref()), to);
+                } else {
+                    self.open_file(&file, to);
+                }
+                return;
             }
             None if is_attachment(target) => return self.say(format!("There is no {target}")),
             // The note of a day belongs with the others, wherever the link to it is.
@@ -935,8 +950,8 @@ impl App {
         }
     }
 
-    /// Opens a file that is not a note with the application the desktop has for it.
-    pub fn open_file(&mut self, path: &Path) {
+    /// Opens a file that is not a note, with another program unless it can be read here.
+    pub fn open_file(&mut self, path: &Path, to: To) {
         let Some(vault) = self.vault.as_mut() else { return };
         // Only the notes next to one that was opened alone are known, and others are read now.
         if vault.alone && is_note(path) {
@@ -950,6 +965,16 @@ impl App {
             }
             return;
         }
+        if is_pdf(path) {
+            self.open_page(path, 0, to);
+        } else {
+            self.open_outside(path);
+        }
+    }
+
+    /// Opens a file with the program that the desktop has for it.
+    pub fn open_outside(&mut self, path: &Path) {
+        let Some(vault) = &self.vault else { return };
         let opened = system::open(&vault.abs(path));
         self.check("Could not open the file", opened);
     }
@@ -1230,7 +1255,8 @@ impl App {
                 }
             }
             Cmd::Bookmark => {
-                let Some(path) = current else { return };
+                let Some(path) = self.tab().and_then(|t| t.page.path()) else { return };
+                let path = path.to_owned();
                 self.bookmark(Bookmark::File(path.clone()));
                 let on = self.bookmarked(&Bookmark::File(path));
                 self.say(if on { "Bookmark added" } else { "Bookmark removed" });

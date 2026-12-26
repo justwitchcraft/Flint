@@ -8,7 +8,9 @@ use crate::render::{Action, Dest};
 use crate::start::{Start, home};
 use crate::workspace::{Page, To};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
+use eframe::egui::{
+    Context, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, pos2, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
@@ -3065,4 +3067,135 @@ fn pictures_are_shown_large() {
 
 fn pos_of(h: &mut Ui, text: &str) -> usize {
     h.state_mut().front().unwrap().1.doc.text().find(text).unwrap()
+}
+
+/// Puts a PDF next to the notes.
+fn add_pdf(d: &Dir, h: &mut Ui, name: &str, pages: &[&[&str]]) {
+    fs::write(d.0.join("Notes").join(name), crate::pdf::tests::sample(pages)).unwrap();
+    h.state_mut().take_changes(&[PathBuf::from(name)]);
+    h.run_steps(3);
+}
+
+/// Where a word on a page of the PDF in front is on the screen.
+fn on_page(h: &Ui, n: usize, word: &str) -> eframe::egui::Rect {
+    let paper = h.state().paper_in_front(&h.ctx).unwrap();
+    let text = &paper.written(n).unwrap().text;
+    let at = text.all.find(word).unwrap();
+    let (origin, scale) = h.state().tab().unwrap().reader.probe(n);
+    (text.areas(&(at..at + word.len()))[0] * scale).translate(origin.to_vec2())
+}
+
+#[test]
+fn pdf_files_are_read_beside_notes() {
+    let note = "Read [[Seeds.pdf#page=3]] again.\n\n![[Seeds.pdf#page=2]]\n\nBelow";
+    let (d, mut h) = harness("pdf", &[("A.md", note)], Look::Live);
+    let pages: &[&[&str]] = &[&["Seeds", "Sow early."], &["Water", "Every day."], &["Harvest"]];
+    add_pdf(&d, &mut h, "Seeds.pdf", pages);
+    let place = |h: &Ui| h.state().tab().map(|t| (t.page.name(), t.reader.place.0)).unwrap();
+    // A link leads to its page, and the way back to the note.
+    let at = pos_of(&mut h, "[[Seeds");
+    let at = spot(&mut h, at) + vec2(12.0, 0.0);
+    click(&mut h, at, PointerButton::Primary, 1);
+    h.run_steps(5);
+    assert_eq!(place(&h), ("Seeds.pdf".into(), 2));
+    shot(&mut h, "pdf-page");
+    key(&mut h, Modifiers::ALT, Key::ArrowLeft);
+    assert_eq!(place(&h).0, "A");
+    key(&mut h, Modifiers::ALT, Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(place(&h), ("Seeds.pdf".into(), 2));
+    // The keyboard turns pages, and a closed tab opens again where it was.
+    key(&mut h, Modifiers::NONE, Key::Home);
+    h.run_steps(3);
+    assert_eq!(place(&h).1, 0);
+    key(&mut h, Modifiers::NONE, Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(place(&h).1, 1);
+    key(&mut h, CTRL, Key::W);
+    key(&mut h, Modifiers { shift: true, ..CTRL }, Key::T);
+    h.run_steps(3);
+    assert_eq!(place(&h), ("Seeds.pdf".into(), 1));
+    // So does the file when it is opened for the first time after a restart.
+    h.state_mut().write_session();
+    h.state_mut().open(Page::Note("A.md".into()), To::NewTab);
+    h.state_mut().open(Page::Pdf("Seeds.pdf".into()), To::Here);
+    h.run_steps(3);
+    assert_eq!(place(&h), ("Seeds.pdf".into(), 1));
+    // The panel has its table of contents and the notes that link to it.
+    h.get_by_label("Harvest").click();
+    h.run_steps(5);
+    assert_eq!(place(&h).1, 2);
+    h.get_by_label("Linked from (1)");
+    key(&mut h, Modifiers::ALT, Key::ArrowLeft);
+    h.run_steps(3);
+    assert_eq!(place(&h).1, 1);
+    // A click on a page in a note opens the file as well.
+    h.state_mut().open(Page::Note("A.md".into()), To::Here);
+    h.run_steps(5);
+    click(&mut h, pos2(500.0, 400.0), PointerButton::Primary, 1);
+    h.run_steps(5);
+    assert_eq!(place(&h), ("Seeds.pdf".into(), 1));
+    // It follows its file.
+    h.state_mut().moved(Path::new("Seeds.pdf"), Path::new("Books/Seeds.pdf"));
+    assert_eq!(h.state().tab().unwrap().page, Page::Pdf("Books/Seeds.pdf".into()));
+    h.state_mut().forget(Path::new("Books"));
+    assert!(h.state().panes.iter().flat_map(|p| &p.tabs).all(|t| t.page.pdf().is_none()));
+}
+
+#[test]
+fn text_in_pdf_files_can_be_copied() {
+    let (d, mut h) = harness("pdf-text", &[("A.md", "")], Look::Live);
+    let first: &[&str] = &["Sow the seeds early in the year, when the ground is not fro-", "zen."];
+    add_pdf(&d, &mut h, "Seeds.pdf", &[first, &["Water"], &["Harvest"]]);
+    h.state_mut().open_page(Path::new("Seeds.pdf"), 0, To::Here);
+    h.run_steps(5);
+    let copied = |h: &mut Ui| {
+        h.event(Event::Copy);
+        h.run_steps(1);
+        let copy = |c: &OutputCommand| match c {
+            OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        };
+        h.output().platform_output.commands.iter().find_map(copy)
+    };
+    let (from, to) = (on_page(&h, 0, "ground"), on_page(&h, 0, "zen"));
+    drag(&mut h, from.left_center() + vec2(1.0, 0.0), to.right_center());
+    assert_eq!(copied(&mut h).as_deref(), Some("ground is not frozen"));
+    // Two clicks select a word, and three a line.
+    let seeds = on_page(&h, 0, "seeds").center();
+    click(&mut h, seeds, PointerButton::Primary, 2);
+    assert_eq!(copied(&mut h).as_deref(), Some("seeds"));
+    shot(&mut h, "pdf-text");
+    h.run_steps(40);
+    let zen = on_page(&h, 0, "zen").center();
+    click(&mut h, zen, PointerButton::Primary, 3);
+    assert_eq!(copied(&mut h).as_deref(), Some("zen."));
+    // Larger pages keep their selection. What was at the pointer stays there.
+    h.run_steps(40);
+    let before = on_page(&h, 0, "seeds").center();
+    h.event(Event::PointerMoved(before));
+    h.run_steps(1);
+    h.event(Event::Zoom(1.5));
+    h.run_steps(20);
+    let after = on_page(&h, 0, "seeds");
+    assert!(after.expand(2.0).contains(before), "{before:?} is in {after:?}");
+    assert_eq!(copied(&mut h).as_deref(), Some("zen."));
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(copied(&mut h), None);
+    // Links in the file lead to its pages.
+    key(&mut h, Modifiers::NONE, Key::Num0);
+    h.run_steps(20);
+    let (origin, scale) = h.state().tab().unwrap().reader.probe(0);
+    click(&mut h, origin + vec2(100.0, 282.0) * scale, PointerButton::Primary, 1);
+    h.run_steps(5);
+    assert_eq!(h.state().tab().unwrap().reader.place.0, 2);
+    // Other programs may replace the file.
+    add_pdf(&d, &mut h, "Seeds.pdf", &[&["New"]]);
+    h.run_steps(5);
+    assert_eq!(h.state().paper_in_front(&h.ctx).unwrap().pages.len(), 1);
+    assert_eq!(h.state().tab().unwrap().reader.place.0, 0);
+    fs::write(d.0.join("Notes/Seeds.pdf"), "nothing").unwrap();
+    h.state_mut().take_changes(&[PathBuf::from("Seeds.pdf")]);
+    h.run_steps(5);
+    h.get_by_label("This file cannot be shown");
 }
