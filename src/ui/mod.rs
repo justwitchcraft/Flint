@@ -3,6 +3,7 @@
 pub mod complete;
 pub mod files;
 pub mod find;
+pub mod history;
 mod menu;
 mod overlay;
 mod pane;

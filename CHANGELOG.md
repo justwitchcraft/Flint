@@ -18,6 +18,8 @@
 - The file tree sorts by name or by date, counts `Note 2` before `Note 10`, and can hide files that are not notes. Names are changed in place, folders open when something is held over them, and a button in each folder adds a note.
 - The tree works with the keyboard: arrow keys, Enter, F2 and Delete. "Go to the file tree" in the command list leads there.
 - Commands to move a note to another folder, which can be typed or chosen, and to duplicate it.
+- Older versions of every note, with the changes marked line by line and word by word. Any of them can be restored. They are kept on this computer outside of the vault, get fewer as they get older, and can be turned off.
+- A trash that shows what was deleted and when, puts things back where they were, and is the only place that deletes for good.
 - Moving, renaming and deleting can be taken back, so nothing asks for confirmation any more. An Undo button appears for a moment, and the command list has it too.
 - Folders and other files can be renamed, moved and deleted like notes. Links in and to everything that moves are updated: relative ones, those in properties, and the files on a canvas.
 - Edit the title above a note to rename it. Links to it are updated.

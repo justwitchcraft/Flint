@@ -34,8 +34,11 @@ impl App {
             .area(area)
             .frame(dialog(ctx))
             .show(ctx, |ui| {
-                ui.set_width(520.0f32.min(ctx.content_rect().width() - 60.0));
+                let wide = matches!(overlay, Overlay::History(_) | Overlay::Trash);
+                let width: f32 = if wide { 900.0 } else { 520.0 };
+                ui.set_width(width.min(ctx.content_rect().width() - 60.0));
                 match &overlay {
+                    Overlay::History(_) | Overlay::Trash => self.past(ui, &overlay),
                     Overlay::Settings => self.settings(ui),
                     Overlay::Rename(path) => {
                         if self.prompt(ui, "Rename", "Name") {
@@ -307,6 +310,12 @@ impl App {
             ui.end_row();
             ui.label("Formatting bar");
             ui.checkbox(&mut self.config.format_bar, "Show buttons above selected text");
+            ui.end_row();
+            ui.label("Older versions");
+            ui.checkbox(&mut self.config.history, "Keep them while notes change").on_hover_text(
+                "They are kept on this computer, outside of the vault.\n\
+                 Open them with a right click on a note.",
+            );
             ui.end_row();
             // An empty field follows Obsidian, and the hint tells what that means.
             let s = &self.setup;

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }
 eframe = "0.38"
 egui-phosphor = "0.15"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
@@ -13,6 +13,7 @@ regex = "1"
 rfd = "0.18"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+similar = { version = "3", features = ["inline"] }
 unicode-segmentation = "1.14.0"
 walkdir = "3"
 

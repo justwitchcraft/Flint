@@ -62,7 +62,8 @@ Click a link to follow it. Ctrl+click opens it in a new tab.
 ## Your files
 
 - Saves are atomic. If another program changed the same note, Flint keeps that version as a separate note.
-- Deleted notes move to `.trash` inside the folder. Deleting, moving and renaming can be undone.
+- Deleted notes move to `.trash` inside the folder and can be put back. Deleting, moving and renaming can be undone.
+- Older versions of notes are kept in `~/.local/state/flint`, as plain Markdown files. Turn this off in the settings if you do not want copies there. Deleting a note for good removes its versions too.
 - Flint never writes to `.obsidian`. Its settings are in `~/.config/flint/config.json`, and what was open in a folder is in `~/.local/state/flint`.
 - Opening a note never loads anything from the internet. Remote images appear as links.
 

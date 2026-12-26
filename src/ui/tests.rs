@@ -541,6 +541,77 @@ fn renaming_moves_everything_that_knows_the_note() {
 }
 
 #[test]
+fn older_versions_can_be_compared_and_restored() {
+    let (d, mut h) = harness("past", &[("A.md", "first line\nsame"), ("B.md", "b")], Look::Live);
+    let ctx = h.ctx.clone();
+    key(&mut h, CTRL, Key::End);
+    typed(&mut h, " more");
+    assert!(h.state_mut().save_all());
+    // Another program writes the note as well.
+    fs::write(d.0.join("Notes/A.md"), "second line\nsame more").unwrap();
+    h.state_mut().rescan();
+    h.state_mut().run(Cmd::History, &ctx);
+    h.run_steps(3);
+    let versions = |h: &Ui| h.get_all_by_role(Role::ListItem).count();
+    let list = versions(&h);
+    h.get_by_label_contains("second line");
+    // The first version is the older one, down in the list.
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    h.get_by_label_contains("first line");
+    h.get_by_label("Restore this version").click();
+    h.run_steps(4);
+    assert_eq!(text(&mut h), "first line\nsame");
+    assert_eq!(read(&d, "A.md"), "first line\nsame");
+    key(&mut h, CTRL, Key::Z);
+    assert_eq!(text(&mut h), "second line\nsame more", "restoring is an edit like any other");
+    // What was there before restoring is a version too, and versions follow a renamed note.
+    h.state_mut().rename(Path::new("A.md"), "New");
+    h.state_mut().show(Overlay::History("New.md".into()));
+    h.run_steps(3);
+    assert_eq!(versions(&h), list + 1);
+}
+
+#[test]
+fn the_trash_gives_things_back() {
+    let files = [("A.md", "a"), ("d/B.md", "bees"), ("d/e/C.md", "c"), ("E.md", "e")];
+    let (d, mut h) = harness("trash", &files, Look::Live);
+    let exists = |p: &str| d.0.join("Notes").join(p).exists();
+    for p in ["d/B.md", "d", "E.md"] {
+        h.state_mut().trash(Path::new(p));
+    }
+    // Where things came from is still known after a restart.
+    h.state_mut().write_session();
+    let config = h.state().config.clone();
+    drop(h);
+    let mut h = start(&d.0, config);
+    h.state_mut().show(Overlay::Trash);
+    h.run_steps(3);
+    let row = h.get_by_role_and_label(Role::ListItem, "B").rect().center();
+    click(&mut h, row, PointerButton::Primary, 1);
+    h.get_by_label("bees");
+    h.get_by_label("From d");
+    h.get_by_label("Put back").click();
+    h.run_steps(3);
+    assert!(exists("d/B.md") && !exists(".trash/B.md"));
+    // The folder is in use again, so the other one needs a new name.
+    let rows = h.get_all_by_role_and_label(Role::ListItem, "d");
+    let row = rows.map(|r| r.rect().center()).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    click(&mut h, row, PointerButton::Primary, 1);
+    h.get_by_label("e/C.md");
+    h.get_by_label("Put back").click();
+    h.run_steps(3);
+    assert!(exists("d 1/e/C.md"));
+    // Deleting for good asks once.
+    h.get_by_label("Delete for good").click();
+    h.run_steps(3);
+    assert!(exists(".trash/E.md"));
+    h.get_by_label("Really delete it?").click();
+    h.run_steps(3);
+    assert!(!exists(".trash/E.md"));
+    h.get_by_label_contains("Nothing here");
+}
+
+#[test]
 fn the_tree_works_with_the_keyboard() {
     let files = [("A.md", "[[C]]"), ("d/B.md", "b"), ("d/C.md", "c"), ("e.pdf", "")];
     let (d, mut h) = harness("tree", &files, Look::Live);
@@ -1035,4 +1106,20 @@ fn every_view_draws() {
     shot(&mut h, "start");
     h.state_mut().run(Cmd::Settings, &ctx);
     shot(&mut h, "settings");
+    h.state_mut().overlay = None;
+    let path = Path::new("Welcome.md");
+    let now = chrono::Utc::now();
+    for (i, hours) in [1i64, 26, 27, 80, 500].into_iter().enumerate() {
+        let past = HOME
+            .replacen("plain", ["old", "older"][i % 2], 1)
+            .replace("- [ ] Nested tasks work\n", "");
+        h.state_mut().keep_version(path, &past, now - chrono::TimeDelta::hours(hours), true);
+    }
+    h.state_mut().show(Overlay::History(path.into()));
+    shot(&mut h, "history");
+    h.state_mut().overlay = None;
+    h.state_mut().trash(Path::new("Projects/Seeds.md"));
+    h.state_mut().trash(Path::new("Templates"));
+    h.state_mut().show(Overlay::Trash);
+    shot(&mut h, "trash");
 }

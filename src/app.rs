@@ -13,10 +13,10 @@ use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::system;
 use crate::theme::{self, Palette};
 use crate::ui::search::{List, Search};
-use crate::ui::{Outline, complete::Complete, files::Tree, find::Find};
+use crate::ui::{Outline, complete::Complete, files::Tree, find::Find, history::Past};
 use crate::vault::{Vault, is_note, name, stem};
 use crate::workspace::{File, Memory, Page, Pane, To};
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -40,6 +40,8 @@ pub enum Overlay {
     Templates,
     Rename(PathBuf),
     Move(PathBuf),
+    History(PathBuf),
+    Trash,
     Settings,
 }
 
@@ -64,6 +66,8 @@ pub enum Cmd {
     CopyNote,
     Trash,
     UndoFiles,
+    History,
+    OpenTrash,
     NewTab,
     CloseTab,
     ReopenTab,
@@ -168,6 +172,8 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::CopyNote, "Duplicate note", None),
     (Cmd::Trash, "Move note to trash", None),
     (Cmd::UndoFiles, "Undo last move, rename or removal", None),
+    (Cmd::History, "Show older versions of the note", None),
+    (Cmd::OpenTrash, "Open the trash", None),
     (Cmd::Bold, "Bold", Some((CTRL, Key::B))),
     (Cmd::Italic, "Italic", Some((CTRL, Key::I))),
     (Cmd::Strike, "Strikethrough", Some((CTRL_SHIFT, Key::X))),
@@ -291,6 +297,9 @@ pub struct App {
     pub toast: Option<Toast>,
     /// Changes to files that can be taken back, the last one at the end.
     pub changes: Vec<Change>,
+    /// Where things in the trash are, where they were, and since when they are there.
+    pub trashed: Vec<(PathBuf, PathBuf, DateTime<Utc>)>,
+    pub past: Past,
     /// Blur state last requested from the desktop.
     pub blurred: Option<bool>,
     #[cfg(target_os = "linux")]
@@ -350,6 +359,8 @@ impl App {
             link_text: None,
             toast: None,
             changes: Vec::new(),
+            trashed: Vec::new(),
+            past: Past::default(),
             blurred: None,
             #[cfg(target_os = "linux")]
             wayland_blur: None,
@@ -739,6 +750,14 @@ impl App {
 
     /// Remembers a change to files, and offers to take it back if there is a text to say.
     fn done(&mut self, change: Change, text: &str) {
+        for t in change.texts().iter().filter(|t| is_note(&t.path)) {
+            self.keep_version(&t.path, &t.before, Utc::now(), true);
+        }
+        if let Change::Trash { path, kept } = &change {
+            self.trashed.retain(|t| t.0 != *kept);
+            self.trashed.push((kept.clone(), path.clone(), Utc::now()));
+            self.remember();
+        }
         self.changes.push(change);
         if self.changes.len() > 30 {
             self.changes.remove(0);
@@ -773,7 +792,10 @@ impl App {
         let Some(left) = self.check("Could not undo this", result) else { return };
         match &change {
             Change::Move { from, to, .. } => self.moved(to, from),
-            Change::Trash { path, .. } => _ = self.open_note(path, To::NewTab),
+            Change::Trash { path, kept } => {
+                self.trashed.retain(|t| t.0 != *kept);
+                self.open_note(path, To::NewTab);
+            }
             Change::Edit(_) => {}
         }
         self.reload();
@@ -831,6 +853,9 @@ impl App {
     }
 
     pub fn show(&mut self, overlay: Overlay) {
+        if matches!(overlay, Overlay::History(_) | Overlay::Trash) {
+            self.open_past(&overlay);
+        }
         self.query = match &overlay {
             Overlay::Rename(p) => stem(p),
             _ => String::new(),
@@ -1008,6 +1033,12 @@ impl App {
                 }
             }
             Cmd::UndoFiles => self.undo_files(),
+            Cmd::History => {
+                if let Some(p) = current {
+                    self.show(Overlay::History(p));
+                }
+            }
+            Cmd::OpenTrash => self.show(Overlay::Trash),
             Cmd::NewTab => _ = self.open(Page::Start, To::NewTab),
             Cmd::CloseTab => self.close_tab(self.focus, self.panes[self.focus].active),
             Cmd::ReopenTab => self.reopen_tab(),

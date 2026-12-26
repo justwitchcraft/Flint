@@ -11,6 +11,7 @@ mod date;
 mod edit;
 mod find;
 mod graph;
+mod history;
 mod md;
 mod moves;
 mod names;

@@ -3,11 +3,13 @@
 use crate::app::App;
 use crate::edit::blocks::Role;
 use crate::edit::{Doc, Look, Place, View};
+use crate::history;
 use crate::moves::follow;
 use crate::search::Sort;
 use crate::ui::files::{Order, Tree};
 use crate::ui::search::Search;
 use crate::vault::stem;
+use chrono::{DateTime, Utc};
 use eframe::egui::Id;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -211,6 +213,7 @@ pub struct Session {
     sort: Sort,
     order: Order,
     notes_only: bool,
+    trashed: Vec<(PathBuf, PathBuf, DateTime<Utc>)>,
 }
 
 /// State of the workspace that the interface does not need to know about.
@@ -522,15 +525,20 @@ impl App {
                 }
             }
         }
+        let written = vault.notes.get(path).and_then(|n| n.modified);
         let result = vault.save(path, file.doc.text());
+        let mut before = None;
         if result.is_ok() {
-            file.saved = file.doc.text().to_owned();
+            before = Some(std::mem::replace(&mut file.saved, file.doc.text().to_owned()));
             file.clean = file.doc.version();
             file.edited = None;
         } else {
             file.touch(); // Try again after the usual delay.
         }
         self.revision += 1;
+        if let (Some(text), Some(time)) = (before, written) {
+            self.keep_version(path, &text, time.into(), false);
+        }
         if let Some(note) = note {
             self.say(note);
         }
@@ -559,12 +567,12 @@ impl App {
     /// Brings open notes in line with the index. Unsaved text is left alone.
     pub fn reload(&mut self) {
         let Some(vault) = &self.vault else { return };
-        let mut gone = Vec::new();
+        let (mut gone, mut before) = (Vec::new(), Vec::new());
         for (path, f) in &mut self.files {
             match vault.notes.get(path) {
                 Some(n) if !f.dirty() && n.text != f.saved => {
                     f.doc.replace(&n.text, self.now);
-                    f.saved = n.text.clone();
+                    before.push((path.clone(), std::mem::replace(&mut f.saved, n.text.clone())));
                     f.clean = f.doc.version();
                 }
                 None if f.missing && !f.dirty() => gone.push(path.clone()),
@@ -575,6 +583,9 @@ impl App {
         }
         for path in gone {
             self.forget(&path);
+        }
+        for (path, text) in before {
+            self.keep_version(&path, &text, Utc::now(), true);
         }
     }
 
@@ -599,6 +610,9 @@ impl App {
 
     /// Follows a note or folder that was moved.
     pub fn moved(&mut self, from: &Path, to: &Path) {
+        if let Some(state) = self.state_dir() {
+            let _ = history::moved(&state, from, to);
+        }
         let fix = |p: &mut PathBuf| *p = follow(p, from, to);
         let page = |p: &mut Page| {
             if let Page::Note(p) = p {
@@ -678,6 +692,7 @@ impl App {
             sort: self.search.sort,
             order: self.tree.order,
             notes_only: self.tree.notes_only,
+            trashed: self.trashed.clone(),
         };
         let written = path
             .parent()
@@ -697,6 +712,7 @@ impl App {
         self.expanded = s.expanded.into_iter().collect();
         (self.search.history, self.search.sort) = (s.searches, s.sort);
         (self.tree.order, self.tree.notes_only) = (s.order, s.notes_only);
+        self.trashed = s.trashed;
         let mut panes = Vec::new();
         for (k, saved) in s.panes.into_iter().enumerate() {
             let mut pane = Pane { share: saved.share.clamp(0.05, 1.0), ..Default::default() };
@@ -736,6 +752,7 @@ impl App {
         self.tree = Tree::default();
         self.search = Search::default();
         self.changes.clear();
+        self.trashed.clear();
         self.memory = Memory { counter: self.memory.counter, ..Default::default() };
     }
 }

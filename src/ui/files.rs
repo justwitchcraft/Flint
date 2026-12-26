@@ -186,6 +186,10 @@ impl App {
                 self.expanded.clear();
                 self.remember();
             }
+            ui.separator();
+            if entry(ui, icon::TRASH, "Open the trash", "").clicked() {
+                self.show(Overlay::Trash);
+            }
         });
         menu.0.on_hover_text("Files");
     }
@@ -424,6 +428,11 @@ impl App {
             }
             if row.kind == Kind::Note && entry(ui, icon::COPY, "Duplicate", "").clicked() {
                 self.duplicate_note(path);
+            }
+            if row.kind == Kind::Note
+                && entry(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Older versions", "").clicked()
+            {
+                self.show(Overlay::History(path.clone()));
             }
             if entry(ui, icon::TEXTBOX, "Rename", &shortcut_text(Cmd::Rename)).clicked() {
                 self.rename_in_tree(path);

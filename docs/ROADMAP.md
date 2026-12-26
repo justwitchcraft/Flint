@@ -45,8 +45,8 @@ Items are checked off in the commit that finishes them.
 
 ## 5. Safety
 
-- [ ] History of every note, with differences and restore
-- [ ] Trash that can be browsed and restored
+- [x] History of every note, with differences and restore
+- [x] Trash that can be browsed and restored
 
 ## 6. Fitting in
 

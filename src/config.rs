@@ -23,6 +23,8 @@ pub struct Config {
     pub look: Look,
     /// Shows buttons above text that was selected with the mouse.
     pub format_bar: bool,
+    /// Keeps older versions of notes, outside of the vault.
+    pub history: bool,
     pub left: bool,
     pub right: bool,
     /// Folders in the vault. Empty ones follow Obsidian or a default.
@@ -51,6 +53,7 @@ impl Default for Config {
             line_width: 740.0,
             look: Look::Live,
             format_bar: true,
+            history: true,
             left: true,
             right: true,
             daily_notes: String::new(),
