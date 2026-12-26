@@ -62,6 +62,7 @@ All of them can be changed in the settings (Ctrl+,).
 | Ctrl+D | Select the next occurrence |
 | Alt+Up, Alt+Down | Move lines |
 | Ctrl+Shift+V | Paste without formatting |
+| Ctrl+=, Ctrl+- | Make everything larger or smaller |
 | Ctrl+Shift+B | Bookmark the note |
 | F2 | Rename |
 | Alt+Left, Alt+Right | Back, forward |

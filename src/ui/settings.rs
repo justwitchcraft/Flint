@@ -130,7 +130,7 @@ fn caps(ui: &Ui, p: &Palette, keys: &[&str], right: f32, y: f32, color: Color32)
 impl App {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         let p = self.palette;
-        let look = |c: &crate::config::Config| (c.dark, c.accent, c.opacity);
+        let look = |c: &crate::config::Config| (c.dark, c.accent, c.opacity, c.zoom);
         let before = look(&self.config);
         let height = HEIGHT.min(ui.ctx().content_rect().height() - 190.0).max(200.0);
         let parts = Rect::from_min_size(ui.cursor().min, vec2(170.0, height));
@@ -217,6 +217,36 @@ impl App {
                 switch(ui, &p, &mut c.blur, "Background blur")
                     .on_disabled_hover_text("Lower the window opacity first");
             });
+        });
+        let keys = [Cmd::Larger, Cmd::Smaller].map(shortcut_text);
+        let about = format!("Also with {} and {}", keys[0], keys[1]);
+        let about = if keys.iter().any(String::is_empty) { "" } else { &about };
+        setting(ui, &p, "Size of everything", about, |ui| {
+            let percent = (c.zoom * 100.0).round() as i32;
+            let button = |ui: &mut Ui, glyph, name: &str, on| {
+                let text = egui::RichText::new(glyph).font(theme::icons(13.0));
+                let r = ui.add_enabled(on, egui::Button::new(text));
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, on, name));
+                r.clicked()
+            };
+            if button(ui, icon::PLUS, "Larger", percent < 200) {
+                c.zoom = (percent + 10) as f32 / 100.0;
+            }
+            let (rect, r) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::click());
+            let text = format!("{percent}%");
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                text,
+                theme::text(12.5, 450.0, false, p.text).font_id,
+                p.text,
+            );
+            if r.on_hover_text("Click for the usual size").clicked() {
+                c.zoom = 1.0;
+            }
+            if button(ui, icon::MINUS, "Smaller", percent > 60) {
+                c.zoom = (percent - 10) as f32 / 100.0;
+            }
         });
         setting(ui, &p, "Text size", "In notes", |ui| {
             slider(ui, Slider::new(&mut c.font_size, 12.0..=24.0).step_by(0.5).fixed_decimals(1));

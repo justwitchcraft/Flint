@@ -1193,6 +1193,18 @@ fn shortcuts_can_be_changed() {
 }
 
 #[test]
+fn everything_can_be_larger() {
+    let (_d, mut h) = harness("zoom", &[("A.md", "word")], Look::Live);
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::Plus);
+    key(&mut h, CTRL, Key::Equals);
+    assert_eq!((h.state().config.zoom, h.ctx.zoom_factor()), (1.2, 1.2));
+    key(&mut h, CTRL, Key::Minus);
+    assert_eq!(h.ctx.zoom_factor(), 1.1);
+    key(&mut h, CTRL, Key::Num0);
+    assert_eq!(h.ctx.zoom_factor(), 1.0);
+}
+
+#[test]
 fn close_button_asks_the_window_to_close() {
     let (_d, mut h) = harness("close", &[("A.md", "x")], Look::Read);
     h.get_by_label("Close").click();

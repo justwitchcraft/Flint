@@ -18,6 +18,8 @@ pub struct Config {
     pub opacity: f32,
     /// Ask the desktop to blur what shows through the window.
     pub blur: bool,
+    /// How large everything is, with 1 as the usual size.
+    pub zoom: f32,
     pub font_size: f32,
     pub line_width: f32,
     /// How notes are shown in new tabs.
@@ -66,6 +68,7 @@ impl Default for Config {
             accent: crate::theme::ACCENTS[0].1,
             opacity: 1.0,
             blur: true,
+            zoom: 1.0,
             font_size: 15.5,
             line_width: 740.0,
             look: Look::Live,

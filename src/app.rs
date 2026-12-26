@@ -163,6 +163,9 @@ impl App {
         let palette = Palette::new(config.dark, config.accent, config.opacity);
         theme::install_fonts(ctx);
         theme::apply(ctx, &palette);
+        // Flint has commands for this, whose keys can be changed.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        ctx.set_zoom_factor(config.zoom.clamp(0.6, 2.0));
         cmd::set_keys(&config.keys);
         date::start_on_sunday(config.sunday);
         let mut app = Self {
@@ -828,6 +831,7 @@ impl App {
         let c = &self.config;
         self.palette = Palette::new(c.dark, c.accent, c.opacity);
         theme::apply(ctx, &self.palette);
+        ctx.set_zoom_factor(self.config.zoom.clamp(0.6, 2.0));
     }
 
     pub fn pick_folder(&mut self, ctx: &egui::Context) {
@@ -977,6 +981,15 @@ impl App {
             Cmd::Palette => self.show(Overlay::Commands),
             Cmd::Template => self.show(Overlay::Templates),
             Cmd::Settings => self.show(Overlay::Settings),
+            Cmd::Larger | Cmd::Smaller | Cmd::UsualSize => {
+                let percent = (self.config.zoom * 100.0).round() as i32;
+                self.config.zoom = match cmd {
+                    Cmd::Larger => (percent + 10).min(200) as f32 / 100.0,
+                    Cmd::Smaller => (percent - 10).max(60) as f32 / 100.0,
+                    _ => 1.0,
+                };
+                self.restyle(ctx);
+            }
             Cmd::Search => {
                 self.config.left = true;
                 self.side = Side::Search;

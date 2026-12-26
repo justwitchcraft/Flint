@@ -77,6 +77,9 @@ pub enum Cmd {
     LeftPanel,
     RightPanel,
     Theme,
+    Larger,
+    Smaller,
+    UsualSize,
     Settings,
     OpenVault,
 }
@@ -112,6 +115,7 @@ impl Cmd {
         use Cmd::*;
         matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
             || matches!(self, NextTab | PreviousTab | Back | Forward | FindNext | FindPrevious)
+            || matches!(self, Larger | Smaller)
     }
 }
 
@@ -201,6 +205,9 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::LeftPanel, "Show or hide left panel", Some((CTRL_SHIFT, Key::L))),
     (Cmd::RightPanel, "Show or hide right panel", Some((CTRL_SHIFT, Key::R))),
     (Cmd::Theme, "Switch light and dark theme", None),
+    (Cmd::Larger, "Make everything larger", Some((CTRL, Key::Equals))),
+    (Cmd::Smaller, "Make everything smaller", Some((CTRL, Key::Minus))),
+    (Cmd::UsualSize, "Show everything in its usual size", Some((CTRL, Key::Num0))),
     (Cmd::Settings, "Settings", Some((CTRL, Key::Comma))),
     (Cmd::OpenVault, "Open another folder", None),
 ];
@@ -248,6 +255,7 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::UnfoldAll => "expand open",
         Cmd::LeftPanel | Cmd::RightPanel => "sidebar toggle hide",
         Cmd::Theme => "dark mode appearance colors",
+        Cmd::Larger | Cmd::Smaller | Cmd::UsualSize => "zoom scale interface",
         Cmd::Settings => "preferences options configuration keys shortcuts",
         Cmd::OpenVault => "vault switch change",
         _ => "",
@@ -368,8 +376,12 @@ pub fn take(input: &mut egui::InputState, m: Modifiers, k: Key) -> Option<bool> 
         let ctrl = |m: &Modifiers| m.command || m.ctrl;
         // Shift turns symbols into others, such as `\` into `|`. Letters and digits have short names.
         let symbol = m.shift && k.name().len() > 1 && *physical_key == Some(k);
-        let same =
-            (*key == k || symbol) && x.alt == m.alt && x.shift == m.shift && ctrl(x) == ctrl(&m);
+        // On most keyboards plus and equals are one key.
+        let plus = k == Key::Equals && *key == Key::Plus;
+        let same = (*key == k || symbol || plus)
+            && x.alt == m.alt
+            && (x.shift == m.shift || plus)
+            && ctrl(x) == ctrl(&m);
         if same {
             found = Some(*repeat);
         }
