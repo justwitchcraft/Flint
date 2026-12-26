@@ -22,6 +22,8 @@ flint serve ~/notes
 
 It shows its address and its key. Ctrl+C ends it.
 
+Building Flint takes a while on a small computer. If it runs the same system as your desktop, on the same kind of processor, copy the file `~/.local/bin/flint` from there instead.
+
 To start it along with the computer, save this as `~/.config/systemd/user/flint.service`:
 
 ```ini
