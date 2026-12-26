@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Two changes that follow each other within a moment, such as adding two tasks, are both noticed at once.
+
 ## 0.1.0 (2026-12-26)
 
 - Flint runs on macOS and Windows as well, and there are files to download for every system: an installer and a zip file for Windows, a disk image for Macs, and a package and an archive for Linux.

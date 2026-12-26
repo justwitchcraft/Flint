@@ -167,6 +167,7 @@ impl Vault {
         let made = self.make_room(to)?;
         fs::rename(self.abs(from), self.abs(to))?;
         let texts = self.write_texts(texts);
+        self.reread(&texts);
         self.refresh()?;
         Ok(Change::Move { from: from.to_owned(), to: to.to_owned(), texts, made })
     }
@@ -194,10 +195,21 @@ impl Vault {
         texts.into_iter().filter(written).collect()
     }
 
+    /// Makes sure that notes are read again after they were written. Two changes that follow each
+    /// other quickly can have the same time, and the second one would go unnoticed.
+    fn reread(&mut self, texts: &[Text]) {
+        for t in texts {
+            if let Some(note) = self.notes.get_mut(&t.path) {
+                note.modified = None;
+            }
+        }
+    }
+
     /// Changes several notes at once.
     pub fn rewrite(&mut self, texts: Vec<Text>) -> io::Result<Change> {
         let _alone = alone();
         let texts = self.write_texts(texts);
+        self.reread(&texts);
         self.refresh()?;
         Ok(Change::Edit(texts))
     }
@@ -259,6 +271,7 @@ impl Vault {
             let same = fs::read_to_string(&path).is_ok_and(|now| now == t.after);
             left += usize::from(!same || write_atomic(&path, &t.before).is_err());
         }
+        self.reread(&texts);
         self.refresh()?;
         Ok(left)
     }
@@ -281,6 +294,17 @@ mod tests {
 
     fn text(v: &Vault, path: &str) -> String {
         fs::read_to_string(v.abs(Path::new(path))).unwrap()
+    }
+
+    #[test]
+    fn changes_right_after_each_other_are_all_noticed() {
+        let (_d, mut v) = vault("quick", &[("N.md", "0")]);
+        let path = PathBuf::from("N.md");
+        for i in 0..200 {
+            let (before, after) = (i.to_string(), (i + 1).to_string());
+            v.rewrite(vec![Text { path: path.clone(), before, after: after.clone() }]).unwrap();
+            assert_eq!(v.notes[&path].text, after);
+        }
     }
 
     #[test]
