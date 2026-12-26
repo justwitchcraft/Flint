@@ -7,7 +7,8 @@ use egui_system_font_provider::SystemFontProvider;
 use regex::Regex;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{
-    self, FontData, FontFamily as Family, FontKey, FontResolver, FontStyle, Resolvers,
+    self, FontData, FontFamily as Family, FontKey, FontResolver, FontStyle, ImageHrefResolver,
+    Resolvers,
 };
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -115,7 +116,11 @@ impl Drawing {
     /// Reads a drawing. With `trim`, empty space around it is left out.
     pub fn new(svg: &str, trim: bool) -> Result<Self, String> {
         let options = usvg::Options { font_family: "Inter".to_owned(), ..Default::default() };
-        let resolvers = Resolvers { font: &*FONTS, ..Default::default() };
+        // Pictures inside of the drawing are fine, but it must not open any files.
+        let resolve_data = ImageHrefResolver::default_data_resolver();
+        let image_href =
+            ImageHrefResolver { resolve_data, resolve_string: Box::new(|_, _, _| None) };
+        let resolvers = Resolvers { font: &*FONTS, image_href };
         let tree = usvg::Tree::from_str(svg, &options, &resolvers).map_err(|e| e.to_string())?;
         let (mut corner, mut size) = (Vec2::ZERO, vec2(tree.size().width(), tree.size().height()));
         if trim {
@@ -230,6 +235,26 @@ mod tests {
         assert_eq!(picture[(0, 0)], Color32::TRANSPARENT);
         assert!(Drawing::new("<svg", false).is_err());
         assert!(Drawing::new(r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#, true).is_err());
+    }
+
+    #[test]
+    fn drawings_cannot_open_files() {
+        let path = std::env::temp_dir().join(format!("flint-svg-{}.svg", std::process::id()));
+        let red = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
+            <rect width="8" height="8" fill="#ff0000"/></svg>"##;
+        std::fs::write(&path, red).unwrap();
+        let middle = |link: &str| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
+                <image href="{link}" width="8" height="8"/></svg>"#
+            );
+            Drawing::new(&svg, false).unwrap().paint(1.0).unwrap()[(4, 4)]
+        };
+        let inside: String = red.bytes().map(|b| format!("%{b:02x}")).collect();
+        let shown = middle(&format!("data:image/svg+xml,{inside}"));
+        let opened = middle(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!((shown, opened), (Color32::RED, Color32::TRANSPARENT));
     }
 
     #[test]
