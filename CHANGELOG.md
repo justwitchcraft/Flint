@@ -6,6 +6,7 @@
 - Reading and writing are the same view, so switching with Ctrl+E no longer moves the page. A third view shows the Markdown source (Ctrl+Shift+E). Every tab remembers its own.
 - Tables are edited in place: Tab and Enter move between cells, and columns line up when you leave.
 - Suggestions for notes, aliases, files, headings and tags, and a menu of blocks after `/`.
+- Select text and press Ctrl+K to link it to another note. The text stays as it is.
 - Notes side by side in up to four panes. Drag a tab or a note to the edge of a page, or press Ctrl+\.
 - Tabs can be reordered, pinned and reopened (Ctrl+Shift+T), and each has its own history.
 - Flint reopens where you left it: tabs, panes, folded sections, scroll position and cursor.

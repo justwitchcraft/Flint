@@ -1040,19 +1040,19 @@ pub fn insert_block(n: &Note, sel: Sel, block: &str, at: usize) -> Edit {
     plan.edit(Kind::Other)
 }
 
-/// Puts the selected text, or the cursor, between the brackets of a link.
+/// Puts the selected text, or the cursor, between the brackets of a link. The cursor ends up
+/// where the target is typed.
 pub fn link(n: &Note, sels: &[Sel]) -> Edit {
     let mut plan = Plan::default();
     for s in sels {
-        if s.is_empty() {
-            plan.put(s.range(), "[[]]", 2);
-            continue;
+        let text = n.src(s.range());
+        if text.contains('\n') {
+            plan.goals.push(Goal::Around(*s));
+        } else if is_address(text) {
+            plan.put(s.range(), format!("[]({text})"), 1);
+        } else {
+            plan.put(s.range(), format!("[[{text}]]"), 2 + text.len());
         }
-        if !n.src(s.range()).contains('\n') {
-            plan.replace(s.start()..s.start(), "[[");
-            plan.replace(s.end()..s.end(), "]]");
-        }
-        plan.goals.push(Goal::Around(*s));
     }
     plan.edit(Kind::Other)
 }

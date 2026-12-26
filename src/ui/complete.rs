@@ -272,8 +272,19 @@ impl App {
         let Some(item) = self.complete.items.get(i).cloned() else { return };
         self.complete.clear();
         let clear = |s: &[Sel]| Change::delete(from - 1..s[0].head);
+        let chosen = self.link_text.take();
         match item.put {
             Put::Link(text) => self.edit(|n, s| {
+                let typed = &n.text[from..s[0].head];
+                let text = match text.split('|').next() {
+                    Some(note) if chosen.as_deref() == Some(typed) && note != typed => {
+                        format!("{note}|{typed}")
+                    }
+                    _ => text,
+                };
+                // In a table this symbol would start another cell.
+                let cell = n.model.lines[n.model.line_of(from)].table();
+                let text = if cell { text.replace('|', "\\|") } else { text };
                 let rest = &n.text[s[0].head..];
                 let word = rest.find(['|', '#', ']', '[', '\n']).unwrap_or(rest.len());
                 // Finish the link, or only change the name in one that is complete already.

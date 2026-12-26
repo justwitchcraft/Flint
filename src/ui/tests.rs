@@ -135,6 +135,28 @@ fn suggestions_know_aliases_headings_tags_and_blocks() {
 }
 
 #[test]
+fn selected_text_stays_when_it_is_linked() {
+    let table = "about beds\n\n| a | b |\n|---|---|\n| x | Beds |";
+    let (d, mut h) = harness("link", &[("A.md", table), ("Garden beds.md", "")], Look::Live);
+    let at = spot(&mut h, 8);
+    click(&mut h, at, PointerButton::Primary, 2);
+    key(&mut h, CTRL, Key::K);
+    assert_eq!(h.state().complete.labels(), ["Garden beds"]);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(text(&mut h).starts_with("about [[Garden beds|beds]]\n"));
+    // In a table the bar between note and text must not end the cell.
+    let cell = text(&mut h).find("Beds |").unwrap();
+    let at = spot(&mut h, cell + 1);
+    click(&mut h, at, PointerButton::Primary, 2);
+    key(&mut h, CTRL, Key::K);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(h.state_mut().save_all());
+    assert!(read(&d, "A.md").contains("| [[Garden beds\\|Beds]] |"), "{}", read(&d, "A.md"));
+    let vault = h.state().vault.as_ref().unwrap();
+    assert_eq!(vault.backlinks(Path::new("Garden beds.md")).len(), 2);
+}
+
+#[test]
 fn shortcuts_open_switcher_and_create_notes() {
     let (d, mut h) = harness("switch", &[("A.md", "x"), ("Beta.md", "y")], Look::Read);
     key(&mut h, CTRL, Key::O);

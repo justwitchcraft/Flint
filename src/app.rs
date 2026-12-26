@@ -266,6 +266,8 @@ pub struct App {
     /// Starts editing the title. All of it is selected if this holds true.
     pub focus_title: Option<bool>,
     pub complete: Complete,
+    /// Text that was just turned into a link. It stays visible when another note is chosen.
+    pub link_text: Option<String>,
     pub toast: Option<(String, Instant)>,
     pub confirm_trash: Option<PathBuf>,
     /// Blur state last requested from the desktop.
@@ -316,6 +318,7 @@ impl App {
             focus_editor: false,
             focus_title: None,
             complete: Complete::default(),
+            link_text: None,
             toast: None,
             confirm_trash: None,
             blurred: None,
@@ -907,7 +910,14 @@ impl App {
             Cmd::Underline => self.edit(|n, s| ops::toggle(n, s, Mark::Underline)),
             Cmd::Math => self.edit(|n, s| ops::toggle(n, s, Mark::Math)),
             Cmd::Comment => self.edit(|n, s| ops::toggle(n, s, Mark::Comment)),
-            Cmd::Link => self.edit(ops::link),
+            Cmd::Link => {
+                let chosen = self.front().and_then(|(t, f)| match t.view.sels[..] {
+                    [s] if !s.is_empty() => Some(f.doc.text()[s.range()].to_owned()),
+                    _ => None,
+                });
+                self.edit(ops::link);
+                self.link_text = chosen;
+            }
             Cmd::Text => self.edit(|n, s| ops::turn(n, s, Turn::Text)),
             Cmd::Heading(k) => self.edit(|n, s| ops::turn(n, s, Turn::Heading(k))),
             Cmd::Bullets => self.edit(|n, s| ops::turn(n, s, Turn::Bullet)),
