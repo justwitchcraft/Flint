@@ -123,11 +123,15 @@ impl Images {
         p: &Palette,
         marks: impl FnOnce(),
     ) {
-        ui.painter().rect_filled(rect, 3, Color32::WHITE);
+        let dark = self.files.borrow().dark;
+        // Pure white letters would be too much on dark paper.
+        let calm = Color32::from_rgb(p.page.r(), p.page.g(), p.page.b());
+        let (paper, light) = if dark { (calm, 0.88) } else { (Color32::WHITE, 1.0) };
+        ui.painter().rect_filled(rect, 3, paper);
         marks();
         if let Some(found) = self.show(ui.ctx(), page, width * ui.pixels_per_point()) {
             let image = Image::new((found.texture.id(), rect.size()));
-            let image = image.tint(Color32::WHITE.gamma_multiply(found.appeared));
+            let image = image.tint(Color32::WHITE.gamma_multiply(found.appeared * light));
             image.corner_radius(3).paint_at(ui, rect);
         }
         let line = Stroke::new(1.0, p.line);
@@ -141,7 +145,8 @@ impl Images {
         let papers = self.files.borrow().papers.clone();
         // Drawings are often shown larger than they are.
         let width = if is_sharp(path) { exact(size, size.x * 2.0, 8192.0) } else { u32::MAX };
-        let image = Job { path: path.to_owned(), svg, version: 0, width, papers }.read()?.image;
+        let job = Job { path: path.to_owned(), svg, version: 0, width, papers, dark: false };
+        let image = job.read()?.image;
         let paper = paper.or(pdf::split(path).map(|_| Color32::WHITE));
         let Some(paper) = paper else { return Some(image) };
         let paper = Color32::from_rgb(paper.r(), paper.g(), paper.b());
@@ -153,6 +158,20 @@ impl Images {
         let mut files = self.files.borrow_mut();
         files.all.clear();
         files.papers = Papers::default();
+    }
+
+    /// Whether pages of PDF files have dark paper, for as long as the theme is dark too.
+    pub fn darken_pages(&mut self, dark: bool) {
+        let files = self.files.get_mut();
+        if files.dark == dark {
+            return;
+        }
+        files.dark = dark;
+        for (_, page) in files.all.iter_mut().filter(|f| pdf::split(f.0).is_some()) {
+            files.count += 1;
+            page.version = files.count;
+            page.sheets.clear();
+        }
     }
 
     /// Reads a picture again the next time it is shown.
@@ -239,6 +258,8 @@ impl Sheet {
 struct Files {
     all: HashMap<PathBuf, File>,
     papers: Papers,
+    /// Whether pages of PDF files are dark, with light letters.
+    dark: bool,
     readers: Option<Readers>,
     /// How many files there were.
     count: u64,
@@ -266,7 +287,7 @@ impl Files {
         if let Entry::Vacant(place) = file.sheets.entry(width) {
             place.insert(Sheet::Asked);
             let (svg, version, papers) = (file.svg.clone(), file.version, self.papers.clone());
-            let job = Job { path: path.to_owned(), svg, version, width, papers };
+            let job = Job { path: path.to_owned(), svg, version, width, papers, dark: self.dark };
             self.readers.get_or_insert_with(|| Readers::new(ctx)).ask(job);
             // Tests see everything at once.
             let wait = if cfg!(test) { Duration::from_secs(10) } else { Duration::ZERO };
@@ -373,6 +394,7 @@ struct Job {
     version: u64,
     width: u32,
     papers: Papers,
+    dark: bool,
 }
 
 impl Job {
@@ -383,7 +405,7 @@ impl Job {
                 let picture = paint(svg, true, self.width)?;
                 Some(Picture { reads: Reads::ANYWHERE, ..picture })
             }
-            None => read(&self.path, self.width, &self.papers),
+            None => read(&self.path, self.width, &self.papers, self.dark),
         }
     }
 }
@@ -492,7 +514,7 @@ pub fn measure(path: &Path) -> Option<Vec2> {
 
 /// A picture that is not wider than asked for, and stands upright.
 pub fn reduced(path: &Path, width: u32) -> Option<ColorImage> {
-    read(path, width, &Papers::default()).map(|p| p.image)
+    read(path, width, &Papers::default(), false).map(|p| p.image)
 }
 
 fn paint(svg: &str, trim: bool, width: u32) -> Option<Picture> {
@@ -501,20 +523,22 @@ fn paint(svg: &str, trim: bool, width: u32) -> Option<Picture> {
     Some(Picture { reads: Reads::new(&image), image, size: drawing.size })
 }
 
-/// A page without the white of its paper. In front of white it looks the same as before.
-fn ink(page: &ColorImage) -> ColorImage {
+/// A page without the white of its paper. In front of white it looks the same as before. In front
+/// of something dark, what was dark has to be light, but colors stay what they are.
+fn ink(page: &ColorImage, dark: bool) -> ColorImage {
     let ink = |c: &Color32| {
-        let white = c.r().min(c.g()).min(c.b());
-        let [r, g, b] = [c.r(), c.g(), c.b()].map(|c| c - white);
+        let (white, most) = (c.r().min(c.g()).min(c.b()), c.r().max(c.g()).max(c.b()));
+        let light = if dark { 255 - most } else { 0 };
+        let [r, g, b] = [c.r(), c.g(), c.b()].map(|c| c - white + light);
         Color32::from_rgba_premultiplied(r, g, b, 255 - white)
     };
     ColorImage::new(page.resolution(), page.pixels().iter().map(ink).collect())
 }
 
-fn read(path: &Path, width: u32, papers: &Papers) -> Option<Picture> {
+fn read(path: &Path, width: u32, papers: &Papers, dark: bool) -> Option<Picture> {
     if let Some((file, n)) = pdf::split(path) {
         let paper = papers.read(file).ok()?;
-        let (size, image) = (*paper.pages.get(n)?, ink(&paper.paint(n, width)?));
+        let (size, image) = (*paper.pages.get(n)?, ink(&paper.paint(n, width)?, dark));
         // Whoever sees a page can also select what is on it.
         paper.write_out(n);
         return Some(Picture { reads: Reads::ANYWHERE, image, size });
@@ -564,7 +588,7 @@ mod tests {
         assert_eq!(measure(&path), Some(vec2(16.0, 32.0)));
         for width in [16, 8] {
             let Picture { image: picture, size, .. } =
-                read(&path, width, &Papers::default()).unwrap();
+                read(&path, width, &Papers::default(), false).unwrap();
             let [w, h] = picture.resolution();
             assert_eq!(([w, h], size), ([width as usize, width as usize * 2], vec2(16.0, 32.0)));
             assert!(picture[(w / 2, h / 8)].r() < 40 && picture[(w / 2, h - 2)].r() > 200);
@@ -638,7 +662,11 @@ mod tests {
         let colors = [0x000000, 0xffffff, 0x808080, 0xc89664, 0xffff00, 0x0a0b0c];
         let color = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
         let page = ColorImage::new([6, 1], colors.map(color).to_vec());
-        let ink = ink(&page);
+        // On dark paper letters are light, and a color is still the same color.
+        let night = ink(&page, true);
+        assert_eq!(night.pixels()[..2], [Color32::WHITE, Color32::TRANSPARENT]);
+        assert_eq!(night.pixels()[4], Color32::from_rgb(255, 255, 0));
+        let ink = ink(&page, false);
         assert_eq!(ink.pixels()[..2], [Color32::BLACK, Color32::TRANSPARENT]);
         for (new, old) in ink.pixels().iter().zip(page.pixels()) {
             let new = Color32::WHITE.blend(*new);

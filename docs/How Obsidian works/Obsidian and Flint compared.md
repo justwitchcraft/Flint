@@ -32,7 +32,7 @@ tags: [obsidian, flint, reference]
 | Themes made by others, CSS | Yes | No |
 | Export of a note | PDF | PDF, web page, formatted text for mails |
 | Replace in all notes | With a plugin | Yes, with a preview and undo |
-| PDF files | Read in a tab or in the note | Read in a tab, single pages in the note |
+| PDF files | Read in a tab or in the note | Read in a tab with find and quotes, single pages in the note |
 | Audio and video | Played in the note | Opened in another application |
 | Canvas, bases, plugins, mobile | Yes | No |
 

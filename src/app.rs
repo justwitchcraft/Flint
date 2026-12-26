@@ -292,6 +292,7 @@ impl App {
             jobs: Vec::new(),
         };
         app.clear_workspace();
+        app.images.darken_pages(app.palette.dark && app.config.dark_pages);
         app.read_dictionaries(ctx);
         app
     }
@@ -1015,6 +1016,7 @@ impl App {
             slant = theme::install_fonts(ctx, &c.text_font, &c.code_font);
         }
         self.palette = c.palette(slant);
+        self.images.darken_pages(self.palette.dark && c.dark_pages);
         theme::apply(ctx, &self.palette);
         ctx.set_zoom_factor(self.config.zoom.clamp(0.6, 2.0));
     }
@@ -1396,6 +1398,14 @@ impl App {
                 self.config.map = !(self.config.map && self.panel_shown(Edge::Right));
                 if self.config.map {
                     self.show_panel(Edge::Right);
+                }
+            }
+            Cmd::DarkPages => {
+                self.config.dark_pages = !self.config.dark_pages;
+                self.restyle(ctx);
+                if !self.palette.dark {
+                    let way = if self.config.dark_pages { "dark" } else { "white" };
+                    self.say(format!("Pages of PDF files are {way} in a dark theme"));
                 }
             }
             Cmd::Theme => {

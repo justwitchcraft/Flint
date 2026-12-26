@@ -10,12 +10,13 @@ use crate::find::Pattern;
 use crate::html::escaped;
 use crate::pdf::{self, Paper, Place, Text, To, Trouble};
 use crate::render::{Action, Dest};
+use crate::theme;
 use crate::vault::{Vault, name, stem};
 use crate::workspace::{self, Page};
 use eframe::egui::{
     self, Align, Area, Color32, CursorIcon, Event, EventFilter, Frame, Id, Key, Label, Layout,
-    Margin, Modifiers, Order, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
-    UiBuilder, Vec2, pos2, vec2,
+    Margin, Modifiers, Order, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use std::collections::HashMap;
@@ -839,7 +840,7 @@ impl App {
         let foot = Rect::from_min_max(pos2(page.left(), page.bottom() - FOOT), page.max);
         let foot = foot.shrink2(vec2(12.0, 1.0));
         let active = self.panes[pane].active;
-        let mut go = None;
+        let (mut go, mut switch) = (None, false);
         let layout = Layout::right_to_left(Align::Center);
         ui.scope_builder(UiBuilder::new().max_rect(foot).layout(layout), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -872,6 +873,18 @@ impl App {
                     reader.asked = Some(String::new());
                 }
             }
+            if p.dark {
+                ui.add_space(4.0);
+                let (glyph, tip) = match self.config.dark_pages {
+                    true => (icon::SUN, "White pages"),
+                    false => (icon::MOON, "Dark pages"),
+                };
+                let glyph = RichText::new(glyph).font(theme::icons(13.0)).color(p.faint);
+                let r = ui.add(Label::new(glyph).selectable(false).sense(Sense::click()));
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+                let r = r.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
+                switch = r.clicked();
+            }
             if (reader.zoom - 1.0).abs() > 0.005 {
                 ui.add_space(6.0);
                 let r = quiet(ui, &format!("{:.0}%", reader.zoom * 100.0));
@@ -880,6 +893,9 @@ impl App {
                 }
             }
         });
+        if switch {
+            self.run(Cmd::DarkPages, ui.ctx());
+        }
         if let Some(place) = go {
             self.focus = pane;
             self.turn_to(place);

@@ -3274,6 +3274,40 @@ fn pdf_files_are_offered_by_name() {
 }
 
 #[test]
+fn pages_of_pdf_files_can_be_dark() {
+    let (d, mut h) = harness("pdf-dark", &[("A.md", "")], Look::Live);
+    add_pdf(&d, &mut h, "Seeds.pdf", &[&["Sow the seeds early"]]);
+    h.state_mut().open_page(Path::new("Seeds.pdf"), 0, To::Here);
+    h.run_steps(5);
+    let ctx = h.ctx.clone();
+    // How light the paper is, and the lightest and darkest that is in a word.
+    let look = |h: &mut Ui| {
+        h.run_steps(20);
+        let (word, picture) = (on_page(h, 0, "seeds"), h.render().unwrap());
+        let light = |x: f32, y: f32| picture.get_pixel(x as u32, y as u32).0[1];
+        let all = (word.left() as u32..word.right() as u32)
+            .flat_map(|x| (word.top() as u32..word.bottom() as u32).map(move |y| (x, y)));
+        let all: Vec<u8> = all.map(|(x, y)| light(x as f32, y as f32)).collect();
+        let paper = light(word.left(), word.bottom() + 60.0);
+        (paper, *all.iter().min().unwrap(), *all.iter().max().unwrap())
+    };
+    let (paper, dark, light) = look(&mut h);
+    assert!(paper == 255 && dark < 90 && light == 255, "{paper} {dark} {light}");
+    h.get_by_label("Dark pages").click();
+    let (paper, dark, light) = look(&mut h);
+    assert!(paper < 60 && dark == paper && light > 160, "{paper} {dark} {light}");
+    shot(&mut h, "pdf-dark");
+    // In a light theme, paper is always white.
+    h.state_mut().run(Cmd::Theme, &ctx);
+    assert_eq!(look(&mut h).0, 255);
+    assert!(h.query_by_label("White pages").is_none());
+    h.state_mut().run(Cmd::Theme, &ctx);
+    h.run_steps(5);
+    h.get_by_label("White pages").click();
+    assert_eq!(look(&mut h).0, 255);
+}
+
+#[test]
 fn text_is_found_in_pdf_files() {
     let (d, mut h) = harness("pdf-find", &[("A.md", "")], Look::Live);
     let pages: Vec<Vec<String>> =

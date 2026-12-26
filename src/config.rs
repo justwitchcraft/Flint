@@ -22,6 +22,8 @@ pub struct Config {
     pub opacity: f32,
     /// Ask the desktop to blur what shows through the window.
     pub blur: bool,
+    /// Pages of PDF files are dark as well while the theme is.
+    pub dark_pages: bool,
     /// How large everything is, with 1 as the usual size.
     pub zoom: f32,
     /// The fonts for the text and the code in notes. Empty ones are those that Flint always has.
@@ -90,6 +92,7 @@ impl Default for Config {
             tone: Tone::default(),
             opacity: 1.0,
             blur: true,
+            dark_pages: false,
             zoom: 1.0,
             text_font: String::new(),
             code_font: String::new(),
