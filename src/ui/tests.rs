@@ -30,7 +30,9 @@ const HOME: &str = include_str!("../../demo/Welcome.md");
 
 /// A folder of notes with the first one open.
 fn harness(name: &str, files: &[(&str, &str)], look: Look) -> (Dir, Ui) {
-    let dir = std::env::temp_dir().join(format!("flint-ui-{}-{name}", std::process::id()));
+    let dir = crate::system::real(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("flint-ui-{}-{name}", std::process::id()));
     for (p, t) in files {
         let p = dir.join("Notes").join(p);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -80,7 +82,7 @@ fn text(h: &mut Ui) -> String {
 }
 
 fn current(h: &Ui) -> String {
-    h.state().current().map_or(String::new(), |p| p.to_string_lossy().into_owned())
+    h.state().current().map_or(String::new(), |p| crate::vault::slashed(p).into_owned())
 }
 
 fn typed(h: &mut Ui, s: &str) {
@@ -1025,7 +1027,7 @@ fn one_note_opens_without_its_folder_becoming_a_vault() {
         ("Top.md", "top"),
     ];
     let (d, _) = harness("alone", &files, Look::Live);
-    let notes = d.0.canonicalize().unwrap().join("Notes");
+    let notes = crate::system::real(&d.0).unwrap().join("Notes");
     let config = Config { vault: Some("/somewhere/else".into()), ..Default::default() };
     let paths = Paths { config: None, state: Some(d.0.join("state")), dictionaries: vec![] };
     let mut h = begin(config, paths, home(&notes.join("loose/README.md"), &[]));
@@ -1890,7 +1892,9 @@ fn reading_leaves_every_file_untouched() {
             .collect()
     };
     let before = files();
-    let dir = Dir(std::env::temp_dir().join(format!("flint-smoke-{}", std::process::id())));
+    let dir = Dir(crate::system::real(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("flint-smoke-{}", std::process::id())));
     let mut h = start(&dir.0, Config { vault: Some(root.clone()), ..Default::default() });
     let notes: Vec<PathBuf> = h.state().vault.as_ref().unwrap().notes.keys().cloned().collect();
     for path in &notes {
@@ -2745,7 +2749,7 @@ fn demo() -> Vec<(String, String)> {
     let mut files: Vec<(String, String)> = Vec::new();
     for e in walkdir::WalkDir::new(&demo).into_iter().filter_map(Result::ok) {
         if e.path().extension().is_some_and(|x| x == "md") {
-            let rel = e.path().strip_prefix(&demo).unwrap().to_string_lossy().into_owned();
+            let rel = crate::vault::slashed(e.path().strip_prefix(&demo).unwrap()).into_owned();
             files.push((rel, fs::read_to_string(e.path()).unwrap()));
         }
     }
@@ -3447,6 +3451,7 @@ fn two_devices_keep_a_folder_the_same() {
     two.get_by_label("Join both folders").click();
     until(&mut two, "notes arrive", |_| b.0.join("Notes/Plan.md").exists());
     until(&mut two, "it calms down", |h| h.query_all_by_label("In sync").count() == 2);
+    until(&mut two, "the other way as well", |_| a.0.join("Notes/Here.md").exists());
     shot(&mut two, "sync-done");
     assert_eq!(read(&a, "Here.md"), "Only here\n");
     for h in [&mut one, &mut two] {

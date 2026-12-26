@@ -330,7 +330,7 @@ impl Finder<'_> {
                     out.name.extend(found);
                 }
                 if *field == Field::Path && part.is_none() {
-                    ok |= p.is_match(&self.note.path.to_string_lossy());
+                    ok |= p.is_match(&crate::vault::slashed(&self.note.path));
                 }
                 if matches!(field, Field::Any | Field::Text) {
                     let before = out.text.len();

@@ -409,7 +409,7 @@ fn head(ui: &mut Ui, p: &theme::Palette, path: &Path, lost: bool, width: f32) ->
     };
     let r = r.on_hover_cursor(CursorIcon::PointingHand);
     let color = if r.hovered() { p.accent } else { p.text };
-    let folder = path.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let folder = path.parent().map(|d| crate::vault::slashed(d).into_owned()).unwrap_or_default();
     let folder = if lost { "This part does not exist".to_owned() } else { folder };
     let folder = layout(&folder, 11.5, 400.0, p.faint, width * 0.4);
     let title = stem(path);

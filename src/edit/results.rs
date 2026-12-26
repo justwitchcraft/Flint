@@ -244,7 +244,7 @@ impl View {
             if let Some(dir) = hit.path.parent().filter(|d| !d.as_os_str().is_empty()) {
                 let mut f = theme::text(small * 0.95, 400.0, false, p.faint);
                 f.line_height = None;
-                text.append(&dir.to_string_lossy(), 10.0, f);
+                text.append(&crate::vault::slashed(dir), 10.0, f);
             }
             let (r, place) = rows.row((n, "note"), 0.0, text, 1, 3.0);
             let target = format!("/{}", hit.path.to_string_lossy());

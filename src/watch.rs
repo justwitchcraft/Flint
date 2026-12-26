@@ -110,7 +110,9 @@ mod tests {
 
     #[test]
     fn changes_are_told_once_it_is_quiet() {
-        let dir = std::env::temp_dir().join(format!("flint-{}-watch", std::process::id()));
+        // Changes are told with the real path, which this is not on a Mac.
+        let dir = crate::system::real(&std::env::temp_dir()).unwrap();
+        let dir = dir.join(format!("flint-{}-watch", std::process::id()));
         fs::create_dir_all(dir.join("a")).unwrap();
         fs::create_dir_all(dir.join(".git")).unwrap();
         let woken = Arc::new(AtomicUsize::new(0));
@@ -127,7 +129,16 @@ mod tests {
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(5) {
                 match watch.changes() {
-                    Ok(paths) if !paths.is_empty() => return paths,
+                    // Windows also says that the folder of a file changed, and a Mac may tell about
+                    // what happened before.
+                    Ok(mut paths) if !paths.is_empty() => {
+                        let all = paths.clone();
+                        paths.retain(|p| {
+                            !p.starts_with(".git")
+                                && !all.iter().any(|o| o != p && o.starts_with(p))
+                        });
+                        return paths;
+                    }
                     Ok(_) => std::thread::sleep(Duration::from_millis(5)),
                     Err(wait) => std::thread::sleep(wait),
                 }
@@ -141,7 +152,10 @@ mod tests {
         fs::create_dir(dir.join("a")).unwrap();
         assert_eq!(next(&mut watch), [PathBuf::from("a"), PathBuf::from("b")]);
         assert!(watch.folders(1, &["a".into(), "b".into()]));
-        assert_eq!(next(&mut watch), [PathBuf::new()]);
+        // Elsewhere it was watched all the time, so nothing could be missed.
+        if ONE_BY_ONE {
+            assert_eq!(next(&mut watch), [PathBuf::new()]);
+        }
         fs::write(dir.join("a/New.md"), "").unwrap();
         assert_eq!(next(&mut watch), [PathBuf::from("a/New.md")]);
         fs::remove_dir_all(&dir).unwrap();

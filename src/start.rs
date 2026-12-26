@@ -1,6 +1,7 @@
 //! What Flint is asked for on the command line.
 
 use crate::sync::like_a_key;
+use crate::system;
 use crate::vault::is_note;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -125,7 +126,7 @@ fn share(what: &str, words: &[OsString], last: Option<&Path>) -> Result<Share, S
         folder.ok_or_else(|| format!("Which folder? Try: flint {what} \u{2026} ~/notes"))?;
     // It may not exist yet.
     let folder = std::path::absolute(&folder).unwrap_or(folder);
-    let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+    let folder = system::real(&folder).unwrap_or(folder);
     if folder.exists() && !folder.is_dir() {
         return Err(format!("{} is not a folder", folder.display()));
     }
@@ -173,7 +174,7 @@ pub fn read(words: &[OsString], known: &[PathBuf]) -> Ask {
     }
     let path = Path::new(first);
     let shown = path.display();
-    if let Ok(real) = std::fs::canonicalize(path) {
+    if let Ok(real) = system::real(path) {
         return match () {
             () if real.is_dir() => Ask::Open(Start { folder: Some(real), ..Default::default() }),
             () if is_note(&real) => Ask::Open(home(&real, known)),
@@ -182,7 +183,7 @@ pub fn read(words: &[OsString], known: &[PathBuf]) -> Ask {
     }
     // A note that does not exist yet can be written.
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    match (std::fs::canonicalize(dir), path.file_name()) {
+    match (system::real(dir), path.file_name()) {
         (Ok(dir), Some(name)) if is_note(path) => Ask::Open(home(&dir.join(name), known)),
         _ => Ask::Refuse(format!("There is no {shown}")),
     }
@@ -220,7 +221,7 @@ mod tests {
             ("p.png", ""),
         ];
         let (d, _) = vault("start", &files);
-        let at = |p: &str| std::fs::canonicalize(&d.0).unwrap().join(p);
+        let at = |p: &str| system::real(&d.0).unwrap().join(p);
         let open = |folder: &str, note: Option<&str>, alone| {
             let note = note.map(PathBuf::from);
             Ask::Open(Start { folder: Some(at(folder)), note, alone, today: false })
@@ -253,7 +254,7 @@ mod tests {
 
     #[test]
     fn folders_can_be_shared() {
-        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let dir = system::real(&std::env::temp_dir()).unwrap();
         let key = crate::sync::Key::random().unwrap().to_string();
         let ask = |words: &[&str], known: &[PathBuf]| {
             read(&words.iter().map(OsString::from).collect::<Vec<_>>(), known)

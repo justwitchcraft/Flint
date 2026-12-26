@@ -276,7 +276,7 @@ mod tests {
         // Tests run at the same time, so each text needs a folder of its own.
         let folder = format!("extract-{}", edit::mix(marked));
         let (_d, mut v) = vault(&folder, &[("Old.md", &text)]);
-        let name = if part.name.is_empty() { "?".into() } else { part.name.clone() };
+        let name = if part.name.is_empty() { "-".into() } else { part.name.clone() };
         let part = Part { name, ..part };
         let (change, end) = v.split_off(Path::new("Old.md"), &part).unwrap();
         let read = |p: &Path| fs::read_to_string(v.abs(p)).unwrap();
@@ -286,7 +286,7 @@ mod tests {
         v.undo(&change).unwrap();
         assert_eq!(fs::read_to_string(v.abs(Path::new("Old.md"))).unwrap(), text);
         assert!(!v.abs(path).exists());
-        (path.to_string_lossy().trim_end_matches(".md").to_owned(), old, new)
+        (crate::vault::slashed(path).trim_end_matches(".md").to_owned(), old, new)
     }
 
     fn check(marked: &str, name: &str, old: &str, new: &str) {
@@ -340,8 +340,8 @@ mod tests {
         );
         check(
             "a\n\n```rust\nfn |main() {}\n```\nb",
-            "?",
-            "a\n\n[[?]]\nb",
+            "-",
+            "a\n\n[[-]]\nb",
             "```rust\nfn main() {}\n```\n",
         );
         check(

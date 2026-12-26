@@ -3,6 +3,8 @@
 use crate::md::{self, Analysis, Dest, Link};
 use crate::names::{Names, key};
 use crate::start::straight;
+use crate::system;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -76,6 +78,12 @@ pub fn alone() -> MutexGuard<'static, Renamed> {
     WRITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A path in the vault as people read and search it, which is the same on every system.
+pub fn slashed(path: &Path) -> Cow<'_, str> {
+    let text = path.to_string_lossy();
+    if cfg!(windows) { text.replace('\\', "/").into() } else { text }
+}
+
 /// Whether a file cannot get another name because something has it already. Some systems do not
 /// tell capital letters apart, and there it must not be in its own way.
 pub fn occupied(from: &Path, to: &Path) -> bool {
@@ -100,7 +108,7 @@ fn same_file(_: &fs::Metadata, _: &fs::Metadata) -> bool {
 /// Writes through a temporary file so a crash cannot leave a half-written note.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     // Follow symlinks so that saving updates the target instead of replacing the link.
-    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let path = system::real(path).unwrap_or_else(|_| path.to_owned());
     // A long name would be too long for the system with something added to it.
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let name: String = name.chars().take(60).collect();
@@ -116,14 +124,14 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
 
 impl Vault {
     pub fn open(root: &Path) -> io::Result<Self> {
-        let mut v = Self { root: fs::canonicalize(root)?, ..Default::default() };
+        let mut v = Self { root: system::real(root)?, ..Default::default() };
         v.refresh()?;
         Ok(v)
     }
 
     /// Opens a folder because of one note in it.
     pub fn open_alone(root: &Path) -> io::Result<Self> {
-        let mut v = Self { root: fs::canonicalize(root)?, alone: true, ..Default::default() };
+        let mut v = Self { root: system::real(root)?, alone: true, ..Default::default() };
         v.refresh()?;
         Ok(v)
     }

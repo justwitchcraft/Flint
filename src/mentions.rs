@@ -130,7 +130,7 @@ mod tests {
         let path = Path::new("Garden plan.md");
         let found = mentions(&v, path);
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].path.to_str(), found[0].count), (Some("a/Notes.md"), 8));
+        assert_eq!((&*found[0].path, found[0].count), (Path::new("a/Notes.md"), 8));
         let note = &v.notes[Path::new("a/Notes.md")];
         let (linked, n) = link(&v, path, note, |_| true).unwrap();
         assert_eq!(n, 8);

@@ -273,7 +273,7 @@ mod tests {
     fn files(v: &Vault) -> Vec<(String, String)> {
         let walk = walkdir::WalkDir::new(&v.root).sort_by_file_name().into_iter();
         let all = walk.filter_map(Result::ok).map(|e| {
-            let name = e.path().strip_prefix(&v.root).unwrap().to_string_lossy().into_owned();
+            let name = crate::vault::slashed(e.path().strip_prefix(&v.root).unwrap()).into_owned();
             (name, fs::read_to_string(e.path()).unwrap_or_default())
         });
         all.filter(|(name, _)| !name.starts_with(".trash")).collect()

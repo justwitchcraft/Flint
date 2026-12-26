@@ -253,7 +253,7 @@ impl List {
                 if let Some(dir) = found.path.parent().filter(|d| !d.as_os_str().is_empty()) {
                     let mut f = theme::text(11.5, 400.0, false, p.faint);
                     f.line_height = None;
-                    job.append(&dir.to_string_lossy(), 8.0, f);
+                    job.append(&crate::vault::slashed(dir), 8.0, f);
                 }
                 let room = (r.left() - left - if act.is_some() { 22.0 } else { 6.0 }).max(1.0);
                 job.wrap = egui::text::TextWrapping::truncate_at_width(room);

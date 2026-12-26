@@ -460,7 +460,7 @@ impl App {
                         self.add_folder(path);
                     }
                     if entry(ui, icon::MAGNIFYING_GLASS, "Search here", "").clicked() {
-                        self.search_for(format!("path:\"{}/\" ", path.display()));
+                        self.search_for(format!("path:\"{}/\" ", crate::vault::slashed(path)));
                         self.search.focus = true;
                     }
                 }

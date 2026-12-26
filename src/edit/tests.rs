@@ -73,7 +73,9 @@ fn pad_with(
     dark: bool,
     size: eframe::egui::Vec2,
 ) -> Harness<'static, Pad> {
-    let dir = std::env::temp_dir().join(format!("flint-pad-{}-{name}", std::process::id()));
+    let dir = crate::system::real(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("flint-pad-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("A.md"), text).unwrap();
     std::fs::write(dir.join("Garden.md"), "# Beds\nTomatoes and **basil**.").unwrap();

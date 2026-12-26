@@ -486,7 +486,7 @@ fn wanted(wanted: &Wanted, typed: &str, vault: &Vault) -> Vec<(usize, Item)> {
         Wanted::Tag => values("tags", typed, vault, nowhere, &none).0,
         Wanted::Folder => {
             let item = |folder: &PathBuf| {
-                let label = folder.to_string_lossy().into_owned();
+                let label = crate::vault::slashed(folder).into_owned();
                 let score = query.fit(&label)?.score;
                 let new = if label.contains(' ') { format!("\"{label}\"") } else { label.clone() };
                 let put = Put::Text(new);
@@ -545,7 +545,7 @@ fn suggest(
         Kind::Link { embed } => {
             for n in vault.notes.values() {
                 let (name, link) = (n.name(), vault.link_to(&n.path));
-                let detail = n.path.parent().unwrap_or(Path::new("")).to_string_lossy().into();
+                let detail = crate::vault::slashed(n.path.parent().unwrap_or(Path::new(""))).into();
                 let item = |label: String, link: String| Item {
                     icon: icon::FILE_TEXT,
                     label,
@@ -577,7 +577,7 @@ fn suggest(
                 let Some(score) = fit(&name) else { continue };
                 let icon =
                     if crate::render::is_image(&name) { icon::IMAGE } else { icon::PAPERCLIP };
-                let detail = f.parent().unwrap_or(Path::new("")).to_string_lossy().into();
+                let detail = crate::vault::slashed(f.parent().unwrap_or(Path::new(""))).into();
                 let put = Put::Link(name.clone());
                 // Files are mostly embedded and notes mostly linked.
                 let score = if *embed { score } else { score + 5 * GUESS };

@@ -97,7 +97,7 @@ impl App {
         let all = notes.chain(papers).filter(|n| n.0.starts_with(only));
         for (k, (path, name, aliases)) in all.enumerate() {
             let at = recent.get(path.as_path()).copied();
-            let dir = path.parent().unwrap_or(Path::new("")).to_string_lossy();
+            let dir = crate::vault::slashed(path.parent().unwrap_or(Path::new("")));
             let glyph = if vault::is_note(path) { icon::FILE_TEXT } else { icon::FILE_PDF };
             let entry =
                 |label: &str| Entry::new(glyph, label, Pick::Note(path.clone())).detail(&*dir);
@@ -210,7 +210,7 @@ impl App {
             if from.parent() == Some(dir) || dir.starts_with(from) {
                 continue;
             }
-            let name = match dir.to_string_lossy().into_owned() {
+            let name = match crate::vault::slashed(dir).into_owned() {
                 name if name.is_empty() => "Top of the vault".to_owned(),
                 name => name,
             };
@@ -276,7 +276,7 @@ impl App {
                 entries.push(Entry::new(icon::MAGNIFYING_GLASS, label, search));
             }
             (Overlay::Move(_), Some(vault))
-                if !vault.folders.iter().any(|d| same(&d.to_string_lossy())) =>
+                if !vault.folders.iter().any(|d| same(&crate::vault::slashed(d))) =>
             {
                 let label = format!("Create the folder \"{typed}\"");
                 entries.push(Entry::new(icon::FOLDER_SIMPLE_PLUS, label, new));

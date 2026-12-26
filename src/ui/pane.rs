@@ -452,7 +452,7 @@ impl App {
                     }
                     for path in recent {
                         let r = self.row(ui, icon::FILE_TEXT, &stem(&path), 0.0, false);
-                        let dir = path.parent().unwrap_or(Path::new("")).to_string_lossy();
+                        let dir = crate::vault::slashed(path.parent().unwrap_or(Path::new("")));
                         let at = r.rect.right_center() - vec2(10.0, 0.0);
                         let font = FontId::proportional(12.0);
                         ui.painter().text(at, Align2::RIGHT_CENTER, dir, font, p.faint);

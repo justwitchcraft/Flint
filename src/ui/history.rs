@@ -276,7 +276,7 @@ impl App {
                     }
                     let from = self.past.thrown.get(i).and_then(|t| t.path.as_ref()?.parent());
                     if let Some(dir) = from {
-                        let dir = dir.to_string_lossy();
+                        let dir = crate::vault::slashed(dir);
                         let text = if dir.is_empty() { "the top of the vault" } else { &dir };
                         let text = RichText::new(format!("From {text}")).size(12.5).color(p.faint);
                         ui.add_space(6.0);
@@ -391,7 +391,7 @@ fn contents(dir: &Path) -> String {
     let files = walkdir::WalkDir::new(dir).sort_by_file_name().into_iter().filter_map(Result::ok);
     let files = files.filter(|f| f.file_type().is_file());
     let mut names: Vec<String> = files
-        .filter_map(|f| Some(f.path().strip_prefix(dir).ok()?.to_string_lossy().into_owned()))
+        .filter_map(|f| Some(crate::vault::slashed(f.path().strip_prefix(dir).ok()?).into_owned()))
         .collect();
     let rest = names.len().saturating_sub(MOST_NAMES);
     names.truncate(MOST_NAMES);

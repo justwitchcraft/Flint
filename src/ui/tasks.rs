@@ -627,7 +627,7 @@ impl App {
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, title.as_str()));
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                 let at = pos2(end + 8.0, y);
-                let dir = dir.to_string_lossy();
+                let dir = crate::vault::slashed(dir);
                 let r = ui.painter().text(at, Align2::LEFT_CENTER, dir, font.clone(), p.faint);
                 end = r.right();
             }

@@ -324,7 +324,7 @@ impl Shelf {
     pub fn open(root: &Path, state: Option<PathBuf>, notes: Option<PathBuf>) -> io::Result<Self> {
         let read = |p: &PathBuf| serde_json::from_slice(&fs::read(p).ok()?).ok();
         Ok(Self {
-            root: fs::canonicalize(root)?,
+            root: crate::system::real(root)?,
             state,
             seen: notes.as_ref().and_then(read).unwrap_or_default(),
             notes,
@@ -678,7 +678,7 @@ pub mod tests {
             let dir = std::env::temp_dir().join(dir);
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("notes")).unwrap();
-            Self(fs::canonicalize(dir).unwrap())
+            Self(crate::system::real(&dir).unwrap())
         }
 
         pub fn state(&self) -> PathBuf {
@@ -699,7 +699,8 @@ pub mod tests {
         pub fn all(&self) -> Vec<(String, String)> {
             let walk = walkdir::WalkDir::new(&**self).sort_by_file_name().into_iter();
             let files = walk.filter_map(Result::ok).filter(|e| e.file_type().is_file());
-            let name = |p: &Path| p.strip_prefix(&**self).unwrap().to_string_lossy().into_owned();
+            let name =
+                |p: &Path| crate::vault::slashed(p.strip_prefix(&**self).unwrap()).into_owned();
             let text = |p: &Path| String::from_utf8_lossy(&fs::read(p).unwrap()).into_owned();
             files.map(|e| (name(e.path()), text(e.path()))).collect()
         }

@@ -619,7 +619,7 @@ impl App {
     pub fn attach_files(&mut self, paths: &[PathBuf]) {
         for path in paths {
             let known = self.vault.as_ref().and_then(|v| {
-                let rel = path.canonicalize().ok()?.strip_prefix(&v.root).ok()?.to_owned();
+                let rel = crate::system::real(path).ok()?.strip_prefix(&v.root).ok()?.to_owned();
                 (v.files.contains(&rel) || v.notes.contains_key(&rel)).then(|| v.mention(&rel))
             });
             if let Some(text) = known {
@@ -841,7 +841,7 @@ impl App {
             let links = change.texts().len();
             let mut text = match to.parent().filter(|dir| from.parent() != Some(dir)) {
                 Some(dir) if dir.as_os_str().is_empty() => "Moved to the top".to_owned(),
-                Some(dir) => format!("Moved to {}", dir.display()),
+                Some(dir) => format!("Moved to {}", crate::vault::slashed(dir)),
                 None => String::new(),
             };
             if links > 0 {
