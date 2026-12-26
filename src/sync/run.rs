@@ -201,7 +201,9 @@ struct Folder {
 /// Makes sure that only one Flint at a time takes care of a folder.
 pub fn claim(state: &Path) -> io::Result<Option<File>> {
     fs::create_dir_all(state.join("sync"))?;
-    let file = File::options().create(true).append(true).open(state.join("sync/lock"))?;
+    // Windows only locks files that can be read.
+    let file =
+        File::options().create(true).read(true).append(true).open(state.join("sync/lock"))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(fs::TryLockError::WouldBlock) => Ok(None),

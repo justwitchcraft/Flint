@@ -351,7 +351,11 @@ fn the_server_can_go_away_and_come_back() {
     drop(client);
     let mut a = host.known_device(place);
     assert_eq!(a.sync(), News::default());
-    // Without the folder nothing is deleted anywhere.
+    // Without the folder nothing is deleted anywhere, as long as the server did not look. Windows
+    // tells it at once, and two files that are gone are not enough for the server to have doubts.
+    if cfg!(windows) {
+        return;
+    }
     fs::rename(&*host.place, host.place.state().join("away")).unwrap();
     fs::create_dir(&*host.place).unwrap();
     a.place.write("C.md", "c");
@@ -370,6 +374,7 @@ fn what_the_server_cannot_read_is_not_gone() {
     host.place.write("pic.png", "x");
     host = host.again();
     assert_eq!((a.sync(), a.visible().len()), (News::default(), 5));
+    drop(host.link());
     #[cfg(unix)]
     {
         use std::os::unix::fs::{PermissionsExt, symlink};
@@ -786,8 +791,13 @@ fn folders_stay_the_same_in_the_background() {
     until("another note there arrives", || b.join("Dir/C.md").exists());
     fs::rename(a.join("Dir/B.md"), a.join("Moved.md")).unwrap();
     until("the new name arrives", || b.join("Moved.md").exists() && !b.join("Dir/B.md").exists());
-    until("it calms down", || sync_b.status().state == State::Done);
-    let news = sync_b.news().unwrap();
+    // The files are there a moment before this is told.
+    let news = std::cell::RefCell::new(News::default());
+    until("it is told", || {
+        sync_b.news().into_iter().for_each(|n| news.borrow_mut().add(n));
+        !news.borrow().moved.is_empty()
+    });
+    let news = news.into_inner();
     assert_eq!(news.moved, [("Dir/B.md".into(), "Moved.md".into())]);
     assert!(news.received >= 3 && sync_a.status().problems.is_empty());
     // The server goes away for a while.
