@@ -10,7 +10,7 @@ tags: [obsidian, flint, reference]
 | Mentions without a link | Yes | Yes, and all of them can be linked at once |
 | Checklists you can click | Yes | Yes |
 | Callouts, tables, footnotes, properties | Yes | Yes |
-| Graph, full and local | Yes | Yes |
+| Graph, full and local | Yes | Yes, and a small map next to every note |
 | Daily notes and templates | Yes | Yes |
 | Calendar for daily notes | With community plugins | Yes |
 | The tasks of all notes on one page | With community plugins | Yes |
@@ -26,6 +26,10 @@ tags: [obsidian, flint, reference]
 | Bookmarks | Yes, in groups | Yes, above the file tree |
 | Search operators | Many | Nearly all of them |
 | Older versions of a note | Snapshots, kept for a week by default | Kept longer, with the changes marked |
+| Fonts, accent color, text size | Yes | Yes |
+| Translucent window | On macOS only | On Linux, with adjustable opacity and blur |
+| Themes made by others, CSS | Yes | No |
+| Export of a note | PDF | PDF, web page, formatted text for mails |
 | Replace in all notes | With a plugin | Yes, with a preview and undo |
 | PDF, audio and video | Shown in the note | Opened in another application |
 | Canvas, bases, plugins, mobile | Yes | No |

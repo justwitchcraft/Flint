@@ -2273,9 +2273,10 @@ fn pictures_for_the_readme() {
     for folder in ["Garden", "Projects"] {
         h.state_mut().expanded.insert(folder.into());
     }
-    let at =
-        text(&mut h).find("ore **Ctrl").unwrap_or_else(|| text(&mut h).find("Ctrl+click").unwrap());
-    h.state_mut().tab_mut().unwrap().view.sels = vec![crate::buffer::Sel::at(at + 3)];
+    let at = text(&mut h).find("Ctrl+click").unwrap();
+    let at = spot(&mut h, at + 5);
+    click(&mut h, at, PointerButton::Primary, 1);
+    h.event(Event::PointerMoved(pos2(600.0, 24.0)));
     picture(&mut h, "write");
     h.state_mut().open_note(Path::new("Markdown tour.md"), To::Here);
     h.state_mut().run(Cmd::Split, &ctx);

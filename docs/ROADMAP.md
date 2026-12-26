@@ -26,6 +26,8 @@ Items are checked off in the commit that finishes them.
 - [x] Replace across all notes, with a preview
 - [x] One box to jump to notes, headings and commands, recent notes first
 - [x] Previews when hovering over a link
+- [x] A graph that can be read: names that find a place, colors by folder, a filter, previews
+- [x] A small map of links next to the open note
 - [x] Unlinked mentions with a button that links them
 
 ## 3. Workspace
@@ -36,6 +38,7 @@ Items are checked off in the commit that finishes them.
 - [x] Rename by editing the title
 - [x] Undo for moving, renaming and deleting files
 - [x] Files changed by other programs appear at once
+- [x] Side panels that make room in narrow windows
 
 ## 4. Planning
 
@@ -56,6 +59,20 @@ Items are checked off in the commit that finishes them.
 - [x] Typeset math
 - [x] Mermaid diagrams
 - [x] Export to HTML and PDF, and formatted text for other programs
+
+## 7. Looks
+
+- [x] Page colors, any accent color, opacity and blur
+- [x] Fonts for notes and for code
+- [x] Pictures shown large, and made smaller by dragging
+
+## 8. Next
+
+- [ ] Rename tags, and turn a selection into a note of its own
+- [ ] Pages of a PDF in the note
+- [ ] Canvas files, in the open format that Obsidian uses for them
+- [ ] A table of notes by their properties
+- [ ] Spelling
 
 ## Rules that do not change
 

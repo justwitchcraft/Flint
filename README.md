@@ -4,9 +4,11 @@ A minimalist Markdown notes app for the desktop, written in Rust. It opens a pla
 
 ![Writing a note](docs/images/write.png)
 
-| Side by side | Graph | Light theme |
-|:-:|:-:|:-:|
-| ![Side by side](docs/images/panes.png) | ![Graph](docs/images/graph.png) | ![Light](docs/images/light.png) |
+| Side by side | The tasks of all notes |
+|:-:|:-:|
+| ![Side by side](docs/images/panes.png) | ![Tasks](docs/images/tasks.png) |
+| **Graph** | **Light theme** |
+| ![Graph](docs/images/graph.png) | ![Light](docs/images/light.png) |
 
 ## Features
 
@@ -93,6 +95,7 @@ There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](d
 ```sh
 cargo test
 FLINT_SHOTS=/tmp cargo test every_view   # writes screenshots
+FLINT_SHOTS=docs/images cargo test readme -- --ignored   # those above
 cargo clippy --all-targets -- -D warnings
 ```
 
