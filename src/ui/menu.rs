@@ -179,12 +179,7 @@ impl App {
                     self.follow(target, heading.clone(), To::Side);
                 }
             }
-            Dest::Tag(tag) => {
-                let label = format!("Find #{tag}");
-                if entry(ui, icon::MAGNIFYING_GLASS, &label, "").clicked() {
-                    self.act(open(false), ui.ctx());
-                }
-            }
+            Dest::Tag(tag) => self.tag_menu(ui, tag),
             Dest::Day(_) => {
                 if entry(ui, icon::CALENDAR_BLANK, "Open the note of that day", "").clicked() {
                     self.act(open(false), ui.ctx());

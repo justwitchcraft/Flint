@@ -918,6 +918,49 @@ fn a_card_shows_what_a_link_leads_to() {
 }
 
 #[test]
+fn a_tag_gets_another_name_in_all_notes() {
+    let files = [
+        ("A.md", "---\ntags: [garden/soil, idea]\n---\nAbout #garden here"),
+        ("B.md", "#Garden/plants and `#garden`"),
+        ("C.md", "#idea"),
+    ];
+    let (d, mut h) = harness("tags", &files, Look::Live);
+    let before = [read(&d, "A.md"), read(&d, "B.md")];
+    h.state_mut().side = Side::Tags;
+    h.run_steps(3);
+    let row = |h: &Ui, name: &str| {
+        let found = h.query_by_role_and_label(Role::ListItem, name);
+        found.map(|n| n.rect())
+    };
+    let garden = row(&h, "garden").unwrap();
+    assert!(row(&h, "garden/soil").is_none());
+    // The arrow opens it, and the name leads to its notes.
+    click(&mut h, garden.left_center() + vec2(12.0, 0.0), PointerButton::Primary, 1);
+    h.run_steps(2);
+    assert!(row(&h, "garden/soil").is_some() && row(&h, "garden/plants").is_some());
+    shot(&mut h, "tags");
+    click(&mut h, garden.center(), PointerButton::Primary, 1);
+    assert!(h.state().side == Side::Search && h.state().search.query == "#garden");
+    // A right click in a note leads to the name as well.
+    let at = text(&mut h).find("#garden here").unwrap();
+    let at = spot(&mut h, at + 3);
+    click(&mut h, at, PointerButton::Secondary, 1);
+    h.run_steps(2);
+    h.get_by_label_contains("Rename in all notes").click();
+    h.run_steps(4);
+    typed(&mut h, "home /green");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    h.run_steps(3);
+    assert_eq!(read(&d, "A.md"), before[0].replace("garden", "home/green"));
+    assert_eq!(read(&d, "B.md"), "#home/green/plants and `#garden`");
+    assert!(row(&h, "home/green/plants").is_some(), "it stays open");
+    assert_eq!(read(&d, "C.md"), "#idea");
+    h.state_mut().undo_files();
+    h.run_steps(3);
+    assert_eq!([read(&d, "A.md"), read(&d, "B.md")], before);
+}
+
+#[test]
 fn the_tree_works_with_the_keyboard() {
     let files = [("A.md", "[[C]]"), ("d/B.md", "b"), ("d/C.md", "c"), ("e.pdf", "")];
     let (d, mut h) = harness("tree", &files, Look::Live);

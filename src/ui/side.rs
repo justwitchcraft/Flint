@@ -30,7 +30,6 @@ fn top(ui: &Ui) -> Rect {
 
 impl App {
     pub(super) fn left(&mut self, ui: &mut Ui) {
-        let p = self.palette;
         let bar = top(ui);
         self.bar(ui, bar, |app, ui| {
             if app.panel_button(ui, "Hide left panel", false).clicked() {
@@ -51,8 +50,10 @@ impl App {
                 if app.icon_button(ui, icon::NOTE_PENCIL, &tip, false).clicked() {
                     app.run(Cmd::NewNote, ui.ctx());
                 }
-                if app.side == Side::Files {
-                    app.tree_menu(ui);
+                match app.side {
+                    Side::Files => app.tree_menu(ui),
+                    Side::Tags => app.tags_menu(ui),
+                    Side::Search => {}
                 }
             });
         });
@@ -70,20 +71,7 @@ impl App {
         match self.side {
             Side::Files => self.files(ui),
             Side::Search => self.search_panel(ui),
-            Side::Tags => {
-                let tags = self.vault.as_ref().map(|v| v.tags()).unwrap_or_default();
-                if tags.is_empty() {
-                    ui.label(RichText::new("No tags yet").color(p.faint));
-                }
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    for (tag, n) in tags {
-                        if self.row(ui, icon::HASH, &format!("{tag}  {n}"), 0.0, false).clicked() {
-                            self.search_for(format!("#{tag}"));
-                        }
-                    }
-                });
-            }
+            Side::Tags => self.tag_tree(ui),
         }
     }
 

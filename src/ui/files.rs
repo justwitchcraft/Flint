@@ -83,7 +83,7 @@ pub(super) fn id() -> Id {
 }
 
 /// A name in the order people expect: accents and case hardly matter, and 2 comes before 10.
-fn natural(name: &str) -> Vec<(String, u64)> {
+pub(super) fn natural(name: &str) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     let name = fold(name);
     let mut rest = name.as_str();
@@ -151,6 +151,50 @@ pub(super) fn clean_name(name: &str) -> String {
     let kept: String = name.chars().filter(|c| !REFUSED.contains(*c)).collect();
     let words: Vec<_> = kept.split_whitespace().collect();
     words.join(" ").trim_start_matches('.').trim().to_owned()
+}
+
+/// Whether a new name is still being typed.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Naming {
+    On,
+    Enter,
+    Escape,
+    /// Something else was clicked, which accepts the name too.
+    Away,
+}
+
+/// A field for a new name, in place of an entry in a list.
+pub(super) fn name_field(
+    ui: &mut Ui,
+    rect: Rect,
+    field: Id,
+    text: &mut String,
+    fresh: &mut bool,
+) -> Naming {
+    // Escape takes the focus away before this is reached.
+    let press = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+    let (enter, escape) = (press(Key::Enter), press(Key::Escape));
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+    let edit = TextEdit::singleline(text)
+        .id(field)
+        .font(FontId::proportional(13.5))
+        .margin(Margin::symmetric(5, 4))
+        .desired_width(rect.width() - 10.0);
+    let r = child.add(edit);
+    if *fresh {
+        r.request_focus();
+        super::find::select_all(ui, field, text);
+        // It takes a frame until the focus is there.
+        *fresh = !r.has_focus();
+        ui.ctx().request_repaint();
+        return Naming::On;
+    }
+    match (enter, escape) {
+        (true, _) => Naming::Enter,
+        (_, true) => Naming::Escape,
+        _ if r.lost_focus() || !r.has_focus() => Naming::Away,
+        _ => Naming::On,
+    }
 }
 
 fn label(path: &Path, kind: Kind) -> String {
@@ -482,31 +526,13 @@ impl App {
     fn rename_field(&mut self, ui: &mut Ui, rect: Rect, folder: bool) {
         let Some(mut rename) = self.tree.rename.take() else { return };
         let field = Id::unique("tree name");
-        // Escape takes the focus away before this is reached.
-        let press = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        let (enter, escape) = (press(Key::Enter), press(Key::Escape));
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-        let edit = TextEdit::singleline(&mut rename.text)
-            .id(field)
-            .font(FontId::proportional(13.5))
-            .margin(Margin::symmetric(5, 4))
-            .desired_width(rect.width() - 10.0);
-        let r = child.add(edit);
-        if rename.fresh {
-            r.request_focus();
-            super::find::select_all(ui, field, &rename.text);
-            // It takes a frame until the focus is there.
-            rename.fresh = !r.has_focus();
-            self.tree.rename = Some(rename);
-            ui.ctx().request_repaint();
-            return;
-        }
-        if !enter && !escape && !r.lost_focus() && r.has_focus() {
+        let done = name_field(ui, rect, field, &mut rename.text, &mut rename.fresh);
+        if done == Naming::On {
             self.tree.rename = Some(rename);
             return;
         }
         let name = clean_name(&rename.text);
-        if !escape
+        if done != Naming::Escape
             && !name.is_empty()
             && name != label(&rename.path, if folder { Kind::Folder } else { Kind::Note })
         {
@@ -514,7 +540,7 @@ impl App {
             self.rename(&rename.path, &to.to_string_lossy());
             self.tree.at = None;
         }
-        if enter || escape {
+        if done != Naming::Away {
             ui.memory_mut(|m| m.request_focus(id()));
         }
     }

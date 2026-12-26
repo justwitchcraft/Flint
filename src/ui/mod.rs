@@ -17,6 +17,7 @@ pub mod pick;
 pub mod search;
 pub mod settings;
 mod side;
+pub mod tags;
 pub mod tasks;
 #[cfg(test)]
 mod tests;

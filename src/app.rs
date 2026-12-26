@@ -22,6 +22,7 @@ use crate::theme::{self, Palette};
 use crate::ui::bookmarks::{Bookmark, Shown};
 use crate::ui::search::Search;
 use crate::ui::settings::Settings;
+use crate::ui::tags::Tags;
 use crate::ui::viewer::Viewer;
 use crate::ui::{
     Links, Outline,
@@ -104,6 +105,7 @@ pub struct App {
     pub dock: Dock,
     pub expanded: HashSet<PathBuf>,
     pub tree: Tree,
+    pub tags: Tags,
     pub bookmarks: Vec<Bookmark>,
     pub shown_bookmarks: Shown,
     pub search: Search,
@@ -233,6 +235,7 @@ impl App {
             dock: Dock::default(),
             expanded: HashSet::new(),
             tree: Tree::default(),
+            tags: Tags::default(),
             bookmarks: Vec::new(),
             shown_bookmarks: Shown::default(),
             search: Search::default(),

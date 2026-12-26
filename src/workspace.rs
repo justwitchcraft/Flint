@@ -11,6 +11,7 @@ use crate::search::Sort;
 use crate::ui::bookmarks::Bookmark;
 use crate::ui::files::{Order, Tree};
 use crate::ui::search::Search;
+use crate::ui::tags::Tags;
 use crate::vault::{Vault, stem};
 use chrono::{DateTime, Utc};
 use eframe::egui::Id;
@@ -223,6 +224,8 @@ pub struct Session {
     sort: Sort,
     order: Order,
     notes_only: bool,
+    tags: Vec<String>,
+    tags_by_notes: bool,
     trashed: Vec<(PathBuf, PathBuf, DateTime<Utc>)>,
     used: Vec<Cmd>,
     /// Nothing means that the ones made in Obsidian were not looked at yet.
@@ -719,6 +722,8 @@ impl App {
             sort: self.search.sort,
             order: self.tree.order,
             notes_only: self.tree.notes_only,
+            tags: self.tags.open.iter().cloned().collect(),
+            tags_by_notes: self.tags.by_notes,
             trashed: self.trashed.clone(),
             used: self.used.clone(),
             bookmarks: Some(self.bookmarks.clone()),
@@ -742,6 +747,7 @@ impl App {
         self.expanded = s.expanded.into_iter().collect();
         (self.search.history, self.search.sort) = (s.searches, s.sort);
         (self.tree.order, self.tree.notes_only) = (s.order, s.notes_only);
+        (self.tags.open, self.tags.by_notes) = (s.tags.into_iter().collect(), s.tags_by_notes);
         (self.trashed, self.used) = (s.trashed, s.used);
         self.bookmarks = s.bookmarks.unwrap_or_else(|| self.setup.bookmarks.clone());
         self.graph.options = s.graph;
@@ -782,6 +788,7 @@ impl App {
         self.recent.clear();
         self.expanded.clear();
         self.tree = Tree::default();
+        self.tags = Tags::default();
         self.search = Search::default();
         self.changes.clear();
         self.trashed.clear();

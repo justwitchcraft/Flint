@@ -68,7 +68,8 @@ Items are checked off in the commit that finishes them.
 
 ## 8. Next
 
-- [ ] Rename tags, and turn a selection into a note of its own
+- [x] Rename tags in all notes
+- [ ] Turn a selection into a note of its own
 - [ ] Pages of a PDF in the note
 - [ ] Canvas files, in the open format that Obsidian uses for them
 - [ ] A table of notes by their properties

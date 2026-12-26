@@ -90,9 +90,11 @@ pub fn front_matter(src: &str) -> (Option<&str>, usize) {
 }
 
 /// Parses the simple `key: value` and list forms used for note properties.
-pub fn properties(yaml: &str) -> Vec<(String, Vec<String>)> {
-    let clean = |s: &str| s.trim().trim_matches(['"', '\'']).to_owned();
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+pub fn properties(yaml: &str) -> Vec<(&str, Vec<&str>)> {
+    fn clean(s: &str) -> &str {
+        s.trim().trim_matches(['"', '\''])
+    }
+    let mut out: Vec<(&str, Vec<&str>)> = Vec::new();
     for line in yaml.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -109,10 +111,50 @@ pub fn properties(yaml: &str) -> Vec<(String, Vec<String>)> {
                 None => vec![clean(value)],
             };
             let values = values.into_iter().filter(|v| !v.is_empty()).collect();
-            out.push((key.trim().to_owned(), values));
+            out.push((key.trim(), values));
         }
     }
     out
+}
+
+/// Whether the values of a property are tags.
+fn has_tags(key: &str) -> bool {
+    key == "tags" || key == "tag"
+}
+
+/// The lines of a note outside of code blocks, and where they begin.
+fn text_lines(src: &str, body: usize) -> impl Iterator<Item = (usize, &str)> {
+    let mut open: Option<(char, usize)> = None;
+    let mut pos = body;
+    src[body..].split_inclusive('\n').filter_map(move |raw| {
+        let start = pos;
+        pos += raw.len();
+        let line = raw.trim_end_matches(['\n', '\r']);
+        if let Some((c, n)) = fence(line) {
+            match open {
+                None => open = Some((c, n)),
+                Some((oc, on)) if oc == c && n >= on => open = None,
+                Some(_) => {}
+            }
+            return None;
+        }
+        open.is_none().then_some((start, line))
+    })
+}
+
+/// Everywhere a tag is written, in properties and in the text. The `#` is not part of it.
+pub fn tag_names(src: &str) -> Vec<Range<usize>> {
+    let (yaml, body) = front_matter(src);
+    let listed = properties(yaml.unwrap_or("")).into_iter().filter(|(k, _)| has_tags(k));
+    let listed = listed.flat_map(|(_, values)| values).map(|v| {
+        let name = v.trim_start_matches('#');
+        let at = name.as_ptr() as usize - src.as_ptr() as usize;
+        at..at + name.len()
+    });
+    let text = text_lines(src, body).flat_map(|(start, line)| {
+        tag_ranges(line).into_iter().map(move |r| start + r.start + 1..start + r.end)
+    });
+    listed.chain(text).collect()
 }
 
 /// If `line` opens or closes a fenced code block, returns the fence character and its length.
@@ -326,11 +368,11 @@ pub fn analyze(src: &str) -> Analysis {
     let mut a = Analysis::default();
     let (yaml, body) = front_matter(src);
     for (key, values) in yaml.map(properties).unwrap_or_default() {
-        if key == "tags" || key == "tag" {
+        if has_tags(key) {
             let tags = values.iter().map(|v| v.trim_start_matches('#').to_owned());
             a.tags.extend(tags);
         } else if key == "aliases" || key == "alias" {
-            a.aliases.extend(values);
+            a.aliases.extend(values.into_iter().map(str::to_owned));
         }
     }
     // Properties can link to notes too.
@@ -342,23 +384,7 @@ pub fn analyze(src: &str) -> Analysis {
         }
         pos += line.len();
     }
-    let mut open: Option<(char, usize)> = None;
-    let mut pos = body;
-    for raw in src[body..].split_inclusive('\n') {
-        let start = pos;
-        pos += raw.len();
-        let line = raw.trim_end_matches(['\n', '\r']);
-        if let Some((c, n)) = fence(line) {
-            match open {
-                None => open = Some((c, n)),
-                Some((oc, on)) if oc == c && n >= on => open = None,
-                Some(_) => {}
-            }
-            continue;
-        }
-        if open.is_some() {
-            continue;
-        }
+    for (start, line) in text_lines(src, body) {
         if let Some(level) = heading_level(line) {
             a.headings.push(Heading {
                 level,
@@ -397,6 +423,15 @@ mod tests {
     #[test]
     fn links_to_headings_are_no_tags() {
         assert_eq!(analyze("[up](#top) (#yes)").tags, ["yes"]);
+    }
+
+    #[test]
+    fn the_places_of_tags_are_known() {
+        let src = "---\ntags: [one, \"#two\"]\nother: [one]\ntag:\n  - th/ree\n---\n#one `#no`\n```\n#no\n```\nand #\u{17c}\u{f3} [[A#b]]";
+        let names: Vec<_> = tag_names(src).into_iter().map(|r| &src[r]).collect();
+        assert_eq!(names, ["one", "two", "th/ree", "one", "\u{17c}\u{f3}"]);
+        assert_eq!(analyze(src).tags, ["one", "two", "th/ree", "\u{17c}\u{f3}"]);
+        assert!(tag_names("").is_empty());
     }
 
     #[test]

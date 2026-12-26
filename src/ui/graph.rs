@@ -171,11 +171,7 @@ impl App {
                     self.open_node(kind, To::Here, &ctx);
                 }
             }
-            Kind::Tag(tag) => {
-                if entry(ui, icon::MAGNIFYING_GLASS, &format!("Find #{tag}"), "").clicked() {
-                    self.open_node(kind, To::Here, &ctx);
-                }
-            }
+            Kind::Tag(tag) => self.tag_menu(ui, tag),
         }
     }
 

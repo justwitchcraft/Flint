@@ -373,9 +373,8 @@ impl Finder<'_> {
                 let Some(yaml) = md::front_matter(text).0.filter(|_| part.is_none()) else {
                     return false;
                 };
-                let fits = |v: &Vec<String>| {
-                    value.as_ref().is_none_or(|p| v.iter().any(|v| p.is_match(v)))
-                };
+                let fits =
+                    |v: &Vec<&str>| value.as_ref().is_none_or(|p| v.iter().any(|v| p.is_match(v)));
                 let named = |key: &str| key.trim().to_lowercase() == *name;
                 let ok = md::properties(yaml).iter().any(|(k, v)| named(k) && fits(v));
                 let first = text.find('\n').map_or(0, |i| i + 1);
