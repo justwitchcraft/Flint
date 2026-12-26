@@ -29,6 +29,10 @@ pub struct Config {
     pub history: bool,
     pub left: bool,
     pub right: bool,
+    /// Shows a calendar in the left panel.
+    pub calendar: bool,
+    /// Whether weeks begin on Sunday. Without this it depends on the country.
+    pub sunday: Option<bool>,
     /// Folders in the vault. Empty ones follow Obsidian or a default.
     pub daily_notes: String,
     pub templates: String,
@@ -59,6 +63,8 @@ impl Default for Config {
             history: true,
             left: true,
             right: true,
+            calendar: false,
+            sunday: None,
             daily_notes: String::new(),
             templates: String::new(),
             attachments: String::new(),

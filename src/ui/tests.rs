@@ -1215,6 +1215,54 @@ fn daily_notes_follow_the_folders_set_in_obsidian() {
     assert_eq!(h.state().daily_path(day), Path::new("Mine/2026/02-03.md"));
 }
 
+#[test]
+fn the_calendar_leads_to_daily_notes() {
+    use chrono::{Days, Local};
+    let today = Local::now().date_naive();
+    let name = |back: u64| (today - Days::new(back)).format("%Y-%m-%d").to_string();
+    let long = |back: u64| crate::date::long(today - Days::new(back));
+    let file = |back| format!("Daily/{}.md", name(back));
+    let (old, older) = (file(3), file(40));
+    let files = [("A.md", "x"), (old.as_str(), "# Three days ago"), (older.as_str(), "old")];
+    let (d, mut h) = harness("calendar", &files, Look::Live);
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Calendar, &ctx);
+    h.run_steps(3);
+    // Yesterday has no note yet, so it gets one. That can be taken back.
+    if h.state().month == super::month::first(today - Days::new(1)) {
+        h.get_by_role_and_label(Role::Button, &long(1)).click();
+        h.run_steps(3);
+        assert_eq!(current(&h), file(1));
+        assert!(d.0.join("Notes").join(file(1)).exists());
+        h.get_by_role_and_label(Role::Button, "Undo").click();
+        h.run_steps(3);
+        assert!(!d.0.join("Notes").join(file(1)).exists());
+        assert_ne!(current(&h), file(1));
+    }
+    // From a daily note one gets to the others.
+    h.state_mut().open_note(Path::new(&old), To::Reuse);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, &long(40)).click();
+    h.run_steps(3);
+    assert_eq!(current(&h), older);
+    assert_eq!(h.state().month, super::month::first(today - Days::new(40)), "the calendar follows");
+    h.state_mut().run(Cmd::DayAfter, &ctx);
+    h.state_mut().run(Cmd::DayAfter, &ctx);
+    h.run_steps(3);
+    assert_eq!(current(&h), file(0), "after the last one comes today");
+    h.state_mut().run(Cmd::DayBefore, &ctx);
+    assert_eq!(current(&h), old);
+    // What was written into a new note is not lost when it is taken back.
+    h.state_mut().open_daily(today, To::Reuse);
+    h.run_steps(3);
+    typed(&mut h, "plans");
+    h.state_mut().undo_files();
+    h.run_steps(3);
+    assert!(!d.0.join("Notes").join(file(0)).exists());
+    let kept = d.0.join("Notes/.trash").join(format!("{}.md", name(0)));
+    assert_eq!(fs::read_to_string(kept).unwrap(), "plans");
+}
+
 /// Run with `cargo test large -- --ignored --nocapture` to see how long things take.
 #[test]
 #[ignore = "timing depends on the machine"]
@@ -1361,6 +1409,26 @@ fn every_view_draws() {
     h.state_mut().run(Cmd::Graph, &ctx);
     h.state_mut().set_theme(&ctx, false);
     shot(&mut h, "light");
+    h.state_mut().run(Cmd::Calendar, &ctx);
+    let today = chrono::Local::now().date_naive();
+    for (i, back) in [1, 2, 4, 5, 9, 16, 17].into_iter().enumerate() {
+        let path = h.state().daily_path(today - chrono::Days::new(back));
+        let path = d.0.join("Notes").join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = format!("- [x] Water the beds\n- [ ] Order seeds {i}\n\nA quiet day.");
+        fs::write(path, text).unwrap();
+    }
+    h.state_mut().rescan();
+    h.state_mut().open_daily(today - chrono::Days::new(1), To::Reuse);
+    shot(&mut h, "calendar-light");
+    h.state_mut().set_theme(&ctx, true);
+    let day = crate::date::long(today - chrono::Days::new(5));
+    let day = h.get_all_by_role_and_label(Role::Button, &day).last().unwrap().rect();
+    h.event(Event::PointerMoved(day.center()));
+    h.run_steps(60);
+    shot(&mut h, "calendar");
+    h.state_mut().set_theme(&ctx, false);
+    h.state_mut().run(Cmd::Calendar, &ctx);
     h.state_mut().run(Cmd::NewTab, &ctx);
     shot(&mut h, "start");
     h.state_mut().run(Cmd::Settings, &ctx);

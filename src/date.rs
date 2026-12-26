@@ -1,6 +1,8 @@
 //! Dates in the notation of Moment.js, which Obsidian uses for daily notes and templates.
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Timelike};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -24,14 +26,39 @@ pub fn month(n: u32) -> &'static str {
     MONTHS[(n.clamp(1, 12) - 1) as usize]
 }
 
+/// What the user chose: 1 for weeks that begin on Monday and 2 for Sunday.
+static CHOSEN: AtomicU8 = AtomicU8::new(0);
+
+/// Lets weeks begin on Sunday or not. Without a choice this depends on the country.
+pub fn start_on_sunday(sunday: Option<bool>) {
+    CHOSEN.store(sunday.map_or(0, |s| 1 + u8::from(s)), Ordering::Relaxed);
+}
+
 /// Weeks begin on Sunday in a few countries and on Monday in most.
 pub fn sunday_first() -> bool {
-    let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
-    let locale = set("LC_ALL").or_else(|| set("LC_TIME")).or_else(|| set("LANG"));
-    let locale = locale.unwrap_or_default();
-    ["_US", "_CA", "_MX", "_BR", "_JP", "_IL", "_KR", "_TW", "_AU"]
-        .iter()
-        .any(|c| locale.contains(c))
+    static GUESS: LazyLock<bool> = LazyLock::new(|| {
+        let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let locale = set("LC_ALL").or_else(|| set("LC_TIME")).or_else(|| set("LANG"));
+        let zone = std::fs::read_link("/etc/localtime").unwrap_or_default();
+        let zone = set("TZ").unwrap_or(zone.to_string_lossy().into_owned());
+        guess(&locale.unwrap_or_default(), &zone)
+    });
+    match CHOSEN.load(Ordering::Relaxed) {
+        0 => *GUESS,
+        n => n == 2,
+    }
+}
+
+/// American English is what most computers start with, so it says little about the country.
+fn guess(locale: &str, zone: &str) -> bool {
+    let sunday = ["_US", "_CA", "_MX", "_BR", "_JP", "_IL", "_KR", "_TW", "_AU"];
+    let far = ["Europe/", "Africa/"].iter().any(|z| zone.contains(z));
+    sunday.iter().any(|c| locale.contains(c)) && !(locale.contains("_US") && far)
+}
+
+/// The first letters of the weekdays, in the order they have here.
+pub fn weekdays(sunday: bool) -> [&'static str; 7] {
+    std::array::from_fn(|i| &WEEKDAYS[(i + usize::from(!sunday)) % 7][..2])
 }
 
 /// Year and number of the week that a day belongs to.
@@ -153,6 +180,90 @@ pub fn format(t: &DateTime<Local>, pattern: &str) -> String {
     out
 }
 
+/// Takes a number with this many digits from the start of a text.
+fn digits(rest: &mut &str, least: usize, most: usize) -> Option<u32> {
+    let n = rest.bytes().take(most).take_while(u8::is_ascii_digit).count();
+    let (number, after) = rest.split_at(n);
+    *rest = after;
+    number.parse().ok().filter(|_| n >= least)
+}
+
+/// Takes one of some names, or its first letters, from the start of a text.
+fn one_of(rest: &mut &str, names: &[&str], letters: usize) -> Option<u32> {
+    let short = |name: &&str| rest.starts_with(&name[..name.len().min(letters)]);
+    let i = names.iter().position(short)?;
+    *rest = &rest[names[i].len().min(letters)..];
+    Some(i as u32 + 1)
+}
+
+/// Finds the day that a text stands for, which is the opposite of `format`.
+pub fn read(text: &str, pattern: &str) -> Option<NaiveDate> {
+    let any = noon(NaiveDate::default());
+    let (mut year, mut month, mut day, mut nth) = (None, None, None, None);
+    let (mut rest, mut left) = (text, pattern);
+    while let Some(c) = left.chars().next() {
+        if c == '['
+            && let Some(end) = left.find(']')
+        {
+            rest = rest.strip_prefix(&left[1..end])?;
+            left = &left[end + 1..];
+            continue;
+        }
+        if "MDQWw".contains(c) && left[1..].starts_with('o') {
+            let n = digits(&mut rest, 1, 2)?;
+            rest = rest.get(2..)?;
+            left = &left[2..];
+            match c {
+                'M' => month = Some(n),
+                'D' => day = Some(n),
+                _ => {}
+            }
+            continue;
+        }
+        let run = left.chars().take_while(|x| *x == c).count();
+        let Some(n) = (1..=run.min(4)).rev().find(|n| token(&any, c, *n).is_some()) else {
+            rest = rest.strip_prefix(c)?;
+            left = &left[c.len_utf8()..];
+            continue;
+        };
+        left = &left[n..];
+        match (c, n) {
+            ('Y', 2) => year = Some(2000 + digits(&mut rest, 2, 2)?),
+            ('Y', _) => year = Some(digits(&mut rest, 4, 4)?),
+            ('M', 1 | 2) => month = Some(digits(&mut rest, n, 2)?),
+            ('M', _) => month = Some(one_of(&mut rest, &MONTHS, if n == 3 { 3 } else { 9 })?),
+            ('D', 1 | 2) => day = Some(digits(&mut rest, n, 2)?),
+            ('D', _) => nth = Some(digits(&mut rest, if n == 3 { 1 } else { 3 }, 3)?),
+            ('d', 2..) => _ = one_of(&mut rest, &WEEKDAYS, if n == 4 { 9 } else { n })?,
+            _ => _ = digits(&mut rest, 1, 4)?,
+        }
+    }
+    let year = year? as i32;
+    let found = match nth {
+        Some(n) => NaiveDate::from_yo_opt(year, n),
+        None => NaiveDate::from_ymd_opt(year, month?, day?),
+    }?;
+    // Weeks and weekdays have to belong to that day as well.
+    (format(&noon(found), pattern) == text).then_some(found)
+}
+
+/// A day in full, such as Saturday, 26 December 2026.
+pub fn long(day: NaiveDate) -> String {
+    format(&noon(day), "dddd, D MMMM YYYY")
+}
+
+/// How far a day is away, if it is near.
+pub fn distance(day: NaiveDate, today: NaiveDate) -> Option<String> {
+    Some(match (day - today).num_days() {
+        0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        -1 => "Yesterday".into(),
+        n @ 2..=30 => format!("In {n} days"),
+        n @ -30..=-2 => format!("{} days ago", -n),
+        _ => return None,
+    })
+}
+
 /// Noon of a day, which exists even where clocks change.
 pub fn noon(day: NaiveDate) -> DateTime<Local> {
     let noon = day.and_hms_opt(12, 0, 0).unwrap_or_default();
@@ -230,6 +341,36 @@ mod tests {
     }
 
     #[test]
+    fn days_are_found_in_names() {
+        let day = NaiveDate::from_ymd_opt(2026, 3, 2).unwrap();
+        for pattern in [
+            "YYYY-MM-DD",
+            "YYYY/MM-MMMM/YYYY-MM-DD-dddd",
+            "YYYY.M.D",
+            "dddd, Do MMMM YYYY",
+            "[Day] DDDD [of] YYYY",
+            "GGGG-[W]WW YYYYMMDD",
+            "D MMM YY",
+        ] {
+            let text = format(&noon(day), pattern);
+            assert_eq!(read(&text, pattern), Some(day), "{text}");
+        }
+        for (text, pattern) in [
+            ("2026-13-02", "YYYY-MM-DD"),
+            ("2026-02-30", "YYYY-MM-DD"),
+            ("2026-03-02 more", "YYYY-MM-DD"),
+            ("Notes", "YYYY-MM-DD"),
+            ("Sunday 2026-03-02", "dddd YYYY-MM-DD"),
+            ("03-02", "MM-DD"),
+        ] {
+            assert_eq!(read(text, pattern), None, "{text}");
+        }
+        let near = |d: u32| distance(NaiveDate::from_ymd_opt(2026, 3, d).unwrap(), day);
+        assert_eq!([1, 2, 4].map(|d| near(d).unwrap()), ["Yesterday", "Today", "In 2 days"]);
+        assert_eq!(long(day), "Monday, 2 March 2026");
+    }
+
+    #[test]
     fn weeks_follow_the_country() {
         let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
         assert_eq!(week(day(2027, 1, 1), false), (2026, 53));
@@ -237,6 +378,15 @@ mod tests {
         assert_eq!(week(day(2026, 12, 27), true), (2027, 1));
         assert_eq!(week(day(2026, 1, 4), true), (2026, 2));
         assert_eq!(week(day(2026, 1, 4), false), (2026, 1));
+        for (locale, zone, sunday) in [
+            ("en_US.UTF-8", "/usr/share/zoneinfo/America/Chicago", true),
+            ("en_US.UTF-8", "/usr/share/zoneinfo/Europe/Warsaw", false),
+            ("ja_JP.UTF-8", "Asia/Tokyo", true),
+            ("pl_PL.UTF-8", "Europe/Warsaw", false),
+            ("", "", false),
+        ] {
+            assert_eq!(guess(locale, zone), sunday, "{locale} {zone}");
+        }
     }
 
     #[test]

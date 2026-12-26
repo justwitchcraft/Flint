@@ -12,6 +12,7 @@ tags: [obsidian, flint, reference]
 | Callouts, tables, footnotes, properties | Yes | Yes |
 | Graph, full and local | Yes | Yes |
 | Daily notes and templates | Yes | Yes |
+| Calendar for daily notes | With community plugins | Yes |
 | Formatting while you type | Yes | Yes |
 | Editing tables cell by cell | Yes | Yes |
 | Notes side by side | Rows and columns | Up to four columns |

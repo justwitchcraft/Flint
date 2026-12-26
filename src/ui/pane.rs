@@ -5,12 +5,14 @@ use super::files::{REFUSED, clean_name};
 use super::{BAR, Drag, job, menu::entry};
 use crate::app::{App, COMMANDS, Cmd, shortcut_text};
 use crate::buffer::Sel;
+use crate::date;
 use crate::edit::{Env, Look};
 use crate::graph::Kind;
 use crate::render::{Dest, same_heading};
 use crate::theme;
 use crate::vault::stem;
 use crate::workspace::{Page, Tab, To};
+use chrono::{Local, NaiveDate};
 use eframe::egui::{
     self, Align, Align2, CornerRadius, CursorIcon, DragAndDrop, FontId, Frame, Key, Label, Layout,
     Margin, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
@@ -512,6 +514,12 @@ impl App {
         }
         let p = self.palette;
         let body = Rect::from_min_max(page.min, page.max - vec2(0.0, FOOT));
+        let day = self.day_of(path);
+        if day.is_some() {
+            self.find_days();
+        }
+        let mut strip = day.map(|day| (day, self.days_around(day)));
+        let mut go = None;
         let Some(vault) = &self.vault else { return };
         let Some(file) = self.files.get_mut(path) else { return };
         let view = &mut self.panes[pane];
@@ -560,6 +568,9 @@ impl App {
         let mut child = ui.new_child(UiBuilder::new().max_rect(body).id_salt(tab.view.id));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         let out = tab.view.show(&mut child, &mut file.doc, &mut env, |ui| {
+            if let Some((day, around)) = strip.take() {
+                go = days(ui, &p, day, around);
+            }
             if !twice {
                 title.show(ui);
             }
@@ -599,6 +610,11 @@ impl App {
         if let Some(name) = name {
             self.rename(path, &path.with_file_name(name).to_string_lossy());
         }
+        if let Some(day) = go {
+            self.focus = pane;
+            self.open_daily(day, To::Reuse);
+            return;
+        }
         if let Some(r) = &out.response {
             r.context_menu(|ui| self.note_menu(ui));
         }
@@ -616,7 +632,8 @@ impl App {
             self.attach_image(image);
         }
         if let Some((dest, rect)) = out.hover {
-            self.cards.over(Over { dest, rect, from: path.to_owned(), pane });
+            let from = path.to_owned();
+            self.cards.over(Over { dest, rect, from, pane, beside: false });
         }
         self.change_inside(out.texts);
         for a in out.actions {
@@ -629,6 +646,45 @@ impl App {
             ui.painter().text(at, Align2::RIGHT_CENTER, file.counts(), font, p.faint);
         }
     }
+}
+
+/// The day of a daily note, with the ways to the ones around it. Returns the day to go to.
+fn days(
+    ui: &mut Ui,
+    p: &theme::Palette,
+    day: NaiveDate,
+    around: (Option<NaiveDate>, Option<NaiveDate>),
+) -> Option<NaiveDate> {
+    let mut go = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let mut text = job(&date::long(day), 13.0, 500.0, p.muted);
+        if let Some(distance) = date::distance(day, Local::now().date_naive()) {
+            let mut grey = theme::text(13.0, 420.0, false, p.faint);
+            grey.line_height = None;
+            text.append(&distance, 9.0, grey);
+        }
+        ui.add(Label::new(text).selectable(false));
+        ui.add_space(4.0);
+        for (to, glyph) in [(around.0, icon::CARET_LEFT), (around.1, icon::CARET_RIGHT)] {
+            let (rect, r) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+            let Some(to) = to else { continue };
+            let name = date::long(to);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+            if r.hovered() {
+                ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover);
+            }
+            let color = if r.hovered() { p.text } else { p.faint };
+            let font = theme::icons(12.5);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, font, color);
+            let r = r.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(name);
+            if r.clicked() {
+                go = Some(to);
+            }
+        }
+    });
+    ui.add_space(4.0);
+    go
 }
 
 /// The name of a note above its text. Editing it renames the note.

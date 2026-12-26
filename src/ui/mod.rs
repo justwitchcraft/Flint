@@ -6,6 +6,7 @@ pub mod files;
 pub mod find;
 pub mod history;
 mod menu;
+pub mod month;
 mod overlay;
 mod pane;
 pub mod pick;

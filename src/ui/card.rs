@@ -33,6 +33,8 @@ pub struct Over {
     /// The note with the link, and where that is shown.
     pub from: PathBuf,
     pub pane: usize,
+    /// The card goes to the right, because there is more below that should stay visible.
+    pub beside: bool,
 }
 
 impl Over {
@@ -253,9 +255,18 @@ impl App {
             (screen.bottom() - link.bottom() - GAP, link.top() - screen.top() - GAP);
         let size = card.size.unwrap_or(vec2(WIDTH, 0.0));
         let below = under >= size.y.min(HEIGHT) || under >= above;
-        let room = HEIGHT.min(if below { under } else { above }).max(HEAD + 20.0);
-        let y = if below { link.bottom() + GAP } else { link.top() - GAP - size.y };
-        let x = (link.left() - PAD).min(screen.right() - size.x).max(screen.left());
+        let beside = card.link.beside;
+        let room = if beside { HEIGHT } else { HEIGHT.min(if below { under } else { above }) };
+        let room = room.min(screen.height()).max(HEAD + 20.0);
+        let y = match () {
+            // An area can only become as large as the screen lets it be at first.
+            _ if card.size.is_none() => screen.top(),
+            _ if beside => (link.top() - 12.0).min(screen.bottom() - size.y).max(screen.top()),
+            _ if below => link.bottom() + GAP,
+            _ => link.top() - GAP - size.y,
+        };
+        let x = if beside { link.right() + GAP } else { link.left() - PAD };
+        let x = x.min(screen.right() - size.x).max(screen.left());
         let width = WIDTH.min(screen.width());
         // It is invisible for as long as nobody knows how high it is.
         let t = card.size.map_or(0.0, |_| ((self.now - card.since) / 0.1).clamp(0.0, 1.0));

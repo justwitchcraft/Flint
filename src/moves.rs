@@ -31,6 +31,8 @@ pub enum Change {
     },
     /// Texts were changed in several notes.
     Edit(Vec<Text>),
+    /// A note was added with this text.
+    Create { path: PathBuf, text: String, made: Vec<PathBuf> },
 }
 
 impl Change {
@@ -38,7 +40,7 @@ impl Change {
     pub fn texts(&self) -> &[Text] {
         match self {
             Self::Move { texts, .. } | Self::Edit(texts) => texts,
-            Self::Trash { .. } => &[],
+            Self::Trash { .. } | Self::Create { .. } => &[],
         }
     }
 }
@@ -157,10 +159,15 @@ impl Vault {
         Ok(Change::Move { from: from.to_owned(), to: to.to_owned(), texts, made })
     }
 
+    /// Folders that something would be in and that do not exist yet, the innermost first.
+    pub fn missing_folders(&self, path: &Path) -> Vec<PathBuf> {
+        let dirs = path.ancestors().skip(1).filter(|d| !d.as_os_str().is_empty());
+        dirs.filter(|d| !self.abs(d).exists()).map(Path::to_owned).collect()
+    }
+
     /// Adds the folders that something will be in. Returns those that were missing.
     fn make_room(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
-        let dirs = path.ancestors().skip(1).filter(|d| !d.as_os_str().is_empty());
-        let missing = dirs.filter(|d| !self.abs(d).exists()).map(Path::to_owned).collect();
+        let missing = self.missing_folders(path);
         if let Some(dir) = self.abs(path).parent() {
             fs::create_dir_all(dir)?;
         }
@@ -223,6 +230,16 @@ impl Vault {
                 Vec::new()
             }
             Change::Edit(texts) => texts.clone(),
+            Change::Create { path, text, made } => {
+                // Only what nobody wrote may go without a trace.
+                if fs::read_to_string(self.abs(path)).is_ok_and(|now| now == *text) {
+                    fs::remove_file(self.abs(path))?;
+                } else {
+                    self.trash(path)?;
+                }
+                made.iter().for_each(|dir| _ = fs::remove_dir(self.abs(dir)));
+                Vec::new()
+            }
         };
         let mut left = 0;
         for t in &texts {

@@ -13,7 +13,7 @@ use crate::system;
 use crate::theme::{self, Palette};
 use crate::ui::search::Search;
 use crate::ui::{
-    Links, Outline, card::Cards, complete::Complete, files::Tree, find::Find, history::Past,
+    Links, Outline, card::Cards, complete::Complete, files::Tree, find::Find, history::Past, month,
     pick::Picks,
 };
 use crate::vault::{Vault, is_note, name, stem};
@@ -21,7 +21,7 @@ use crate::watch::Watch;
 use crate::workspace::{File, Memory, Page, Pane, To};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -56,6 +56,9 @@ pub enum Overlay {
 pub enum Cmd {
     NewNote,
     QuickOpen,
+    Calendar,
+    DayBefore,
+    DayAfter,
     Headings,
     Palette,
     Search,
@@ -155,6 +158,9 @@ pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
     (Cmd::Headings, "Go to a heading", Some((CTRL_SHIFT, Key::O))),
     (Cmd::NewNote, "New note", Some((CTRL, Key::N))),
     (Cmd::Daily, "Open today's note", Some((CTRL_SHIFT, Key::D))),
+    (Cmd::DayBefore, "Go to the daily note before this one", None),
+    (Cmd::DayAfter, "Go to the daily note after this one", None),
+    (Cmd::Calendar, "Show or hide the calendar", None),
     (Cmd::Search, "Search in all notes", Some((CTRL_SHIFT, Key::F))),
     (Cmd::Palette, "Show all commands", Some((CTRL, Key::P))),
     (Cmd::Files, "Go to the file tree", None),
@@ -229,6 +235,9 @@ pub fn also(cmd: Cmd) -> &'static str {
         Cmd::QuickOpen => "open quick switcher",
         Cmd::NewNote => "create add",
         Cmd::Daily => "daily journal",
+        Cmd::DayBefore => "previous yesterday journal",
+        Cmd::DayAfter => "next tomorrow journal",
+        Cmd::Calendar => "month journal days",
         Cmd::Search => "find everywhere",
         Cmd::Palette => "palette actions",
         Cmd::Files => "explorer sidebar",
@@ -332,6 +341,9 @@ pub struct App {
     pub search: Search,
     pub links: Links,
     pub outline: Outline,
+    pub days: Days,
+    /// The month in the calendar, by its first day.
+    pub month: NaiveDate,
     pub overlay: Option<Overlay>,
     pub query: String,
     pub selected: usize,
@@ -365,6 +377,16 @@ pub struct App {
     picker: Option<mpsc::Receiver<Picked>>,
 }
 
+/// Notes that belong to a day.
+#[derive(Default)]
+pub struct Days {
+    /// What this was found with: the names of the notes and how daily notes are named.
+    key: Option<(u64, PathBuf, String)>,
+    pub notes: BTreeMap<NaiveDate, PathBuf>,
+    /// The day whose note was open the last time the calendar was drawn.
+    pub shown: Option<NaiveDate>,
+}
+
 /// A short message at the bottom of the window.
 pub struct Toast {
     pub text: String,
@@ -384,6 +406,7 @@ impl App {
         let palette = Palette::new(config.dark, config.accent, config.opacity);
         theme::install_fonts(ctx);
         theme::apply(ctx, &palette);
+        date::start_on_sunday(config.sunday);
         let mut app = Self {
             config,
             paths,
@@ -405,6 +428,8 @@ impl App {
             search: Search::default(),
             links: Links::default(),
             outline: Outline::default(),
+            days: Days::default(),
+            month: month::first(Local::now().date_naive()),
             overlay: None,
             query: String::new(),
             selected: 0,
@@ -609,7 +634,7 @@ impl App {
                     _ => from.parent().unwrap_or(Path::new("")).to_owned(),
                 };
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let Some(p) = self.create(&dir, &name, "") else { return };
+                let Some(p) = self.add(&dir, &name, "", true) else { return };
                 p
             }
         };
@@ -705,6 +730,15 @@ impl App {
         self.check("Could not create the note", created)
     }
 
+    /// Creates a note that nobody asked for directly, so it can be taken back.
+    fn add(&mut self, dir: &Path, name: &str, text: &str, say: bool) -> Option<PathBuf> {
+        let made = self.vault.as_ref()?.missing_folders(&dir.join(name));
+        let path = self.create(dir, name, text)?;
+        let words = if say { format!("Created \"{}\"", stem(&path)) } else { String::new() };
+        self.done(Change::Create { path: path.clone(), text: text.to_owned(), made }, &words);
+        Some(path)
+    }
+
     pub fn new_note(&mut self, dir: &Path) {
         if let Some(p) = self.create(dir, "Untitled", "") {
             self.open_note(&p, To::NewTab);
@@ -732,12 +766,45 @@ impl App {
         self.folder(chosen, &self.setup.templates, "Templates", Path::new(""))
     }
 
-    /// Where the daily note of a day is or would be.
-    pub fn daily_path(&self, day: NaiveDate) -> PathBuf {
+    /// The folder for daily notes and the pattern of their names.
+    fn daily(&self) -> (PathBuf, &str) {
         let chosen = &self.config.daily_notes;
         let dir = self.folder(chosen, &self.setup.daily_folder, "Daily", Path::new(""));
-        let format = self.setup.daily_format.as_deref().unwrap_or("YYYY-MM-DD");
+        (dir, self.setup.daily_format.as_deref().unwrap_or("YYYY-MM-DD"))
+    }
+
+    /// Where the daily note of a day is or would be.
+    pub fn daily_path(&self, day: NaiveDate) -> PathBuf {
+        let (dir, format) = self.daily();
         dir.join(format!("{}.md", date::format(&date::noon(day), format)))
+    }
+
+    /// The day that a daily note is for.
+    pub fn day_of(&self, path: &Path) -> Option<NaiveDate> {
+        let (dir, format) = self.daily();
+        let name = path.strip_prefix(dir).ok()?.to_str()?.strip_suffix(".md")?;
+        date::read(&name.replace('\\', "/"), format)
+    }
+
+    /// Finds all daily notes again if the names of notes or the settings changed.
+    pub fn find_days(&mut self) {
+        let Some(vault) = &self.vault else { return };
+        let (dir, format) = self.daily();
+        let known = self.days.key.as_ref();
+        if known.is_some_and(|k| k.0 == vault.names && k.1 == dir && k.2 == format) {
+            return;
+        }
+        let key = Some((vault.names, dir, format.to_owned()));
+        let notes = vault.notes.keys().filter_map(|p| Some((self.day_of(p)?, p.clone())));
+        self.days = Days { notes: notes.collect(), key, ..self.days };
+    }
+
+    /// The daily notes next to a day. After the last one comes today.
+    pub fn days_around(&self, day: NaiveDate) -> (Option<NaiveDate>, Option<NaiveDate>) {
+        let today = Local::now().date_naive();
+        let before = self.days.notes.range(..day).next_back().map(|d| *d.0);
+        let after = self.days.notes.range(day.succ_opt().unwrap_or(day)..).next().map(|d| *d.0);
+        (before, after.or((day < today).then_some(today)))
     }
 
     pub fn open_daily(&mut self, day: NaiveDate, to: To) {
@@ -756,7 +823,8 @@ impl App {
         let when = if day == Local::now().date_naive() { Local::now() } else { date::noon(day) };
         let (text, cursor) = self.fill(&template, &stem(&path), &when);
         let dir = path.parent().unwrap_or(Path::new("")).to_owned();
-        let Some(p) = self.create(&dir, &stem(&path), &text) else { return };
+        let today = day == Local::now().date_naive();
+        let Some(p) = self.add(&dir, &stem(&path), &text, !today) else { return };
         self.open_note(&p, to);
         self.write();
         if let Some((tab, file)) = self.front() {
@@ -891,6 +959,7 @@ impl App {
                 self.trashed.retain(|t| t.0 != *kept);
                 self.open_note(path, To::NewTab);
             }
+            Change::Create { path, .. } => self.forget(path),
             Change::Edit(_) => {}
         }
         self.reload();
@@ -1084,6 +1153,19 @@ impl App {
             Cmd::Find | Cmd::Replace => self.open_find(cmd == Cmd::Replace),
             Cmd::FindNext | Cmd::FindPrevious => self.find_next(cmd == Cmd::FindPrevious),
             Cmd::Daily => self.open_daily(Local::now().date_naive(), To::Reuse),
+            Cmd::DayBefore | Cmd::DayAfter => {
+                self.find_days();
+                let day = current.and_then(|p| self.day_of(&p));
+                let (before, after) = self.days_around(day.unwrap_or(Local::now().date_naive()));
+                match if cmd == Cmd::DayBefore { before } else { after } {
+                    Some(day) => self.open_daily(day, To::Reuse),
+                    None => self.say("There is no other daily note"),
+                }
+            }
+            Cmd::Calendar => {
+                self.config.calendar = !(self.config.calendar && self.config.left);
+                self.config.left |= self.config.calendar;
+            }
             Cmd::Graph => {
                 // The same key goes back to the note.
                 if self.tab().is_some_and(|t| t.page == Page::Graph) {

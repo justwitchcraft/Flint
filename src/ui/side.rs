@@ -1,12 +1,17 @@
 //! The panels at both sides of the window.
 
+use super::card::Over;
+use super::month::{self, Field, Marks, Month};
 use super::search::{Clicked, List, Mark, Style, within};
 use super::{BAR, job, many};
 use crate::app::{App, Cmd, Side, shortcut_text};
 use crate::edit::{self, Heading};
 use crate::moves::Text;
+use crate::render::Dest;
 use crate::theme;
+use crate::workspace::To;
 use crate::{mentions, search};
+use chrono::Local;
 use eframe::egui::{
     Align, Button, CursorIcon, Frame, Label, Layout, Margin, Panel, Rect, RichText, ScrollArea,
     Sense, TextFormat, Ui, containers::menu::MenuButton, vec2,
@@ -52,7 +57,13 @@ impl App {
         Panel::bottom("left-foot")
             .frame(Frame::new().inner_margin(Margin { top: 6, ..Margin::ZERO }))
             .show_separator_line(false)
-            .show(ui, |ui| self.foot(ui));
+            .show(ui, |ui| {
+                if self.config.calendar {
+                    self.calendar(ui);
+                    ui.add_space(4.0);
+                }
+                self.foot(ui);
+            });
         match self.side {
             Side::Files => self.files(ui),
             Side::Search => self.search_panel(ui),
@@ -70,6 +81,34 @@ impl App {
                     }
                 });
             }
+        }
+    }
+
+    /// A month, to open the note of a day.
+    fn calendar(&mut self, ui: &mut Ui) {
+        self.find_days();
+        let chosen = self.current().and_then(|p| self.day_of(p));
+        // It follows the notes that are opened.
+        if self.days.shown != chosen {
+            self.days.shown = chosen;
+            self.month = chosen.map_or(self.month, month::first);
+        }
+        let mut shown = self.month;
+        let look = Month { palette: &self.palette, today: Local::now().date_naive(), chosen };
+        let marks = |day| Marks { note: self.days.notes.contains_key(&day), tasks: false };
+        let found = look.show(ui, &mut shown, marks);
+        self.month = shown;
+        let Some(Field { day, response: r }) = found else { return };
+        let (new_tab, middle) = (ui.input(|i| i.modifiers.command), r.middle_clicked());
+        if r.clicked() || middle {
+            let to = if new_tab || middle { To::NewTab } else { To::Reuse };
+            self.open_daily(day, to);
+        } else if let Some(path) = self.days.notes.get(&day) {
+            let target = path.to_string_lossy().into_owned();
+            let dest = Dest::Note { target, heading: None };
+            let (from, pane) = (PathBuf::new(), self.focus);
+            let rect = r.rect.with_max_x(ui.max_rect().right());
+            self.cards.over(Over { dest, rect, from, pane, beside: true });
         }
     }
 
@@ -102,12 +141,13 @@ impl App {
             });
             menu.0.on_hover_text(root.to_string_lossy());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (cmd, glyph, tip) in [
-                    (Cmd::Settings, icon::GEAR_SIX, "Settings"),
-                    (Cmd::Daily, icon::CALENDAR_BLANK, "Today's note"),
-                    (Cmd::Graph, icon::GRAPH, "Graph"),
+                let calendar = self.config.calendar;
+                for (cmd, glyph, tip, on) in [
+                    (Cmd::Settings, icon::GEAR_SIX, "Settings", false),
+                    (Cmd::Calendar, icon::CALENDAR_BLANK, "Calendar", calendar),
+                    (Cmd::Graph, icon::GRAPH, "Graph", false),
                 ] {
-                    if self.icon_button(ui, glyph, tip, false).clicked() {
+                    if self.icon_button(ui, glyph, tip, on).clicked() {
                         self.run(cmd, ui.ctx());
                     }
                 }

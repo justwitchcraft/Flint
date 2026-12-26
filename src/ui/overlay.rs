@@ -134,6 +134,17 @@ impl App {
             ui.label("Previews");
             ui.checkbox(&mut self.config.previews, "Show where a link leads under the pointer");
             ui.end_row();
+            ui.label("Weeks begin on");
+            ui.horizontal(|ui| {
+                let sunday = crate::date::sunday_first();
+                for (name, on) in [("Monday", false), ("Sunday", true)] {
+                    if ui.selectable_label(sunday == on, name).clicked() {
+                        self.config.sunday = Some(on);
+                        crate::date::start_on_sunday(Some(on));
+                    }
+                }
+            });
+            ui.end_row();
             ui.label("Older versions");
             ui.checkbox(&mut self.config.history, "Keep them while notes change").on_hover_text(
                 "They are kept on this computer, outside of the vault.\n\
