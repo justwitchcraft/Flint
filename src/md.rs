@@ -1,0 +1,375 @@
+//! Markdown analysis that does not depend on the UI: front matter, links, tags, headings, tasks.
+
+use std::ops::Range;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// Note name or path as written, without heading or alias.
+    pub target: String,
+    pub heading: Option<String>,
+    pub alias: Option<String>,
+    pub embed: bool,
+    pub range: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub level: u8,
+    pub text: String,
+    /// Byte offset of the heading line in the source.
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    /// Byte offset of the character between the brackets.
+    pub mark: usize,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Analysis {
+    pub links: Vec<Link>,
+    pub tags: Vec<String>,
+    pub headings: Vec<Heading>,
+    pub tasks: Vec<Task>,
+}
+
+/// Splits YAML front matter from the body. Returns `(yaml, body_offset)`.
+pub fn front_matter(src: &str) -> (Option<&str>, usize) {
+    let Some(first) = src.split_inclusive('\n').next() else {
+        return (None, 0);
+    };
+    if first.trim_end() != "---" || !first.ends_with('\n') {
+        return (None, 0);
+    }
+    let mut pos = first.len();
+    for line in src[first.len()..].split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            return (Some(&src[first.len()..pos]), pos + line.len());
+        }
+        pos += line.len();
+    }
+    (None, 0)
+}
+
+/// Parses the simple `key: value` and list forms used for note properties.
+pub fn properties(yaml: &str) -> Vec<(String, Vec<String>)> {
+    let clean = |s: &str| s.trim().trim_matches(['"', '\'']).to_owned();
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in yaml.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(item) = trimmed.strip_prefix("- ") {
+            if let Some((_, values)) = out.last_mut() {
+                values.push(clean(item));
+            }
+        } else if let Some((key, value)) = trimmed.split_once(':') {
+            let value = value.trim();
+            let values = match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                Some(list) => list.split(',').map(clean).collect(),
+                None => vec![clean(value)],
+            };
+            let values = values.into_iter().filter(|v| !v.is_empty()).collect();
+            out.push((key.trim().to_owned(), values));
+        }
+    }
+    out
+}
+
+/// If `line` opens or closes a fenced code block, returns the fence character and its length.
+pub fn fence(line: &str) -> Option<(char, usize)> {
+    let t = line.trim_start();
+    let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let n = t.chars().take_while(|x| *x == c).count();
+    (n >= 3 && !(c == '`' && t[n..].contains('`'))).then_some((c, n))
+}
+
+/// Byte ranges of inline code spans in one line, including the backticks.
+pub fn code_spans(line: &str) -> Vec<Range<usize>> {
+    let b = line.as_bytes();
+    let run = |from: usize| b[from..].iter().take_while(|c| **c == b'`').count();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < b.len() {
+        if b[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let n = run(i);
+        let mut j = i + n;
+        let mut end = None;
+        while j < b.len() {
+            if b[j] == b'`' {
+                let m = run(j);
+                if m == n {
+                    end = Some(j + m);
+                    break;
+                }
+                j += m;
+            } else {
+                j += 1;
+            }
+        }
+        match end {
+            Some(e) => {
+                out.push(i..e);
+                i = e;
+            }
+            None => i += n,
+        }
+    }
+    out
+}
+
+/// Finds `[[wikilinks]]` and `![[embeds]]` in a single line. Ranges are relative to the line.
+pub fn wikilinks(line: &str) -> Vec<Link> {
+    let code = code_spans(line);
+    let (mut out, mut i) = (Vec::new(), 0);
+    while let Some(p) = line[i..].find("[[") {
+        let open = i + p;
+        let Some(q) = line[open + 2..].find("]]") else {
+            break;
+        };
+        let end = open + 2 + q + 2;
+        let inner = &line[open + 2..end - 2];
+        i = end;
+        if inner.trim().is_empty() || code.iter().any(|c| c.contains(&open)) {
+            continue;
+        }
+        let embed = line[..open].ends_with('!');
+        // Inside tables the alias separator is written as `\|`.
+        let (dest, alias) = match inner.split_once('|') {
+            Some((d, a)) => (d.trim_end_matches('\\'), Some(a.trim().to_owned())),
+            None => (inner, None),
+        };
+        let (target, heading) = match dest.split_once('#') {
+            Some((t, h)) => (t, Some(h.trim().to_owned())),
+            None => (dest, None),
+        };
+        out.push(Link {
+            target: target.trim().to_owned(),
+            heading,
+            alias,
+            embed,
+            range: (if embed { open - 1 } else { open })..end,
+        });
+    }
+    out
+}
+
+/// Finds `[text](note.md)` links that point inside the vault.
+fn relative_links(line: &str) -> Vec<Link> {
+    let code = code_spans(line);
+    let (mut out, mut i) = (Vec::new(), 0);
+    while let Some(p) = line[i..].find("](") {
+        let start = i + p + 2;
+        let Some(q) = line[start..].find(')') else {
+            break;
+        };
+        i = start + q;
+        let raw = line[start..i].trim().trim_matches(['<', '>']);
+        if raw.is_empty()
+            || raw.contains("://")
+            || raw.starts_with("mailto:")
+            || code.iter().any(|c| c.contains(&start))
+        {
+            continue;
+        }
+        let (target, heading) = match raw.split_once('#') {
+            Some((t, h)) => (t, Some(percent_decode(h))),
+            None => (raw, None),
+        };
+        let open = line[..start - 2].rfind('[').unwrap_or(start - 2);
+        out.push(Link {
+            target: percent_decode(target),
+            heading,
+            alias: None,
+            embed: line[..open].ends_with('!'),
+            range: start..i,
+        });
+    }
+    out
+}
+
+pub fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%')
+            .then(|| b.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(v) => {
+                out.push(v);
+                i += 3;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Byte ranges of `#tags` in a single line, including the `#`.
+pub fn tag_ranges(line: &str) -> Vec<Range<usize>> {
+    let code = code_spans(line);
+    let links = wikilinks(line);
+    let mut out = Vec::new();
+    let mut prev: Option<char> = None;
+    for (i, c) in line.char_indices() {
+        let boundary = prev.is_none_or(|p| p.is_whitespace() || p == '(' || p == ',');
+        prev = Some(c);
+        if c != '#' || !boundary {
+            continue;
+        }
+        let body = &line[i + 1..];
+        let len = body
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '/')))
+            .unwrap_or(body.len());
+        let tag = &body[..len];
+        let skip =
+            code.iter().any(|r| r.contains(&i)) || links.iter().any(|l| l.range.contains(&i));
+        // A tag needs at least one character that is not a digit.
+        if !skip && tag.chars().any(|c| !c.is_ascii_digit()) {
+            out.push(i..i + 1 + len);
+        }
+    }
+    out
+}
+
+/// Parses `- [ ] text`, returning the byte offset of the mark and the mark itself.
+pub fn task_mark(line: &str) -> Option<(usize, char)> {
+    let mut t = line.trim_start_matches([' ', '\t', '>']);
+    if let Some(r) = t.strip_prefix(['-', '*', '+']) {
+        t = r;
+    } else {
+        let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        t = t[digits..].strip_prefix(['.', ')'])?;
+    }
+    let body = t.strip_prefix(' ')?.trim_start();
+    let inner = body.strip_prefix('[')?;
+    let mark = inner.chars().next()?;
+    let rest = inner[mark.len_utf8()..].strip_prefix(']')?;
+    (rest.is_empty() || rest.starts_with([' ', '\t'])).then(|| (line.len() - inner.len(), mark))
+}
+
+pub fn heading_level(line: &str) -> Option<u8> {
+    let n = line.bytes().take_while(|b| *b == b'#').count();
+    ((1..=6).contains(&n) && line[n..].starts_with([' ', '\t'])).then_some(n as u8)
+}
+
+pub fn analyze(src: &str) -> Analysis {
+    let mut a = Analysis::default();
+    let (yaml, body) = front_matter(src);
+    for (key, values) in yaml.map(properties).unwrap_or_default() {
+        if key == "tags" || key == "tag" {
+            let tags = values.iter().map(|v| v.trim_start_matches('#').to_owned());
+            a.tags.extend(tags);
+        }
+    }
+    let mut open: Option<(char, usize)> = None;
+    let mut pos = body;
+    for raw in src[body..].split_inclusive('\n') {
+        let start = pos;
+        pos += raw.len();
+        let line = raw.trim_end_matches(['\n', '\r']);
+        if let Some((c, n)) = fence(line) {
+            match open {
+                None => open = Some((c, n)),
+                Some((oc, on)) if oc == c && n >= on => open = None,
+                Some(_) => {}
+            }
+            continue;
+        }
+        if open.is_some() {
+            continue;
+        }
+        if let Some(level) = heading_level(line) {
+            a.headings.push(Heading {
+                level,
+                text: line[level as usize..].trim().trim_end_matches('#').trim().to_owned(),
+                offset: start,
+            });
+        }
+        if let Some((m, mark)) = task_mark(line) {
+            a.tasks.push(Task { mark: start + m, done: mark != ' ' });
+        }
+        for mut link in wikilinks(line).into_iter().chain(relative_links(line)) {
+            link.range = link.range.start + start..link.range.end + start;
+            a.links.push(link);
+        }
+        a.tags.extend(tag_ranges(line).into_iter().map(|r| line[r.start + 1..r.end].to_owned()));
+    }
+    a.tags.sort_by_key(|t| t.to_lowercase());
+    a.tags.dedup_by(|x, y| x.eq_ignore_ascii_case(y));
+    a
+}
+
+/// Flips the task whose mark sits at `mark`. Returns false if there is no task there.
+pub fn toggle_task(src: &mut String, mark: usize) -> bool {
+    let Some(c) = src.get(mark..).and_then(|s| s.chars().next()) else {
+        return false;
+    };
+    if !src[..mark].ends_with('[') || !src[mark + c.len_utf8()..].starts_with(']') {
+        return false;
+    }
+    src.replace_range(mark..mark + c.len_utf8(), if c == ' ' { "x" } else { " " });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_wikilink_forms() {
+        let l = wikilinks("a [[Note]] b ![[Dir/Pic.png|200]] [[N#Part one|alias]] `[[no]]`");
+        assert_eq!(l.len(), 3);
+        assert_eq!(l[0].target, "Note");
+        assert!(l[1].embed && l[1].alias.as_deref() == Some("200"));
+        assert_eq!(l[2].heading.as_deref(), Some("Part one"));
+        assert_eq!(l[2].alias.as_deref(), Some("alias"));
+    }
+
+    #[test]
+    fn tags_ignore_code_numbers_and_headings() {
+        let a = analyze(
+            "---\ntags: [one, two]\n---\n# Title\n#three #123 a#b `#no`\n```\n#no\n```\n#za\u{17c}\u{f3}\u{142}\u{107}/x",
+        );
+        assert_eq!(a.tags, ["one", "three", "two", "za\u{17c}\u{f3}\u{142}\u{107}/x"]);
+        assert_eq!(a.headings.len(), 1);
+    }
+
+    #[test]
+    fn toggles_tasks_in_place() {
+        let mut s = "- [ ] a\n  1. [x] b\n- [] no\n- [link](x.md)".to_owned();
+        let t = analyze(&s).tasks;
+        assert_eq!(t.iter().map(|t| t.done).collect::<Vec<_>>(), [false, true]);
+        assert!(toggle_task(&mut s, t[0].mark) && toggle_task(&mut s, t[1].mark));
+        assert!(s.starts_with("- [x] a\n  1. [ ] b"));
+        assert!(!toggle_task(&mut s, 0));
+    }
+
+    #[test]
+    fn relative_links_are_decoded_and_external_skipped() {
+        let a = analyze("[a](My%20Note.md#Top) [b](https://x.y) ![p](img.png)");
+        let targets: Vec<_> = a.links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(targets, ["My Note.md", "img.png"]);
+        assert!(a.links[1].embed);
+    }
+
+    #[test]
+    fn unclosed_front_matter_is_body() {
+        assert_eq!(front_matter("---\na: b\n"), (None, 0));
+        assert_eq!(front_matter("---\na: b\n---\nx"), (Some("a: b\n"), 13));
+    }
+}
