@@ -276,8 +276,9 @@ pub struct Graph {
     middle: Vec2,
     /// The node under the pointer, or the last one that was.
     lit: Option<usize>,
-    /// How visible the names are.
+    /// How visible the names are, and at which side of their nodes.
     names: Vec<f32>,
+    sides: Vec<u8>,
     /// A group that is pointed at in the legend.
     pub shown_group: Option<usize>,
     /// A note that was chosen to see what is around it, and the one that was open then.
@@ -413,6 +414,7 @@ impl Graph {
             (arrange(all.len(), &links, pull.distance), 1.0)
         };
         self.names = vec![0.0; all.len()];
+        self.sides = vec![0; all.len()];
         self.links = links.clone();
         (self.held, self.lit) = (None, None);
         let ctx = ctx.clone();

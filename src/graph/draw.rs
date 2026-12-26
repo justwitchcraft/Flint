@@ -4,7 +4,7 @@ use super::{Camera, Graph, Kind, Node};
 use crate::theme::Palette;
 use eframe::egui::{
     Align2, Color32, CursorIcon, FontId, Painter, PointerButton, Pos2, Rect, Response, Sense,
-    Shape, Stroke, Ui, Vec2, pos2, vec2,
+    Shape, Stroke, Ui, Vec2, vec2,
 };
 use std::collections::HashMap;
 
@@ -23,6 +23,13 @@ const FADE: f32 = 0.14;
 const DIM: f32 = 0.68;
 /// The longest name that is shown without pointing at it.
 const LONG: usize = 32;
+/// Where a name can be: below its node, above it, or beside it.
+const SIDES: [(Align2, Vec2); 4] = [
+    (Align2::CENTER_TOP, vec2(0.0, 1.0)),
+    (Align2::CENTER_BOTTOM, vec2(0.0, -1.0)),
+    (Align2::LEFT_CENTER, vec2(1.0, 0.0)),
+    (Align2::RIGHT_CENTER, vec2(-1.0, 0.0)),
+];
 
 /// Places that already have a name in them.
 #[derive(Default)]
@@ -263,13 +270,18 @@ impl Graph {
         let step = ui.input(|i| i.stable_dt).min(0.1) / FADE;
         let mut names = std::mem::take(&mut self.names);
         for (i, name) in names.iter_mut().enumerate() {
-            let goal = f32::from(u8::from(wanted[i]));
+            // A name leaves before it shows up at another side.
+            if let Some(side) = wanted[i].filter(|_| *name == 0.0) {
+                self.sides[i] = side;
+            }
+            let goal = f32::from(u8::from(wanted[i] == Some(self.sides[i])));
             if *name != goal {
                 *name = (*name + step.copysign(goal - *name)).clamp(0.0, 1.0);
                 ui.ctx().request_repaint();
             }
             let n = &self.nodes[i];
-            let at = screen(i) + vec2(0.0, radius(n) + 3.5);
+            let (align, way) = SIDES[self.sides[i] as usize];
+            let at = screen(i) + way * (radius(n) + 3.5);
             if *name == 0.0 || !rect.expand2(vec2(120.0, 20.0)).contains(at) {
                 continue;
             }
@@ -277,7 +289,7 @@ impl Graph {
             let ink = if strong { p.text } else { p.muted };
             let alpha = *name * if strong { 1.0 } else { seen(i) };
             let behind = faded(ground, 0.6 * alpha);
-            write(&painter, at, n, (small, strong), faded(ink, alpha), behind);
+            write(&painter, (align, at), n, (small, strong), faded(ink, alpha), behind);
         }
         self.names = names;
 
@@ -333,8 +345,8 @@ impl Graph {
         camera
     }
 
-    /// Chooses the nodes whose names are shown. The most important ones come first, and no name
-    /// is in the way of another.
+    /// Chooses the nodes whose names are shown, and at which side. The most important ones come
+    /// first, and no name is in the way of another.
     fn choose_names(
         &self,
         view: &View,
@@ -342,8 +354,8 @@ impl Graph {
         radius: &dyn Fn(&Node) -> f32,
         near: &dyn Fn(usize) -> bool,
         open: Option<&Kind>,
-    ) -> Vec<bool> {
-        let mut wanted = vec![false; self.nodes.len()];
+    ) -> Vec<Option<u8>> {
+        let mut wanted = vec![None; self.nodes.len()];
         let (height, wide) = if view.small { (13.0, 5.6) } else { (15.0, 6.3) };
         // From far away there should be some air between the names.
         let air = vec2(4.0, 1.0) * (0.8 / view.camera.zoom).clamp(1.0, 5.0);
@@ -361,11 +373,18 @@ impl Graph {
             }
             let letters = n.label.chars().count().min(LONG) as f32;
             let size = vec2(letters * wide, height);
-            let top = pos2(at.x, at.y + radius(n) + 3.5);
-            let place = Align2::CENTER_TOP.anchor_size(top, size).expand2(air);
-            if first(&i) || taken.is_free(place) {
-                taken.take(place);
-                wanted[i] = true;
+            let place = |side: u8| {
+                let (align, way) = SIDES[side as usize];
+                align.anchor_size(at + way * (radius(n) + 3.5), size).expand2(air)
+            };
+            // It stays where it is for as long as it can.
+            let now = self.sides[i];
+            let mut sides = [now, 0, 1, 2, 3].into_iter();
+            let room = |r: Rect| taken.is_free(r) && (!view.small || view.rect.contains_rect(r));
+            let side = sides.find(|s| room(place(*s))).or(first(&i).then_some(now));
+            if let Some(side) = side {
+                taken.take(place(side));
+                wanted[i] = Some(side);
             }
         }
         wanted
@@ -383,7 +402,7 @@ struct View {
 
 fn write(
     painter: &Painter,
-    at: Pos2,
+    (align, at): (Align2, Pos2),
     n: &Node,
     look: (bool, bool),
     color: Color32,
@@ -397,7 +416,7 @@ fn write(
     }
     // The color changes all the time, so it does not belong to what is kept.
     let galley = painter.layout_no_wrap(text, font, Color32::PLACEHOLDER);
-    let place = Align2::CENTER_TOP.anchor_size(at, galley.size());
+    let place = align.anchor_size(at, galley.size());
     // Lines and dots behind it would make it hard to read.
     painter.rect_filled(place.expand2(vec2(3.0, 0.0)), 5, behind);
     painter.galley(place.min, galley, color);
