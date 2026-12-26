@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- README with screenshots and a reference on how Obsidian works.
 - App icon, launcher entry and `install.sh`.
 - Desktop interface with tabs, a file tree, search, tags, outline, backlinks, themes and settings.
 - Reading, editing and side-by-side views with clickable tasks, callouts, tables, embeds and footnotes.
