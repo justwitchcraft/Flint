@@ -32,7 +32,10 @@ fn main() -> eframe::Result {
         }
         config.vault = Some(folder);
     }
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/flint.png"))
+        .expect("the bundled icon is a valid PNG");
     let viewport = ViewportBuilder::default()
+        .with_icon(icon)
         .with_title("Flint")
         .with_app_id("flint")
         .with_inner_size([1200.0, 780.0])

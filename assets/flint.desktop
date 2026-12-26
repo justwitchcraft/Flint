@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Flint
+Comment=Minimalist Markdown notes
+Exec=flint %f
+Icon=flint
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=inode/directory;
+StartupWMClass=flint
