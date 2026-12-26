@@ -19,6 +19,7 @@ use crate::vault::{Vault, alone, name, stem};
 use chrono::{DateTime, Utc};
 use eframe::egui::Id;
 use serde::{Deserialize, Serialize};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -583,21 +584,34 @@ impl App {
         }
         let mut note = None;
         // Another program may have changed the file, and this must not get lost.
-        if let Ok(disk) = std::fs::read_to_string(vault.abs(path))
-            && disk != file.saved
-            && disk != file.doc.text()
-        {
-            if let Some(joined) = merge(&file.saved, file.doc.text(), &disk) {
+        let disk = match std::fs::read(vault.abs(path)) {
+            Ok(disk) => disk,
+            Err(e) if e.kind() == ErrorKind::NotFound => file.saved.clone().into_bytes(),
+            Err(e) => {
+                file.touch(); // Try again after the usual delay.
+                self.say(format!("Not saved, the file cannot be read: {e}"));
+                return false;
+            }
+        };
+        if disk != file.saved.as_bytes() && disk != file.doc.text().as_bytes() {
+            let text = std::str::from_utf8(&disk).ok();
+            if let Some(joined) = text.and_then(|t| merge(&file.saved, file.doc.text(), t)) {
                 file.doc.replace(&joined, self.now);
             } else {
                 let dir = path.parent().unwrap_or(Path::new("")).to_owned();
-                match vault.create(&dir, &format!("{} (other version)", stem(path)), &disk) {
+                let name = format!("{} (other version)", stem(path));
+                let kept = match text {
+                    Some(text) => vault.create(&dir, &name, text),
+                    None => vault.attach(&dir, &(name + ".md"), &disk),
+                };
+                match kept {
                     Ok(p) => {
                         let name = stem(&p);
                         let what = "The file changed on disk. That version is in";
                         note = Some(format!("{what} \"{name}\""));
                     }
                     Err(e) => {
+                        file.touch();
                         self.say(format!("Not saved, the file changed on disk: {e}"));
                         return false;
                     }

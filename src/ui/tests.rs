@@ -416,6 +416,13 @@ fn outside_changes_are_never_overwritten() {
     assert!(h.state_mut().save_all());
     assert_eq!(read(&d, "A.md"), "mine old");
     assert_eq!(read(&d, "A (other version).md"), "theirs");
+    // Old programs write something that is no text for others.
+    let old = b"za\xbf\xf3\xb3\xe6";
+    typed(&mut h, "own ");
+    fs::write(d.0.join("Notes/A.md"), old).unwrap();
+    assert!(h.state_mut().save_all());
+    assert_eq!(read(&d, "A.md"), "mine own old");
+    assert_eq!(fs::read(d.0.join("Notes/A (other version) 1.md")).unwrap(), old);
 }
 
 #[test]
