@@ -276,7 +276,9 @@ pub fn tag_ranges(line: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut prev: Option<char> = None;
     for (i, c) in line.char_indices() {
-        let boundary = prev.is_none_or(|p| p.is_whitespace() || p == '(' || p == ',');
+        let boundary = prev.is_none_or(|p| p.is_whitespace() || p == '(' || p == ',')
+            // This is where a link such as [text](#heading) leads.
+            && !line[..i].ends_with("](");
         prev = Some(c);
         if c != '#' || !boundary {
             continue;
@@ -390,6 +392,11 @@ mod tests {
         assert!(l[1].embed && l[1].alias.as_deref() == Some("200"));
         assert_eq!(l[2].heading.as_deref(), Some("Part one"));
         assert_eq!(l[2].alias.as_deref(), Some("alias"));
+    }
+
+    #[test]
+    fn links_to_headings_are_no_tags() {
+        assert_eq!(analyze("[up](#top) (#yes)").tags, ["yes"]);
     }
 
     #[test]

@@ -77,6 +77,7 @@
 - Formulas in TeX are typeset, in sentences (`$x^2$`) and on lines of their own (`$$`), with `\tag` numbers, matrices, `aligned` and colors. While you write one, its result is shown next to it, along with what is wrong with it. Letters such as `ł` and `ę` work in `\text{}`.
 - Rest the pointer on a link to see where it leads: the note or just the linked section, a picture, a file, an address or a footnote. The preview can be scrolled, its links work and its tasks can be ticked. It can be turned off.
 - Embedded notes look like notes: tasks can be ticked, sections folded and text copied. A link to a block (`#^name`) shows only that block, and files without a preview become tiles.
+- Links to a heading of the same note, such as `[up](#top)`, are no longer counted as tags.
 - Footnotes are links: a click leads to the note, and its number leads back.
 - Code blocks are colored by language, for about 60 language names.
 - Custom title bar that holds the tabs, view buttons and window buttons.
