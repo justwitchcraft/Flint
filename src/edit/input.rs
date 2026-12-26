@@ -132,7 +132,7 @@ impl View {
             // A menu is about to open. It should be about what was clicked.
             let hit = self.hit(cx, at);
             if !self.sels.iter().any(|s| s.start() <= hit.pos && hit.pos <= s.end()) {
-                self.place(cx.now, vec![Sel::at(hit.pos)]);
+                self.put(cx.now, vec![Sel::at(hit.pos)]);
             }
             r.request_focus();
         }
@@ -149,7 +149,7 @@ impl View {
             });
             if let Some((pos, text)) = pasted.filter(|_| r.contains_pointer()) {
                 let hit = self.hit(cx, pos - origin);
-                self.place(cx.now, vec![Sel::at(hit.pos)]);
+                self.put(cx.now, vec![Sel::at(hit.pos)]);
                 self.edit(cx.doc, cx.now, |n, s| ops::paste(n, s, &text));
                 r.request_focus();
             }
@@ -172,10 +172,11 @@ impl View {
             } else if m.alt && others.len() > 1 && others.contains(&Sel::at(hit.pos)) {
                 // Clicking an extra cursor again removes it.
                 others.retain(|s| *s != Sel::at(hit.pos));
-                self.place(cx.now, others);
+                self.put(cx.now, others);
                 return;
             }
             let stay = link.is_some();
+            self.calm = false;
             self.press = Some(Press { count, origin, at: pos, link, dragged: m.shift, others });
             if !stay {
                 self.drag(cx, hit);
@@ -229,13 +230,13 @@ impl View {
         };
         let mut sels = p.others.clone();
         sels.push(sel);
-        self.place(cx.now, sels);
+        self.put(cx.now, sels);
         self.row_end = hit.row_end && sel.is_empty();
         self.by_mouse = true;
     }
 
     /// Sets the selections without scrolling.
-    fn place(&mut self, now: f64, mut sels: Vec<Sel>) {
+    fn put(&mut self, now: f64, mut sels: Vec<Sel>) {
         buffer::normalize(&mut sels, usize::MAX);
         self.touch(now);
         self.aim = None;
@@ -453,6 +454,13 @@ impl View {
                 self.edit(cx.doc, now, |_, _| edit);
                 return;
             }
+        }
+        if go == Go::Up
+            && !shift
+            && self.sels.len() == 1
+            && self.above(cx.line_of(sel.head)).is_none()
+        {
+            out.above = self.locate(cx, sel.head).is_none_or(|l| l.2 == 0);
         }
         self.go(cx, go, shift);
     }

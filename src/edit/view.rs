@@ -3,7 +3,7 @@
 use super::blocks::{BlockKind, Line, Role};
 use super::doc::Doc;
 use super::layout::{self, Env, Laid, Layouter, STEP, heading_scale, mix, row_height};
-use super::ops::Note;
+use super::ops::{self, Note};
 use super::shown::Look;
 use super::table;
 use crate::buffer::{self, Edit, Sel};
@@ -16,6 +16,7 @@ use eframe::egui::{
     text::{CCursor, LayoutJob},
     vec2,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -53,7 +54,7 @@ impl Hasher for Same {
 type Keyed<T> = HashMap<u64, T, BuildHasherDefault<Same>>;
 
 #[derive(Clone, Copy, Debug)]
-struct Place {
+struct Slot {
     /// Hash of everything the looks of the line depend on, except for the cursor.
     key: u64,
     height: f32,
@@ -70,7 +71,7 @@ struct Geo {
     key: (u64, u64, u64),
     shared: u64,
     width: f32,
-    places: Vec<Place>,
+    slots: Vec<Slot>,
     /// Top of every line, and the end of the text.
     tops: Vec<f32>,
     stale: bool,
@@ -83,6 +84,18 @@ struct Geo {
     frame: u64,
     /// First line that may still need measuring.
     todo: usize,
+}
+
+/// Where a view was, to come back to later.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub anchor: usize,
+    pub head: usize,
+    /// First visible line and how far below the top edge it was.
+    top: usize,
+    y: f32,
+    folds: Vec<usize>,
 }
 
 /// What keeps its place on the screen while things around it change size.
@@ -119,6 +132,8 @@ pub struct View {
     pub folds: Vec<usize>,
     /// Places where symbols are shown.
     pub(super) points: Vec<usize>,
+    /// Nothing was done here yet, so the note looks finished even around the cursor.
+    pub(super) calm: bool,
     /// The caret sits at the end of a wrapped row instead of the start of the next one.
     pub(super) row_end: bool,
     /// Column each cursor aims for while moving up and down.
@@ -153,6 +168,8 @@ pub struct View {
     shift: f32,
     expected: f32,
     header: f32,
+    /// The part of the note that was visible in the last frame.
+    visible: Range<usize>,
     /// Where the text began on the screen in the last frame.
     pub(super) origin: Pos2,
     /// Lets tests find a position on the screen.
@@ -172,9 +189,9 @@ pub struct Output {
     /// A link under the pointer.
     pub hover: Option<(Dest, Rect)>,
     pub image: Option<Arc<egui::ColorImage>>,
+    /// The cursor was moved up from the first row, to whatever is above the text.
+    pub above: bool,
     pub response: Option<Response>,
-    /// First visible position, for the outline.
-    pub top: usize,
 }
 
 /// Everything around the view during a frame.
@@ -242,11 +259,15 @@ pub(super) fn frag_at(laid: &Laid, at: usize) -> Option<usize> {
 }
 
 impl View {
-    pub fn new(id: Id) -> Self {
+    pub fn new(id: Id, doc: &Doc) -> Self {
+        // Writing starts below the properties.
+        let lines = &doc.model().lines;
+        let body = lines.iter().find(|l| !matches!(l.role, Role::Front | Role::Property));
         Self {
             id,
-            sels: vec![Sel::default()],
-            seen: 1,
+            sels: vec![Sel::at(body.map_or(doc.len(), |l| l.start))],
+            calm: true,
+            seen: doc.version(),
             folds: Vec::new(),
             points: Vec::new(),
             row_end: false,
@@ -270,6 +291,7 @@ impl View {
             shift: 0.0,
             expected: 0.0,
             header: 0.0,
+            visible: 0..0,
             origin: Pos2::ZERO,
             #[cfg(test)]
             probe: (0, Rect::NOTHING),
@@ -283,6 +305,24 @@ impl View {
             l.role == Role::Callout && m.callout(*i).is_some_and(|c| c.fold == Some(false))
         });
         self.folds = marked.map(|(_, l)| l.start).collect();
+    }
+
+    pub fn place(&mut self, doc: &Doc) -> Place {
+        self.catch_up(doc);
+        let s = self.sels.last().copied().unwrap_or_default();
+        let folds = self.folds.clone();
+        Place { anchor: s.anchor, head: s.head, top: self.mark.pos, y: self.mark.y, folds }
+    }
+
+    /// Goes back to a place. The note may have changed since then.
+    pub fn restore(&mut self, doc: &Doc, p: &Place) {
+        let m = doc.model();
+        self.seen = doc.version();
+        self.sels = vec![Sel::new(doc.floor(p.anchor), doc.floor(p.head))];
+        self.folds =
+            p.folds.iter().copied().filter(|f| m.lines[m.line_of(*f)].start == *f).collect();
+        self.mark = Mark { pos: doc.floor(p.top), y: p.y };
+        self.aim = None;
     }
 
     /// The newest cursor, or the last one in the text.
@@ -353,6 +393,7 @@ impl View {
     /// Shows the cursor after it was moved.
     pub(super) fn touch(&mut self, now: f64) {
         self.active = now;
+        self.calm = false;
         self.aim = Some(Aim::Cursor);
         self.by_mouse = false;
         self.row_end = false;
@@ -389,6 +430,47 @@ impl View {
             }
         }
         buffer::normalize(&mut self.sels, doc.len());
+    }
+
+    /// Folds the sections of all headings, or opens everything.
+    pub fn fold_all(&mut self, doc: &Doc, fold: bool) {
+        self.catch_up(doc);
+        let m = doc.model();
+        self.folds.clear();
+        if !fold {
+            return;
+        }
+        let heading = |(i, l): &(usize, &Line)| {
+            matches!(l.role, Role::Heading(_)) && !m.section(*i).is_empty()
+        };
+        let found: Vec<usize> = m.lines.iter().enumerate().filter(heading).map(|h| h.0).collect();
+        self.folds = found.iter().map(|i| m.lines[*i].start).collect();
+        // A cursor goes to the outermost heading that is still visible.
+        for s in &mut self.sels {
+            let line = m.line_of(s.head);
+            if let Some(i) = found.iter().find(|i| m.section(**i).contains(&line)) {
+                *s = Sel::at(m.lines[*i].end);
+            }
+        }
+        buffer::normalize(&mut self.sels, doc.len());
+        self.aim = Some(Aim::Cursor);
+    }
+
+    /// Adds the next place where the selected text occurs to the selection.
+    pub fn select_next(&mut self, doc: &Doc) {
+        self.catch_up(doc);
+        if let Some(sels) = ops::select_next(doc.text(), &self.sels) {
+            self.sels = sels;
+            self.by_mouse = false;
+            self.aim = Some(Aim::Cursor);
+            self.unfold(doc);
+        }
+    }
+
+    /// What the user is probably looking at: the cursor, or the top if that is out of sight.
+    pub fn place_in_text(&self) -> usize {
+        let head = self.head();
+        if self.visible.contains(&head) { head } else { self.visible.start }
     }
 
     pub fn folded(&self, doc: &Doc, line: usize) -> bool {
@@ -441,7 +523,7 @@ impl View {
             *f = m.lines[m.line_of(*f)].start;
         }
         let key = (cx.doc.version(), looks, mix(&self.folds));
-        if self.geo.key != key || self.geo.places.is_empty() {
+        if self.geo.key != key || self.geo.slots.is_empty() {
             self.geo.key = key;
             self.geo.width = width;
             self.index(cx, looks);
@@ -462,7 +544,7 @@ impl View {
         let geo = &mut self.geo;
         geo.shared = shared;
         geo.carry.clear();
-        geo.places.clear();
+        geo.slots.clear();
         geo.todo = 0;
         let mut span = (0..0, 0);
         let mut carry: Carry = None;
@@ -523,7 +605,7 @@ impl View {
             let known = geo.known.get(&key).copied();
             let guess = || estimate(l, geo.width, cx.env.size, cx.env.look);
             let height = if hidden { 0.0 } else { known.unwrap_or_else(guess) };
-            geo.places.push(Place { key, height, exact: known.is_some() || hidden, hidden });
+            geo.slots.push(Slot { key, height, exact: known.is_some() || hidden, hidden });
         }
         geo.stale = true;
         self.settle();
@@ -538,7 +620,7 @@ impl View {
         geo.tops.clear();
         geo.tops.push(0.0);
         let mut y = 0.0;
-        geo.tops.extend(geo.places.iter().map(|p| {
+        geo.tops.extend(geo.slots.iter().map(|p| {
             y += p.height;
             y
         }));
@@ -563,11 +645,11 @@ impl View {
 
     /// True for lines that take no space, such as those in a folded section.
     pub(super) fn gone(&self, line: usize) -> bool {
-        self.geo.places[line].height <= 0.0
+        self.geo.slots[line].height <= 0.0
     }
 
     pub(super) fn below(&self, line: usize) -> Option<usize> {
-        (line + 1..self.geo.places.len()).find(|i| !self.gone(*i))
+        (line + 1..self.geo.slots.len()).find(|i| !self.gone(*i))
     }
 
     pub(super) fn above(&self, line: usize) -> Option<usize> {
@@ -577,7 +659,7 @@ impl View {
     /// The line at a height, or the nearest one.
     fn line_at(&self, y: f32) -> usize {
         let i = self.geo.tops.partition_point(|t| *t <= y).saturating_sub(1);
-        let i = i.min(self.geo.places.len() - 1);
+        let i = i.min(self.geo.slots.len() - 1);
         if self.gone(i) { self.above(i).or(self.below(i)).unwrap_or(i) } else { i }
     }
 
@@ -605,7 +687,7 @@ impl View {
     /// The finished layout of a line.
     pub(super) fn laid(&mut self, cx: &mut Cx, i: usize) -> Rc<Laid> {
         let reveal = self.reveal(cx, i);
-        let base = self.geo.places[i].key;
+        let base = self.geo.slots[i].key;
         let key = if reveal == 0 { base } else { mix((base, reveal)) };
         let frame = self.geo.frame;
         let laid = match self.geo.laid.get_mut(&key) {
@@ -647,7 +729,7 @@ impl View {
         for n in 0..laid.embeds.len() {
             height += self.geo.embeds.get(&mix((base, n))).copied().unwrap_or(40.0);
         }
-        let place = &mut self.geo.places[i];
+        let place = &mut self.geo.slots[i];
         if !place.hidden && (!place.exact || place.height != height) {
             place.height = height;
             place.exact = true;
@@ -797,7 +879,7 @@ impl View {
         self.tidy(cx.doc, now);
         out.edited = cx.doc.version() != version;
         let focused = cx.ui.memory(|m| m.has_focus(self.id));
-        if cx.env.look != Look::Live || !focused {
+        if cx.env.look != Look::Live || !focused || self.calm {
             self.points.clear();
         } else if self.press.is_none()
             && !(self.by_mouse && self.sels.iter().any(|s| !s.is_empty()))
@@ -816,7 +898,10 @@ impl View {
             let at = self.probe.0.min(cx.doc.len());
             self.probe.1 = self.caret(&mut cx, at).translate(origin.to_vec2());
         }
-        out.top = lines.first().map_or(0, |l| cx.line(l.0).start);
+        self.visible = match (lines.first(), lines.last()) {
+            (Some(a), Some(b)) => cx.line(a.0).start..cx.line(b.0).end + 1,
+            _ => 0..0,
+        };
         self.refine(&mut cx);
         self.embeds(ui, view, origin, &lines, env, &mut out);
         if scroll < head || self.header == 0.0 {
@@ -868,7 +953,7 @@ impl View {
     #[allow(clippy::type_complexity)]
     fn arrange(&mut self, cx: &mut Cx, head: f32) -> (f32, Vec<(usize, Rc<Laid>)>) {
         let room = cx.room;
-        let n = self.geo.places.len();
+        let n = self.geo.slots.len();
         let mut line = cx.line_of(self.mark.pos);
         if self.gone(line) {
             line = self.above(line).or(self.below(line)).unwrap_or(line);
@@ -883,7 +968,7 @@ impl View {
                 let top = head + self.top_of(i) - scrolled;
                 if top < 0.0 || top > room {
                     line = i;
-                    y = if top < 0.0 { 40.0 } else { room - 40.0 - self.geo.places[i].height };
+                    y = if top < 0.0 { 40.0 } else { room - 40.0 - self.geo.slots[i].height };
                 }
             }
             Some(Aim::Place(pos, begun)) => {
@@ -911,14 +996,14 @@ impl View {
             let (mut at, mut i) = (y, line);
             while i < n && at < room {
                 self.laid(cx, i);
-                at += self.geo.places[i].height;
+                at += self.geo.slots[i].height;
                 i += 1;
             }
             let (mut at, mut i) = (y, line);
             while i > 0 && at > 0.0 {
                 i -= 1;
                 self.laid(cx, i);
-                at -= self.geo.places[i].height;
+                at -= self.geo.slots[i].height;
             }
             self.settle();
             scroll = head + self.top_of(line) - y;
@@ -961,11 +1046,11 @@ impl View {
 
     /// Uses spare time to replace estimated heights, so the scroll bar becomes exact.
     fn refine(&mut self, cx: &mut Cx) {
-        let n = self.geo.places.len();
+        let n = self.geo.slots.len();
         let begun = Instant::now();
         while self.geo.todo < n {
             let i = self.geo.todo;
-            if !self.geo.places[i].exact {
+            if !self.geo.slots[i].exact {
                 if begun.elapsed() > SPARE {
                     cx.ui.request_repaint();
                     break;
@@ -973,7 +1058,7 @@ impl View {
                 let kept = self.geo.laid.len();
                 self.laid(cx, i);
                 if self.geo.laid.len() > kept {
-                    self.geo.laid.remove(&self.geo.places[i].key);
+                    self.geo.laid.remove(&self.geo.slots[i].key);
                 }
             }
             self.geo.todo += 1;
@@ -994,7 +1079,7 @@ impl View {
         for (i, laid) in lines {
             let mut y = origin.y + self.top_of(*i) + laid.height;
             for (n, (dest, alt)) in laid.embeds.iter().enumerate() {
-                let key = mix((self.geo.places[*i].key, n));
+                let key = mix((self.geo.slots[*i].key, n));
                 let left = origin.x + laid.inset;
                 let size = vec2(self.geo.width - laid.inset, view.height());
                 let rect = Rect::from_min_size(pos2(left, y + 4.0), size);
@@ -1007,7 +1092,6 @@ impl View {
                     size: env.size,
                     note: env.note,
                     actions: &mut out.actions,
-                    scroll: &mut None,
                     depth: 0,
                 }
                 .embed(&mut child, dest, alt);

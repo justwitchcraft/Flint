@@ -1,5 +1,6 @@
 //! Drives the editor without a window.
 
+use super::doc::Doc;
 use super::*;
 use crate::buffer::Sel;
 use crate::render::{Action, Dest, Images};
@@ -70,8 +71,8 @@ fn pad_with(
         image::Rgb([90 + (x / 4) as u8, 80 + (y / 2) as u8, 170])
     });
     pixels.save(dir.join("photo.png")).unwrap();
-    let mut view = View::new(Id::unique("pad"));
     let doc = Doc::new(text.to_owned());
+    let mut view = View::new(Id::unique("pad"), &doc);
     view.fold_marked(&doc);
     let pad = Pad {
         doc,

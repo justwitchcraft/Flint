@@ -147,6 +147,7 @@ impl Grid {
 }
 
 /// Changes to the shape of a table.
+#[allow(dead_code)] // The table menu will offer the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     RowAbove,
@@ -381,6 +382,7 @@ pub fn blank(columns: usize, rows: usize) -> (String, usize) {
 }
 
 /// Turns cells copied from a spreadsheet into a table.
+#[allow(dead_code)] // For pasting.
 pub fn from_tabs(text: &str) -> Option<String> {
     let rows: Vec<Vec<String>> = text
         .trim_end_matches('\n')

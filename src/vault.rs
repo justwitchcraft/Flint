@@ -27,6 +27,8 @@ pub struct Vault {
     pub folders: Vec<PathBuf>,
     /// Files that are not notes, such as images.
     pub files: Vec<PathBuf>,
+    /// Hash of the names of all notes, files and folders, to notice when any of them changes.
+    pub names: u64,
     /// Lowercase note name to the paths carrying it.
     by_name: HashMap<String, Vec<PathBuf>>,
 }
@@ -63,7 +65,7 @@ fn safe(rel: &Path) -> io::Result<()> {
 }
 
 /// Writes through a temporary file so a crash cannot leave a half-written note.
-fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     // Follow symlinks so that saving updates the target instead of replacing the link.
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -142,6 +144,8 @@ impl Vault {
         for p in self.notes.keys() {
             self.by_name.entry(stem(p).to_lowercase()).or_default().push(p.clone());
         }
+        let paths: Vec<_> = self.notes.keys().chain(&self.files).chain(&self.folders).collect();
+        self.names = crate::edit::mix((paths, self.notes.len(), self.files.len()));
     }
 
     /// Resolves a link target the way vault apps do: exact path first, then the closest name match.
@@ -165,6 +169,15 @@ impl Vault {
                 (!exact, p.parent() != Some(here), p.components().count(), (*p).clone())
             })
             .cloned()
+    }
+
+    /// The shortest link that leads to a note from anywhere.
+    pub fn link_to(&self, path: &Path) -> String {
+        let name = stem(path);
+        match self.by_name.get(&name.to_lowercase()) {
+            Some(all) if all.len() > 1 => path.with_extension("").to_string_lossy().into_owned(),
+            _ => name,
+        }
     }
 
     /// Resolves an attachment such as an image by relative path or by file name.

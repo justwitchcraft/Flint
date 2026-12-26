@@ -531,7 +531,7 @@ impl View {
                 painter.hline(left..=right, middle.round() + 0.5, Stroke::new(1.0, p.line));
             }
             Role::Front if i > 0 => {
-                let y = (at.y + height * 0.5).round() + 0.5;
+                let y = (at.y + height * 0.25).round() + 0.5;
                 let line = Stroke::new(1.0, p.line.gamma_multiply(0.6));
                 if self.points.is_empty() || laid.frags.iter().all(|f| f.job.text.is_empty()) {
                     painter.hline(at.x..=at.x + self.width(), y, line);

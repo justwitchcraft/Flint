@@ -1,0 +1,524 @@
+//! Drives the real interface without a window.
+
+use crate::app::{App, Cmd, Overlay};
+use crate::config::{Config, Paths};
+use crate::edit::Look;
+use crate::render::{Action, Dest};
+use crate::workspace::{Page, To};
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+type Ui = Harness<'static, App>;
+
+struct Dir(PathBuf);
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const HOME: &str = include_str!("../../demo/Welcome.md");
+
+/// A folder of notes with the first one open.
+fn harness(name: &str, files: &[(&str, &str)], look: Look) -> (Dir, Ui) {
+    let dir = std::env::temp_dir().join(format!("flint-ui-{}-{name}", std::process::id()));
+    for (p, t) in files {
+        let p = dir.join("Notes").join(p);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, t).unwrap();
+    }
+    let open = vec![PathBuf::from(files[0].0)];
+    let vault = Some(dir.join("Notes"));
+    let ui = start(&dir, Config { vault, open, look, ..Default::default() });
+    (Dir(dir), ui)
+}
+
+/// Starts the application as if it was opened by the user.
+fn start(dir: &Path, config: Config) -> Ui {
+    let paths = Paths { config: None, state: Some(dir.join("state")) };
+    let app = App::new(&Context::default(), config, paths);
+    let mut first = true;
+    let mut h =
+        Harness::builder().with_size(vec2(1200.0, 780.0)).with_step_dt(1.0 / 60.0).build_ui_state(
+            move |ui, app: &mut App| {
+                if std::mem::take(&mut first) {
+                    crate::theme::install_fonts(ui.ctx());
+                    crate::theme::apply(ui.ctx(), &app.palette);
+                    return; // Fonts become available on the next frame.
+                }
+                app.draw(ui)
+            },
+            app,
+        );
+    h.run_steps(5);
+    h
+}
+
+fn read(d: &Dir, p: &str) -> String {
+    fs::read_to_string(d.0.join("Notes").join(p)).unwrap()
+}
+
+/// Text of the note in front.
+fn text(h: &mut Ui) -> String {
+    h.state_mut().front().unwrap().1.doc.text().to_owned()
+}
+
+fn current(h: &Ui) -> String {
+    h.state().current().map_or(String::new(), |p| p.to_string_lossy().into_owned())
+}
+
+fn typed(h: &mut Ui, s: &str) {
+    for c in s.chars() {
+        h.event(Event::Text(c.into()));
+        h.run_steps(1);
+    }
+    h.run_steps(1);
+}
+
+fn key(h: &mut Ui, m: Modifiers, k: Key) {
+    h.key_press_modifiers(m, k);
+    h.run_steps(3);
+}
+
+const CTRL: Modifiers = Modifiers::COMMAND;
+
+#[test]
+fn clicking_a_checkbox_updates_the_file() {
+    let (d, mut h) = harness("check", &[("A.md", "- [ ] buy milk\n- [x] rest")], Look::Read);
+    let boxes: Vec<_> = h.get_all_by_role(Role::CheckBox).collect();
+    assert_eq!(boxes.len(), 2);
+    boxes[0].click();
+    h.run_steps(3);
+    assert!(h.state_mut().save_all());
+    assert_eq!(read(&d, "A.md"), "- [x] buy milk\n- [x] rest");
+}
+
+#[test]
+fn typing_saves_lists_continue_and_links_complete() {
+    let (d, mut h) = harness("type", &[("A.md", ""), ("Garden.md", "")], Look::Live);
+    typed(&mut h, "- [ ] one");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, "see [[gar");
+    assert_eq!(h.state().complete.labels(), ["Garden"]);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, "!");
+    key(&mut h, CTRL, Key::S);
+    assert_eq!(read(&d, "A.md"), "- [ ] one\n- [ ] see [[Garden]]!");
+}
+
+#[test]
+fn suggestions_know_aliases_headings_tags_and_blocks() {
+    let garden = "---\naliases: [Allotment]\n---\n# Beds & *paths*\n#outdoor";
+    let (_d, mut h) = harness("suggest", &[("A.md", ""), ("Garden.md", garden)], Look::Live);
+    typed(&mut h, "[[allot");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, " [[gard#be");
+    key(&mut h, Modifiers::NONE, Key::Tab);
+    typed(&mut h, " #out");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    let want = "[[Garden|Allotment]] [[Garden#Beds & paths]] #outdoor";
+    assert_eq!(text(&mut h), want);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, "/todo");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, "water");
+    assert_eq!(text(&mut h), format!("{want}\n- [ ] water"));
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, "/h2");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(text(&mut h).ends_with("- [ ] /h2\n- [ ] "), "Escape turns suggestions down");
+}
+
+#[test]
+fn shortcuts_open_switcher_and_create_notes() {
+    let (d, mut h) = harness("switch", &[("A.md", "x"), ("Beta.md", "y")], Look::Read);
+    key(&mut h, CTRL, Key::O);
+    assert!(h.state().overlay == Some(Overlay::Switcher));
+    typed(&mut h, "bet");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(current(&h), "Beta.md");
+    // Without a query the switcher goes back to the note before.
+    key(&mut h, CTRL, Key::O);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(current(&h), "A.md");
+    key(&mut h, CTRL, Key::O);
+    typed(&mut h, "Fresh");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, "ready to write");
+    assert!(h.state_mut().save_all());
+    assert_eq!(read(&d, "Fresh.md"), "ready to write");
+}
+
+#[test]
+fn links_navigate_and_history_returns_to_the_same_place() {
+    let long = "line\n\n".repeat(200) + "[[B]]";
+    let (_d, mut h) = harness("nav", &[("A.md", &long), ("B.md", "b")], Look::Read);
+    let ctx = h.ctx.clone();
+    h.state_mut().open_hit(Path::new("A.md"), 900..904, To::Here);
+    h.run_steps(20);
+    let place = |h: &mut Ui| {
+        let (tab, file) = h.state_mut().front().unwrap();
+        tab.view.place(&file.doc)
+    };
+    let before = place(&mut h);
+    let dest = Dest::Note { target: "B".into(), heading: None };
+    h.state_mut().act(Action::Open { dest, new_tab: false }, &ctx);
+    h.run_steps(3);
+    assert_eq!(current(&h), "B.md");
+    key(&mut h, Modifiers::ALT, Key::ArrowLeft);
+    assert_eq!(current(&h), "A.md");
+    assert_eq!(place(&mut h), before);
+    key(&mut h, Modifiers::ALT, Key::ArrowRight);
+    assert_eq!(current(&h), "B.md");
+}
+
+#[test]
+fn outside_changes_are_never_overwritten() {
+    let (d, mut h) = harness("conflict", &[("A.md", "old")], Look::Live);
+    typed(&mut h, "mine ");
+    fs::write(d.0.join("Notes/A.md"), "theirs").unwrap();
+    assert!(h.state_mut().save_all());
+    assert_eq!(read(&d, "A.md"), "mine old");
+    assert_eq!(read(&d, "A (other version).md"), "theirs");
+}
+
+#[test]
+fn clean_notes_follow_the_disk() {
+    let (d, mut h) = harness("reload", &[("A.md", "old"), ("B.md", "")], Look::Read);
+    fs::write(d.0.join("Notes/A.md"), "newer text").unwrap();
+    h.state_mut().rescan();
+    assert_eq!(text(&mut h), "newer text");
+    // Programs that sync folders replace files in two steps, so a gap is not the end.
+    fs::remove_file(d.0.join("Notes/A.md")).unwrap();
+    h.state_mut().rescan();
+    assert_eq!(current(&h), "A.md");
+    h.state_mut().rescan();
+    assert_eq!(current(&h), "");
+}
+
+#[test]
+fn the_same_note_in_two_panes_stays_the_same() {
+    let (_d, mut h) = harness("panes", &[("A.md", "one two"), ("B.md", "b")], Look::Live);
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Split, &ctx);
+    h.run_steps(3);
+    assert_eq!((h.state().panes.len(), h.state().focus), (2, 1));
+    typed(&mut h, "zero ");
+    h.state_mut().run(Cmd::OtherPane, &ctx);
+    h.run_steps(3);
+    assert_eq!(h.state().focus, 0);
+    typed(&mut h, "x");
+    assert_eq!(text(&mut h), "zero xone two");
+    // The last tab of a pane takes the pane with it.
+    h.state_mut().run(Cmd::CloseTab, &ctx);
+    h.run_steps(3);
+    assert_eq!((h.state().panes.len(), h.state().focus), (1, 0));
+    assert_eq!(text(&mut h), "zero xone two");
+}
+
+#[test]
+fn tabs_open_close_and_come_back() {
+    let files = [("A.md", "a"), ("B.md", "b"), ("C.md", "c")];
+    let (_d, mut h) = harness("tabs", &files, Look::Live);
+    let names =
+        |h: &Ui| -> Vec<String> { h.state().panes[0].tabs.iter().map(|t| t.page.name()).collect() };
+    h.state_mut().open_note(Path::new("B.md"), To::NewTab);
+    h.state_mut().open_note(Path::new("C.md"), To::NewTab);
+    h.run_steps(3);
+    assert_eq!(names(&h), ["A", "B", "C"]);
+    key(&mut h, Modifiers::ALT, Key::Num1);
+    assert_eq!(current(&h), "A.md");
+    key(&mut h, CTRL, Key::Tab);
+    assert_eq!(current(&h), "B.md");
+    key(&mut h, CTRL, Key::W);
+    assert_eq!((names(&h), current(&h).as_str()), (vec!["A".into(), "C".into()], "C.md"));
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::T);
+    assert_eq!((names(&h).len(), current(&h).as_str()), (3, "B.md"));
+    h.state_mut().move_tab((0, 0), (0, 3));
+    assert_eq!(
+        (names(&h), current(&h).as_str()),
+        (vec!["B".into(), "C".into(), "A".into()], "A.md")
+    );
+    // A pinned tab keeps its note, other notes open beside it.
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::PinTab, &ctx);
+    h.state_mut().close_tab(0, 0);
+    h.state_mut().open_note(Path::new("B.md"), To::Reuse);
+    assert_eq!(names(&h), ["C", "A", "B"]);
+    // A new tab is a list of notes to choose from.
+    key(&mut h, CTRL, Key::T);
+    assert!(h.state().tab().unwrap().page == Page::Start);
+    h.state_mut().open_note(Path::new("C.md"), To::Reuse);
+    assert_eq!(
+        (names(&h), current(&h).as_str()),
+        (vec!["C".into(), "A".into(), "B".into(), "New tab".into()], "C.md")
+    );
+}
+
+#[test]
+fn tabs_can_be_dragged_to_another_pane() {
+    let (_d, mut h) = harness("drag", &[("A.md", "a"), ("B.md", "b")], Look::Live);
+    h.state_mut().open_note(Path::new("B.md"), To::NewTab);
+    h.run_steps(3);
+    let from = h.get_by_label("Tab B").rect().center() - vec2(10.0, 0.0);
+    let drag = |h: &mut Ui, from: Pos2, to: Pos2| {
+        let button = PointerButton::Primary;
+        let modifiers = Modifiers::NONE;
+        h.event(Event::PointerMoved(from));
+        h.run_steps(1);
+        h.event(Event::PointerButton { pos: from, button, pressed: true, modifiers });
+        h.run_steps(1);
+        for i in 1..=4 {
+            h.event(Event::PointerMoved(from + (to - from) * (i as f32 / 4.0)));
+            h.run_steps(1);
+        }
+        h.event(Event::PointerButton { pos: to, button, pressed: false, modifiers });
+        h.run_steps(3);
+    };
+    // The right edge of the page makes a new pane.
+    drag(&mut h, from, Pos2::new(900.0, 400.0));
+    let names = |h: &Ui, p: usize| -> Vec<String> {
+        h.state().panes[p].tabs.iter().map(|t| t.page.name()).collect()
+    };
+    assert_eq!(h.state().panes.len(), 2);
+    assert_eq!((names(&h, 0), names(&h, 1)), (vec!["A".to_owned()], vec!["B".to_owned()]));
+    // And back, in front of the other tab.
+    let from = h.get_by_label("Tab B").rect().center() - vec2(10.0, 0.0);
+    let to = h.get_by_label("Tab A").rect().left_center() + vec2(4.0, 0.0);
+    drag(&mut h, from, to);
+    assert_eq!(h.state().panes.len(), 1);
+    assert_eq!((names(&h, 0), h.state().focus), (vec!["B".to_owned(), "A".to_owned()], 0));
+}
+
+#[test]
+fn a_new_note_is_named_first_and_written_then() {
+    let (d, mut h) = harness("title", &[("x/A.md", "[[Old]]"), ("x/Old.md", "text")], Look::Read);
+    key(&mut h, CTRL, Key::N);
+    assert_eq!(current(&h), "x/Untitled.md");
+    typed(&mut h, "My / plan");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    typed(&mut h, "Go");
+    assert_eq!((current(&h).as_str(), text(&mut h).as_str()), ("x/My  plan.md", "Go"));
+    // Up from the first line goes back to the title, and links follow the new name.
+    h.state_mut().open_note(Path::new("x/Old.md"), To::Reuse);
+    h.state_mut().write();
+    h.run_steps(3);
+    key(&mut h, Modifiers::NONE, Key::ArrowUp);
+    typed(&mut h, " and new");
+    key(&mut h, CTRL, Key::S);
+    assert_eq!(current(&h), "x/Old and new.md");
+    assert_eq!(read(&d, "x/A.md"), "[[Old and new]]");
+}
+
+#[test]
+fn everything_is_where_it_was_after_a_restart() {
+    let files = [("A.md", "# One\nhidden\n# Two\nx"), ("B.md", "b"), ("d/C.md", "c")];
+    let (d, mut h) = harness("session", &files, Look::Live);
+    h.state_mut().open_note(Path::new("B.md"), To::NewTab);
+    h.state_mut().open_note(Path::new("d/C.md"), To::Side);
+    h.run_steps(3);
+    h.state_mut().focus = 0;
+    h.state_mut().open_note(Path::new("A.md"), To::Reuse);
+    let (tab, file) = h.state_mut().front().unwrap();
+    tab.view.toggle_fold(&file.doc, 0);
+    tab.view.sels = vec![crate::buffer::Sel::at(16)];
+    tab.look = Look::Source;
+    h.run_steps(3);
+    h.state_mut().write_session();
+    let config = h.state().config.clone();
+    drop(h);
+    fs::remove_file(d.0.join("Notes/B.md")).unwrap();
+    let mut h = start(&d.0, config);
+    let app = h.state();
+    let names: Vec<Vec<String>> =
+        app.panes.iter().map(|p| p.tabs.iter().map(|t| t.page.name()).collect()).collect();
+    assert_eq!(names, [["A"], ["C"]], "a note that is gone is left out");
+    assert!(app.expanded.contains(Path::new("d")));
+    assert_eq!(app.recent[0], Path::new("A.md"));
+    let (tab, _) = h.state_mut().front().unwrap();
+    assert_eq!((tab.view.folds.clone(), tab.view.head(), tab.look), (vec![0], 16, Look::Source));
+}
+
+#[test]
+fn renaming_moves_everything_that_knows_the_note() {
+    let (_d, mut h) = harness("moved", &[("A.md", "[[B]]"), ("B.md", "b")], Look::Live);
+    h.state_mut().open_note(Path::new("B.md"), To::Here);
+    h.run_steps(2);
+    typed(&mut h, "new ");
+    h.state_mut().rename(Path::new("B.md"), "d/Better");
+    h.run_steps(2);
+    assert_eq!((current(&h).as_str(), text(&mut h).as_str()), ("d/Better.md", "new b"));
+    // Undo still knows what was typed before.
+    key(&mut h, CTRL, Key::Z);
+    assert_eq!(text(&mut h), "b");
+    key(&mut h, Modifiers::ALT, Key::ArrowLeft);
+    assert_eq!(text(&mut h), "[[Better]]");
+    h.state_mut().trash(Path::new("d/Better.md"));
+    key(&mut h, Modifiers::ALT, Key::ArrowRight);
+    assert_eq!(current(&h), "A.md", "there is nothing to go forward to");
+}
+
+#[test]
+fn formatting_keys_leave_other_fields_alone() {
+    let (_d, mut h) = harness("elsewhere", &[("A.md", "word")], Look::Live);
+    key(&mut h, CTRL, Key::B);
+    assert_eq!(text(&mut h), "**word**");
+    key(&mut h, CTRL | Modifiers::SHIFT, Key::F);
+    typed(&mut h, "x");
+    key(&mut h, CTRL, Key::B);
+    assert_eq!((text(&mut h).as_str(), h.state().search.as_str()), ("**word**", "x"));
+}
+
+#[test]
+fn appearance_settings_apply_and_survive_a_restart() {
+    let (d, mut h) = harness("look", &[("A.md", "[[A]]")], Look::Read);
+    let ctx = h.ctx.clone();
+    let before = h.state().palette.accent;
+    h.state_mut().run(Cmd::Settings, &ctx);
+    h.run_steps(3);
+    h.get_by_label("Moss").click();
+    h.run_steps(3);
+    assert_ne!(h.state().palette.accent, before);
+    h.state_mut().config.opacity = 0.5;
+    h.state_mut().restyle(&ctx);
+    assert!(h.state().palette.base_fill().a() < 140);
+    let path = d.0.join("config.json");
+    h.state().config.save(&path).unwrap();
+    let loaded = Config::load(&path);
+    assert_eq!((loaded.accent, loaded.opacity), (h.state().config.accent, 0.5));
+}
+
+#[test]
+fn close_button_asks_the_window_to_close() {
+    let (_d, mut h) = harness("close", &[("A.md", "x")], Look::Read);
+    h.get_by_label("Close").click();
+    let mut closed = false;
+    for _ in 0..4 {
+        h.step();
+        let mut views = h.output().viewport_output.values();
+        closed |= views.any(|v| v.commands.contains(&eframe::egui::ViewportCommand::Close));
+    }
+    assert!(closed);
+}
+
+/// Reads every note of a folder and compares the files afterwards. Use a copy of a real folder:
+/// `FLINT_SMOKE=/tmp/copy cargo test untouched -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a folder of notes"]
+fn reading_leaves_every_file_untouched() {
+    let Some(root) = std::env::var_os("FLINT_SMOKE").map(PathBuf::from) else { return };
+    let files = || -> std::collections::BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
+        walkdir::WalkDir::new(&root)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .map(|e| {
+                let time = e.metadata().unwrap().modified().unwrap();
+                (e.path().to_owned(), (fs::read(e.path()).unwrap(), time))
+            })
+            .collect()
+    };
+    let before = files();
+    let dir = Dir(std::env::temp_dir().join(format!("flint-smoke-{}", std::process::id())));
+    let mut h = start(&dir.0, Config { vault: Some(root.clone()), ..Default::default() });
+    let notes: Vec<PathBuf> = h.state().vault.as_ref().unwrap().notes.keys().cloned().collect();
+    for path in &notes {
+        assert!(h.state_mut().open_note(path, To::Here));
+        for look in [Look::Live, Look::Read, Look::Source] {
+            h.state_mut().tab_mut().unwrap().look = look;
+            h.run_steps(2);
+            key(&mut h, CTRL, Key::End);
+            key(&mut h, Modifiers::NONE, Key::ArrowUp);
+            key(&mut h, CTRL, Key::Home);
+            key(&mut h, Modifiers::NONE, Key::ArrowDown);
+        }
+    }
+    let ctx = h.ctx.clone();
+    h.state_mut().run(Cmd::Graph, &ctx);
+    h.run_steps(5);
+    assert!(h.state_mut().save_all());
+    h.state_mut().write_session();
+    drop(h);
+    assert!(before == files());
+    println!("{} notes, {} files, nothing changed", notes.len(), before.len());
+}
+
+/// Run with `cargo test --release large -- --ignored --nocapture` to measure frame times.
+#[test]
+#[ignore = "timing depends on the machine"]
+fn large_vault_timing() {
+    let long =
+        "Some **text** with a [[Note 7]] link, #tag and `code`.\n- [ ] task\n\n".repeat(3000);
+    let mut files = vec![("Long.md".to_owned(), long)];
+    for i in 0..2000 {
+        files.push((format!("Note {i}.md"), format!("[[Note {}]] [[Note {}]]", i / 2, i / 7)));
+    }
+    let refs: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let (_d, mut h) = harness("large", &refs, Look::Live);
+    let ctx = h.ctx.clone();
+    let time = |h: &mut Ui, name: &str, f: &dyn Fn(&mut Ui)| {
+        let t = std::time::Instant::now();
+        (0..10).for_each(|_| f(h));
+        println!("{name}: {:?} per frame", t.elapsed() / 10);
+    };
+    time(&mut h, "200 KB note", &|h| h.run_steps(1));
+    time(&mut h, "typing in it", &|h| {
+        h.event(Event::Text("a".into()));
+        h.run_steps(1);
+    });
+    h.state_mut().run(Cmd::Graph, &ctx);
+    h.run_steps(2);
+    time(&mut h, "graph of 2000 notes", &|h| h.run_steps(1));
+    let t = std::time::Instant::now();
+    h.state_mut().rescan();
+    println!("rescan: {:?}", t.elapsed());
+}
+
+/// Writes screenshots when `FLINT_SHOTS` names a folder.
+#[test]
+fn every_view_draws() {
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("demo");
+    let mut files: Vec<(String, String)> = Vec::new();
+    for e in walkdir::WalkDir::new(&demo).into_iter().filter_map(Result::ok) {
+        if e.path().extension().is_some_and(|x| x == "md") {
+            let rel = e.path().strip_prefix(&demo).unwrap().to_string_lossy().into_owned();
+            files.push((rel, fs::read_to_string(e.path()).unwrap()));
+        }
+    }
+    files.sort_by_key(|f| f.0 != "Welcome.md");
+    let refs: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(refs[0].1, HOME);
+    let (_d, mut h) = harness("views", &refs, Look::Live);
+    let ctx = h.ctx.clone();
+    let shots = std::env::var_os("FLINT_SHOTS").map(PathBuf::from);
+    let shot = |h: &mut Ui, name: &str| {
+        h.run_steps(8);
+        if let Some(dir) = &shots {
+            h.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
+        }
+    };
+    shot(&mut h, "write");
+    h.state_mut().open_note(Path::new("Markdown tour.md"), To::NewTab);
+    h.state_mut().run(Cmd::Split, &ctx);
+    h.state_mut().run(Cmd::Source, &ctx);
+    shot(&mut h, "panes");
+    h.state_mut().run(Cmd::Palette, &ctx);
+    shot(&mut h, "commands");
+    h.state_mut().overlay = None;
+    h.state_mut().run(Cmd::CloseTab, &ctx);
+    h.state_mut().graph.options.tags = true;
+    h.state_mut().run(Cmd::Graph, &ctx);
+    shot(&mut h, "graph");
+    h.state_mut().run(Cmd::Graph, &ctx);
+    h.state_mut().set_theme(&ctx, false);
+    shot(&mut h, "light");
+    h.state_mut().run(Cmd::NewTab, &ctx);
+    shot(&mut h, "start");
+    h.state_mut().run(Cmd::Settings, &ctx);
+    shot(&mut h, "settings");
+}

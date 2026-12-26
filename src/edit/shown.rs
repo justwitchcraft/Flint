@@ -1,6 +1,7 @@
 //! The text of a line as it is shown, its style, and how it maps to the source.
 
 use super::inline::{Elem, Kind};
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 /// Style of a stretch of text, as a set of flags.
@@ -152,7 +153,7 @@ fn style(kind: &Kind) -> Style {
 }
 
 /// How symbols are treated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Look {
     /// Symbols appear next to the cursor.
     Live,

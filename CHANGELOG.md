@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- New editor that shows formatting while you type. Markdown symbols appear only next to the cursor, and headings, lists, quotes and tasks keep their place when they do.
+- Reading and writing are the same view, so switching with Ctrl+E no longer moves the page. A third view shows the Markdown source (Ctrl+Shift+E). Every tab remembers its own.
+- Tables are edited in place: Tab and Enter move between cells, and columns line up when you leave.
+- Suggestions for notes, aliases, files, headings and tags, and a menu of blocks after `/`.
+- Notes side by side in up to four panes. Drag a tab or a note to the edge of a page, or press Ctrl+\.
+- Tabs can be reordered, pinned and reopened (Ctrl+Shift+T), and each has its own history.
+- Flint reopens where you left it: tabs, panes, folded sections, scroll position and cursor.
+- Edit the title above a note to rename it. Links to it are updated.
+- Sections, list items and callouts can be folded.
+- Several cursors: Ctrl+D selects the next occurrence, Alt+click adds a cursor.
+- Commands to move, duplicate and delete lines, and to turn lines into headings, lists, tasks and quotes.
+- Changed shortcuts: today's note is now Ctrl+Shift+D, and Ctrl+\ opens the note to the side.
+- Settings that cannot be read no longer reset all the others.
 - Code blocks are colored by language, for about 60 language names.
 - Custom title bar that holds the tabs, view buttons and window buttons.
 - Accent colors with violet as the default, a custom color, window opacity and background blur.

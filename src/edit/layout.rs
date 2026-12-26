@@ -662,13 +662,15 @@ impl Layouter<'_, '_> {
         let live = self.env.look == Look::Live && self.at(all);
         let body = line(i);
         if l.role == Role::Front {
-            let height = (self.env.size * 0.7).round();
+            let row = (self.env.size * 0.7).round();
+            // The text below keeps some distance.
+            let height = if i + 1 == block.end { row * 2.0 } else { row };
             let s = if live {
                 Shown::plain(body, 0, shown::FAINT)
             } else {
                 Shown::hidden(0, body.len())
             };
-            let b = Base { size: self.env.size * 0.72, row: height, mono: true, ..base };
+            let b = Base { size: self.env.size * 0.72, row, mono: true, ..base };
             let frag = self.frag(s, &b, Vec2::ZERO, right);
             return Laid { frags: vec![frag], height, ..Default::default() };
         }

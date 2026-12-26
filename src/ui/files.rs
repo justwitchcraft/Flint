@@ -1,0 +1,125 @@
+//! The file tree.
+
+use super::Drag;
+use crate::app::{App, Overlay};
+use crate::vault::{self, Vault};
+use crate::workspace::To;
+use eframe::egui::{CornerRadius, ScrollArea, Sense, Stroke, StrokeKind, Ui, vec2};
+use egui_phosphor::regular as icon;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// Lists the visible part of the tree, folders first. The second part marks folders.
+fn walk(dir: &Path, v: &Vault, open: &HashSet<PathBuf>, out: &mut Vec<(PathBuf, bool)>) {
+    let by_name = |p: &PathBuf| p.to_string_lossy().to_lowercase();
+    let here = |p: &&PathBuf| p.parent() == Some(dir);
+    let mut dirs: Vec<_> = v.folders.iter().filter(here).cloned().collect();
+    dirs.sort_by_key(by_name);
+    for d in dirs {
+        out.push((d.clone(), true));
+        if open.contains(&d) {
+            walk(&d, v, open, out);
+        }
+    }
+    let mut files: Vec<_> = v.notes.keys().chain(&v.files).filter(here).cloned().collect();
+    files.sort_by_key(by_name);
+    out.extend(files.into_iter().map(|f| (f, false)));
+}
+
+impl App {
+    pub(super) fn files(&mut self, ui: &mut Ui) {
+        let Some(v) = &self.vault else { return };
+        // Flatten the tree first, so drawing can freely change state.
+        let mut rows: Vec<(PathBuf, bool)> = Vec::new();
+        walk(Path::new(""), v, &self.expanded, &mut rows);
+
+        let current = self.current().map(Path::to_owned);
+        let mut moved: Option<(PathBuf, PathBuf)> = None;
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for (path, is_dir) in rows {
+                let indent = (path.components().count() - 1) as f32 * 14.0;
+                let note = !is_dir && vault::is_note(&path);
+                let name = if note {
+                    vault::stem(&path)
+                } else {
+                    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+                };
+                let glyph = match (is_dir, note) {
+                    (true, _) if self.expanded.contains(&path) => icon::CARET_DOWN,
+                    (true, _) => icon::CARET_RIGHT,
+                    (_, true) => icon::FILE_TEXT,
+                    _ => icon::PAPERCLIP,
+                };
+                let on = current.as_ref() == Some(&path);
+                let r = self.row(ui, glyph, &name, indent, on);
+                if is_dir {
+                    if r.clicked() && !self.expanded.remove(&path) {
+                        self.expanded.insert(path.clone());
+                    }
+                    let over = r.dnd_hover_payload::<Drag>();
+                    if over.is_some_and(|d| matches!(*d, Drag::Path(_))) {
+                        let edge = Stroke::new(1.5, self.palette.accent);
+                        let radius = CornerRadius::same(6);
+                        ui.painter().rect_stroke(r.rect, radius, edge, StrokeKind::Inside);
+                    }
+                    if let Some(Drag::Path(from)) = r.dnd_release_payload::<Drag>().as_deref() {
+                        moved = Some((from.clone(), path.clone()));
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button("New note here").clicked() {
+                            self.expanded.insert(path.clone());
+                            self.new_note(&path);
+                            ui.close();
+                        }
+                        if ui.button("New folder here").clicked() {
+                            self.show(Overlay::NewFolder(path.clone()));
+                            ui.close();
+                        }
+                    });
+                } else if note {
+                    r.dnd_set_drag_payload(Drag::Path(path.clone()));
+                    if r.clicked() {
+                        let new_tab = ui.input(|i| i.modifiers.command);
+                        self.open_note(&path, To::click(new_tab));
+                    } else if r.middle_clicked() {
+                        self.open_note(&path, To::NewTab);
+                    }
+                    r.context_menu(|ui| {
+                        for (label, to) in
+                            [("Open in new tab", To::NewTab), ("Open to the side", To::Side)]
+                        {
+                            if ui.button(label).clicked() {
+                                self.open_note(&path, to);
+                                ui.close();
+                            }
+                        }
+                        if ui.button("Rename or move").clicked() {
+                            self.show(Overlay::Rename(path.clone()));
+                            ui.close();
+                        }
+                        if ui.button("Copy link").clicked() {
+                            ui.ctx().copy_text(format!("[[{name}]]"));
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("Move to trash").clicked() {
+                            self.confirm_trash = Some(path.clone());
+                            ui.close();
+                        }
+                    });
+                }
+            }
+            // Dropping on the empty space below moves a note to the top level.
+            let rest = ui.available_size().max(vec2(10.0, 40.0));
+            let (_, r) = ui.allocate_exact_size(rest, Sense::hover());
+            if let Some(Drag::Path(from)) = r.dnd_release_payload::<Drag>().as_deref() {
+                moved = Some((from.clone(), PathBuf::new()));
+            }
+        });
+        if let Some((from, dir)) = moved {
+            let to = dir.join(vault::stem(&from));
+            self.rename(&from, &to.to_string_lossy());
+        }
+    }
+}

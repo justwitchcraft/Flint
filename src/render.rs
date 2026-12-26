@@ -1,7 +1,7 @@
 //! Reading view: parses Markdown into blocks and draws them with egui.
 
 use crate::code;
-use crate::editor::heading_scale;
+use crate::edit::layout::heading_scale;
 use crate::md::{self, dest};
 use crate::theme::{self, Palette};
 use crate::vault::{Vault, is_note};
@@ -21,12 +21,7 @@ pub use crate::md::Dest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    Open {
-        dest: Dest,
-        new_tab: bool,
-    },
-    /// Toggle the task whose mark is at this byte offset.
-    Toggle(usize),
+    Open { dest: Dest, new_tab: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -541,8 +536,6 @@ pub struct View<'a> {
     pub size: f32,
     pub note: &'a Path,
     pub actions: &'a mut Vec<Action>,
-    /// Heading to scroll to, cleared once it has been found.
-    pub scroll: &'a mut Option<String>,
     pub depth: usize,
 }
 
@@ -564,10 +557,6 @@ pub fn is_image(target: &str) -> bool {
 }
 
 impl View<'_> {
-    pub fn show(&mut self, ui: &mut Ui, blocks: &[Block]) {
-        self.blocks(ui, blocks, false);
-    }
-
     fn blocks(&mut self, ui: &mut Ui, blocks: &[Block], dim: bool) {
         for (i, b) in blocks.iter().enumerate() {
             if i > 0 {
@@ -589,8 +578,7 @@ impl View<'_> {
         let width = ui.available_width();
         let id = ui.scope_id().with((i, width as i32, (self.size * 10.0) as i32, self.note));
         let known: Option<f32> = ui.data(|d| d.get_temp(id));
-        // While looking for a heading, everything is laid out so it can be found.
-        if let Some(height) = known.filter(|_| self.scroll.is_none()) {
+        if let Some(height) = known {
             let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(width, height));
             if !ui.is_rect_visible(rect.expand(300.0)) {
                 ui.allocate_exact_size(vec2(0.0, height), Sense::hover());
@@ -607,16 +595,7 @@ impl View<'_> {
             Block::Para(spans) => self.spans(ui, spans, self.size, 400.0, dim),
             Block::Heading(level, spans) => {
                 let size = self.size * heading_scale(*level);
-                let r = ui.scope(|ui| self.spans(ui, spans, size, 680.0, dim)).response;
-                let wanted = self.scroll.as_ref();
-                // `Note#A#B` addresses a nested heading, so only the last part matters.
-                let hit = wanted.is_some_and(|w| {
-                    same_heading(w.rsplit('#').next().unwrap_or(w), &plain(spans))
-                });
-                if hit && self.depth == 0 {
-                    r.scroll_to_me(Some(Align::TOP));
-                    *self.scroll = None;
-                }
+                self.spans(ui, spans, size, 680.0, dim);
             }
             Block::Rule => {
                 let (rect, _) =
@@ -655,15 +634,13 @@ impl View<'_> {
                     let number = start.map(|s| format!("{}.", s + n as u64));
                     let digits = number.as_ref().map_or(0, String::len) as f32;
                     let width = (digits * this.size * 0.62).max(18.0);
-                    let interactive = item.task.is_some() && this.depth == 0;
-                    let sense = if interactive { Sense::click() } else { Sense::hover() };
-                    let (rect, resp) = ui.allocate_exact_size(vec2(width, row), sense);
+                    let (rect, resp) = ui.allocate_exact_size(vec2(width, row), Sense::hover());
                     let paint = ui.painter();
                     let mut done = false;
-                    if let Some((mark, checked)) = item.task {
+                    if let Some((_, checked)) = item.task {
                         done = checked;
                         let b = egui::Rect::from_center_size(rect.center(), vec2(16.0, 16.0));
-                        let edge = if checked || resp.hovered() { p.accent } else { p.faint };
+                        let edge = if checked { p.accent } else { p.faint };
                         let fill = if checked { p.accent } else { Color32::TRANSPARENT };
                         let stroke = Stroke::new(1.5, edge);
                         paint.rect(
@@ -686,12 +663,6 @@ impl View<'_> {
                             });
                             egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, label)
                         });
-                        if interactive {
-                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                            if resp.clicked() {
-                                this.actions.push(Action::Toggle(mark));
-                            }
-                        }
                     } else if let Some(number) = number {
                         let font = FontId::proportional(this.size);
                         let at = rect.right_center();
@@ -856,7 +827,6 @@ impl View<'_> {
                         size: self.size,
                         note: &note,
                         actions: self.actions,
-                        scroll: self.scroll,
                         depth: self.depth + 1,
                     };
                     inner.blocks(ui, &blocks, false);

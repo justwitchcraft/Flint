@@ -2,21 +2,24 @@
 
 A minimalist Markdown notes app for the desktop, written in Rust. It opens a plain folder of `.md` files, including an existing Obsidian vault, and needs no account or import.
 
-![Reading a note](docs/images/read.png)
+![Writing a note](docs/images/write.png)
 
-| Edit and preview | Graph | Light theme |
+| Side by side | Graph | Light theme |
 |:-:|:-:|:-:|
-| ![Side by side](docs/images/split.png) | ![Graph](docs/images/graph.png) | ![Light](docs/images/light.png) |
+| ![Side by side](docs/images/panes.png) | ![Graph](docs/images/graph.png) | ![Light](docs/images/light.png) |
 
 ## Features
 
-- **Markdown:** tables, footnotes, highlights, callouts, properties, comments, code and image embeds
-- **Checklists:** click a box in the reading view and the file updates
-- **Links:** `[[wikilinks]]` with completion, embeds, backlinks, and link updates when you rename a note
+- **Live editor:** text is formatted while you type, and Markdown symbols appear only next to the cursor
+- **Markdown:** tables, footnotes, highlights, callouts, properties, comments, colored code, images and embeds
+- **Tables:** edited in place, cell by cell, with columns that line themselves up
+- **Checklists:** click a box and the file updates
+- **Links:** `[[wikilinks]]` with suggestions, embeds, backlinks, and link updates when you rename a note
+- **Workspace:** notes side by side, tabs you can drag and pin, and everything reopens where you left it
 - **Graph:** drag, zoom, filter, show tags and missing notes, or see only notes near the open one
 - **Finding things:** quick open, search in all notes, tags and outline
 - **Appearance:** light and dark themes, any accent color, adjustable window opacity and blur
-- **Writing:** tabs, autosave, daily notes, templates and list continuation
+- **Writing:** type `/` for a menu of blocks, plus several cursors, folding, autosave, daily notes and templates
 
 ## Install
 
@@ -36,30 +39,35 @@ Flint remembers the folder, so next time run `flint` alone.
 | Ctrl+P | All commands |
 | Ctrl+O | Open or create a note |
 | Ctrl+N | New note |
-| Ctrl+E | Switch between reading and editing |
-| Ctrl+\ | Edit and preview side by side |
+| Ctrl+E | Switch between reading and writing |
+| Ctrl+Shift+E | Show the Markdown source |
+| Ctrl+\ | Open the note to the side |
+| Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close it, bring it back |
 | Ctrl+G | Graph |
 | Ctrl+Shift+F | Search in all notes |
-| Ctrl+D | Today's note |
-| Ctrl+L | Create or toggle a task |
+| Ctrl+Shift+D | Today's note |
+| Ctrl+L | Create or check a task |
+| Ctrl+1 to Ctrl+6 | Headings |
 | Ctrl+B, Ctrl+I, Ctrl+K | Bold, italic, link |
+| Ctrl+D | Select the next occurrence |
+| Alt+Up, Alt+Down | Move lines |
 | F2 | Rename or move |
 | Alt+Left, Alt+Right | Back, forward |
 
-Ctrl+click follows a link in the editor and opens a new tab in the reading view.
+Click a link to follow it. Ctrl+click opens it in a new tab.
 
 ## Your files
 
 - Saves are atomic. If another program changed the same note, Flint keeps that version as a separate note.
 - Deleted notes move to `.trash` inside the folder.
-- Flint never writes to `.obsidian`. Its settings are in `~/.config/flint/config.json`.
+- Flint never writes to `.obsidian`. Its settings are in `~/.config/flint/config.json`, and what was open in a folder is in `~/.local/state/flint`.
 - Opening a note never loads anything from the internet. Remote images appear as links.
 
 ## Not supported
 
 Background blur depends on the desktop. It works where `ext-background-effect` or the KDE blur protocol is available, such as niri 26.04 and Plasma.
 
-The editor styles Markdown but keeps its symbols visible. Math and diagrams appear as source. There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
+Math and diagrams appear as source. There are no plugins, canvas, bases, sync or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
 
 ## Development
 
@@ -73,9 +81,11 @@ cargo clippy --all-targets -- -D warnings
 |:--|:--|
 | `src/vault.rs` | Index and file operations |
 | `src/md.rs` | Links, tags, headings, tasks and properties |
-| `src/render.rs` | Reading view |
-| `src/editor.rs` | Source styling and text edits |
+| `src/buffer.rs` | Text with undo and several cursors |
+| `src/edit/` | The editor: blocks, inline formatting, layout, commands and input |
+| `src/render.rs` | Embedded notes and images |
 | `src/graph.rs` | Graph layout and drawing |
-| `src/app.rs`, `src/ui.rs` | State and interface |
+| `src/workspace.rs` | Open notes, tabs, panes and saving |
+| `src/app.rs`, `src/ui/` | Commands and interface |
 
 Flint is an independent project and is not affiliated with Obsidian. It bundles the Inter typeface under the [SIL Open Font License](assets/fonts/Inter-OFL.txt).

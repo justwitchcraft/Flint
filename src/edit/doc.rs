@@ -1,6 +1,6 @@
 //! A note that is being edited, shared by every view that shows it.
 
-use super::blocks::{self, Model};
+use super::blocks::{self, Model, Role};
 use super::ops::{self, Note};
 use crate::buffer::{Buffer, Change, Edit, Kind, Sel};
 
@@ -39,6 +39,18 @@ impl Doc {
 
     pub fn note(&self) -> Note<'_> {
         Note { text: self.buffer.text(), model: &self.model }
+    }
+
+    /// Text of a main heading at the very top, which many notes have as their title.
+    pub fn title(&self) -> Option<String> {
+        let above = |r| matches!(r, Role::Blank | Role::Front | Role::Property);
+        let first = self.model.lines.iter().find(|l| !above(l.role))?;
+        super::heading(self, first).filter(|h| h.level == 1).map(|h| h.text)
+    }
+
+    /// The nearest place at or before `pos` where a cursor can be.
+    pub fn floor(&self, pos: usize) -> usize {
+        self.buffer.floor(pos)
     }
 
     /// Moves a position from an older version of the text to where it is now.

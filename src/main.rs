@@ -4,21 +4,17 @@
 mod app;
 #[cfg(target_os = "linux")]
 mod blur;
-#[allow(dead_code)] // The live editor will use all of it.
 mod buffer;
 mod code;
 mod config;
-#[allow(dead_code)] // The next commits build the editor on top of it.
 mod edit;
-mod editor;
 mod graph;
 mod md;
 mod render;
 mod theme;
 mod ui;
-#[cfg(test)]
-mod ui_tests;
 mod vault;
+mod workspace;
 
 use eframe::egui::ViewportBuilder;
 use std::path::PathBuf;
@@ -29,8 +25,8 @@ fn main() -> eframe::Result {
         println!("Usage: flint [FOLDER]\n\nOpens FOLDER, or the last one used.");
         return Ok(());
     }
-    let path = config::Config::path();
-    let mut config = path.as_deref().map(config::Config::load).unwrap_or_default();
+    let paths = config::Paths::system();
+    let mut config = paths.config.as_deref().map(config::Config::load).unwrap_or_default();
     if let Some(folder) = arg {
         let folder = PathBuf::from(folder);
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
@@ -53,6 +49,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "flint",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(&cc.egui_ctx, config, path)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(&cc.egui_ctx, config, paths)))),
     )
 }

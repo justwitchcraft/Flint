@@ -11,14 +11,36 @@ pub mod shown;
 pub mod table;
 mod view;
 
-#[allow(unused_imports)] // Until the interface uses the editor.
 pub use {
     doc::Doc,
-    input::Go,
-    layout::Env,
+    layout::{Env, mix},
     shown::Look,
-    view::{Output, View},
+    view::{Place, View},
 };
+
+use blocks::Role;
+
+/// A heading and where its line begins.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heading {
+    pub level: u8,
+    /// Text without formatting.
+    pub text: String,
+    pub pos: usize,
+}
+
+fn heading(doc: &Doc, line: &blocks::Line) -> Option<Heading> {
+    let Role::Heading(level) = line.role else { return None };
+    let text = &doc.text()[line.content..line.end];
+    let elems = inline::parse(text, &doc.model().refs);
+    let all = 0..text.len();
+    let shown = shown::show(Default::default(), text, &elems, all, 0, Look::Read, |_| false);
+    Some(Heading { level, text: shown.text.trim().to_owned(), pos: line.start })
+}
+
+pub fn headings(doc: &Doc) -> Vec<Heading> {
+    doc.model().lines.iter().filter_map(|l| heading(doc, l)).collect()
+}
 
 #[cfg(test)]
 mod tests;

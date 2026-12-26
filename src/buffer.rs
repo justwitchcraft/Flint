@@ -222,22 +222,6 @@ impl Buffer {
         self.lines.len()
     }
 
-    /// The line containing `pos`.
-    pub fn line_of(&self, pos: usize) -> usize {
-        self.lines.partition_point(|s| *s <= pos) - 1
-    }
-
-    /// Byte range of a line, without its newline.
-    pub fn line_range(&self, line: usize) -> Range<usize> {
-        let start = self.lines[line];
-        let end = self.lines.get(line + 1).map_or(self.text.len(), |n| n - 1);
-        start..end
-    }
-
-    pub fn line(&self, line: usize) -> &str {
-        &self.text[self.line_range(line)]
-    }
-
     /// Nearest character boundary at or before `pos`.
     pub fn floor(&self, pos: usize) -> usize {
         let pos = pos.min(self.text.len());
@@ -338,14 +322,6 @@ impl Buffer {
         }
         let change = Change::replace(start..old.len() - tail, &new[start..bytes.len() - tail]);
         self.apply(Edit::new(vec![change]), sels, now)
-    }
-
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
     }
 
     /// Takes back the last step. Returns false when there is nothing to undo.
@@ -605,11 +581,8 @@ pub mod tests {
     }
 
     #[test]
-    fn lines_are_found_by_position() {
-        let b = Buffer::new("ab\n\ncd".into());
-        assert_eq!(b.line_count(), 3);
-        assert_eq!([0, 2, 3, 4, 6].map(|p| b.line_of(p)), [0, 0, 1, 2, 2]);
-        assert_eq!((b.line(0), b.line(1), b.line(2)), ("ab", "", "cd"));
+    fn line_starts_are_known() {
+        assert_eq!(Buffer::new("ab\n\ncd".into()).line_starts(), [0, 3, 4]);
     }
 
     #[test]

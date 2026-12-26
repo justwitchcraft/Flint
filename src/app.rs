@@ -1,39 +1,22 @@
-//! Application state: tabs, saving, commands and navigation. Drawing lives in `ui.rs`.
+//! Application state, commands and navigation. Drawing lives in `ui`.
 
-use crate::config::{Config, Mode};
-use crate::editor;
+use crate::buffer::{Edit, Sel};
+use crate::config::{Config, Paths};
+use crate::edit::ops::{self, Mark, Note, Turn};
+use crate::edit::{Look, table};
 use crate::graph::Graph;
-use crate::md;
-use crate::render::{Action, Block, Dest, Images, is_attachment};
+use crate::render::{Action, Dest, Images, is_attachment, same_heading};
 use crate::theme::{self, Palette};
-use crate::vault::{Hit, Vault};
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
-use std::collections::HashSet;
-use std::ops::Range;
+use crate::ui::{Outline, complete::Complete};
+use crate::vault::{Hit, Vault, stem};
+use crate::workspace::{File, Memory, Page, Pane, To};
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const SAVE_DELAY: Duration = Duration::from_millis(700);
 const RESCAN: Duration = Duration::from_secs(2);
-
-/// An open note and its editing buffer.
-pub struct Tab {
-    pub path: PathBuf,
-    pub text: String,
-    /// Text as last read from or written to disk.
-    pub saved: String,
-    pub edited: Option<Instant>,
-    pub id: egui::Id,
-    /// Parsed blocks and the text they came from.
-    pub parsed: (String, Vec<Block>),
-}
-
-impl Tab {
-    pub fn dirty(&self) -> bool {
-        self.text != self.saved
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -60,20 +43,43 @@ pub enum Cmd {
     Search,
     Daily,
     Graph,
-    ToggleMode,
-    Split,
+    Read,
+    Source,
     Save,
     Rename,
     Trash,
+    NewTab,
     CloseTab,
+    ReopenTab,
     NextTab,
+    PreviousTab,
+    PinTab,
+    Split,
+    OtherPane,
     Back,
     Forward,
     Bold,
     Italic,
+    Strike,
     Highlight,
+    Code,
     Link,
+    Text,
+    Heading(u8),
+    Bullets,
+    Numbers,
     Task,
+    Quote,
+    CodeBlock,
+    Table,
+    Divider,
+    MoveUp,
+    MoveDown,
+    Duplicate,
+    DeleteLine,
+    SelectNext,
+    FoldAll,
+    UnfoldAll,
     Template,
     LeftPanel,
     RightPanel,
@@ -82,37 +88,86 @@ pub enum Cmd {
     OpenVault,
 }
 
+impl Cmd {
+    /// Commands that change the text, so they need a note that is being edited.
+    pub fn edits(self) -> bool {
+        use Cmd::*;
+        matches!(
+            self,
+            Bold | Italic | Strike | Highlight | Code | Link | Text | Heading(_) | Bullets
+        ) || matches!(self, Numbers | Task | Quote | CodeBlock | Table | Divider | Template)
+            || matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
+    }
+
+    /// Commands that go on while their key is held down.
+    fn repeats(self) -> bool {
+        use Cmd::*;
+        matches!(self, MoveUp | MoveDown | Duplicate | DeleteLine | SelectNext)
+            || matches!(self, NextTab | PreviousTab | Back | Forward)
+    }
+}
+
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
+const CTRL_ALT: Modifiers = Modifiers { alt: true, ..Modifiers::COMMAND };
 const ALT: Modifiers = Modifiers::ALT;
+const ALT_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::ALT };
 
 type Shortcut = Option<(Modifiers, Key)>;
 
 /// Every command with its label and shortcut. The palette and key handling both use this table.
 pub const COMMANDS: &[(Cmd, &str, Shortcut)] = &[
-    (Cmd::NewNote, "New note", Some((CTRL, Key::N))),
     (Cmd::QuickOpen, "Open note", Some((CTRL, Key::O))),
-    (Cmd::Palette, "Show all commands", Some((CTRL, Key::P))),
+    (Cmd::NewNote, "New note", Some((CTRL, Key::N))),
+    (Cmd::Daily, "Open today's note", Some((CTRL_SHIFT, Key::D))),
     (Cmd::Search, "Search in all notes", Some((CTRL_SHIFT, Key::F))),
-    (Cmd::Daily, "Open today's note", Some((CTRL, Key::D))),
+    (Cmd::Palette, "Show all commands", Some((CTRL, Key::P))),
     (Cmd::Graph, "Open graph", Some((CTRL, Key::G))),
-    (Cmd::ToggleMode, "Switch between reading and editing", Some((CTRL, Key::E))),
-    (Cmd::Split, "Edit and preview side by side", Some((CTRL, Key::Backslash))),
+    (Cmd::Read, "Switch between reading and writing", Some((CTRL, Key::E))),
+    (Cmd::Source, "Show or hide Markdown source", Some((CTRL_SHIFT, Key::E))),
+    (Cmd::Back, "Go back", Some((ALT, Key::ArrowLeft))),
+    (Cmd::Forward, "Go forward", Some((ALT, Key::ArrowRight))),
+    (Cmd::NewTab, "New tab", Some((CTRL, Key::T))),
+    (Cmd::CloseTab, "Close tab", Some((CTRL, Key::W))),
+    (Cmd::ReopenTab, "Reopen closed tab", Some((CTRL_SHIFT, Key::T))),
+    (Cmd::NextTab, "Next tab", Some((CTRL, Key::Tab))),
+    (Cmd::PreviousTab, "Previous tab", Some((CTRL_SHIFT, Key::Tab))),
+    (Cmd::PinTab, "Pin or unpin tab", None),
+    (Cmd::Split, "Open to the side", Some((CTRL, Key::Backslash))),
+    (Cmd::OtherPane, "Go to the next pane", Some((CTRL_SHIFT, Key::Backslash))),
     (Cmd::Save, "Save now", Some((CTRL, Key::S))),
     (Cmd::Rename, "Rename or move note", Some((Modifiers::NONE, Key::F2))),
     (Cmd::Trash, "Move note to trash", None),
-    (Cmd::CloseTab, "Close tab", Some((CTRL, Key::W))),
-    (Cmd::NextTab, "Next tab", Some((Modifiers::CTRL, Key::Tab))),
-    (Cmd::Back, "Go back", Some((ALT, Key::ArrowLeft))),
-    (Cmd::Forward, "Go forward", Some((ALT, Key::ArrowRight))),
     (Cmd::Bold, "Bold", Some((CTRL, Key::B))),
     (Cmd::Italic, "Italic", Some((CTRL, Key::I))),
+    (Cmd::Strike, "Strikethrough", Some((CTRL_SHIFT, Key::X))),
     (Cmd::Highlight, "Highlight", Some((CTRL_SHIFT, Key::H))),
-    (Cmd::Link, "Insert link", Some((CTRL, Key::K))),
-    (Cmd::Task, "Create or toggle task", Some((CTRL, Key::L))),
-    (Cmd::Template, "Insert template", Some((CTRL, Key::T))),
-    (Cmd::LeftPanel, "Toggle left panel", Some((CTRL_SHIFT, Key::L))),
-    (Cmd::RightPanel, "Toggle right panel", Some((CTRL_SHIFT, Key::R))),
+    (Cmd::Code, "Code", Some((CTRL, Key::Backtick))),
+    (Cmd::Link, "Link to a note", Some((CTRL, Key::K))),
+    (Cmd::Text, "Turn into plain text", Some((CTRL_ALT, Key::Num0))),
+    (Cmd::Heading(1), "Heading 1", Some((CTRL, Key::Num1))),
+    (Cmd::Heading(2), "Heading 2", Some((CTRL, Key::Num2))),
+    (Cmd::Heading(3), "Heading 3", Some((CTRL, Key::Num3))),
+    (Cmd::Heading(4), "Heading 4", Some((CTRL, Key::Num4))),
+    (Cmd::Heading(5), "Heading 5", Some((CTRL, Key::Num5))),
+    (Cmd::Heading(6), "Heading 6", Some((CTRL, Key::Num6))),
+    (Cmd::Task, "Create or check task", Some((CTRL, Key::L))),
+    (Cmd::Bullets, "Bulleted list", Some((CTRL_SHIFT, Key::Num8))),
+    (Cmd::Numbers, "Numbered list", Some((CTRL_SHIFT, Key::Num7))),
+    (Cmd::Quote, "Quote", Some((CTRL_SHIFT, Key::Num9))),
+    (Cmd::CodeBlock, "Insert code block", Some((CTRL_SHIFT, Key::C))),
+    (Cmd::Table, "Insert table", None),
+    (Cmd::Divider, "Insert divider", None),
+    (Cmd::Template, "Insert template", Some((ALT, Key::T))),
+    (Cmd::MoveUp, "Move lines up", Some((ALT, Key::ArrowUp))),
+    (Cmd::MoveDown, "Move lines down", Some((ALT, Key::ArrowDown))),
+    (Cmd::Duplicate, "Duplicate lines", Some((ALT_SHIFT, Key::ArrowDown))),
+    (Cmd::DeleteLine, "Delete lines", Some((CTRL_SHIFT, Key::K))),
+    (Cmd::SelectNext, "Select next occurrence", Some((CTRL, Key::D))),
+    (Cmd::FoldAll, "Fold all sections", Some((CTRL_ALT, Key::OpenBracket))),
+    (Cmd::UnfoldAll, "Unfold all sections", Some((CTRL_ALT, Key::CloseBracket))),
+    (Cmd::LeftPanel, "Show or hide left panel", Some((CTRL_SHIFT, Key::L))),
+    (Cmd::RightPanel, "Show or hide right panel", Some((CTRL_SHIFT, Key::R))),
     (Cmd::Theme, "Switch light and dark theme", None),
     (Cmd::Settings, "Settings", Some((CTRL, Key::Comma))),
     (Cmd::OpenVault, "Open another folder", None),
@@ -122,19 +177,18 @@ pub fn shortcut_text(cmd: Cmd) -> String {
     let found = COMMANDS.iter().find(|c| c.0 == cmd).and_then(|c| c.2);
     found.map_or(String::new(), |(m, k)| {
         let mut parts = Vec::new();
-        if m.command || m.ctrl {
-            parts.push("Ctrl");
-        }
-        if m.alt {
-            parts.push("Alt");
-        }
-        if m.shift {
-            parts.push("Shift");
+        for (on, name) in [(m.command || m.ctrl, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift")] {
+            parts.extend(on.then_some(name));
         }
         parts.push(match k {
             Key::ArrowLeft => "Left",
             Key::ArrowRight => "Right",
+            Key::ArrowUp => "Up",
+            Key::ArrowDown => "Down",
             Key::Backslash => "\\",
+            Key::Backtick => "`",
+            Key::OpenBracket => "[",
+            Key::CloseBracket => "]",
             Key::Comma => ",",
             k => k.name(),
         });
@@ -142,16 +196,40 @@ pub fn shortcut_text(cmd: Cmd) -> String {
     })
 }
 
+/// Takes a key press out of the input. Unlike egui, this wants exactly these modifiers.
+/// Returns whether the key was pressed and whether it was only being held down.
+fn take(input: &mut egui::InputState, m: Modifiers, k: Key) -> Option<bool> {
+    let mut found = None;
+    input.events.retain(|e| {
+        let Event::Key { key, pressed: true, modifiers: x, repeat, .. } = e else { return true };
+        let ctrl = |m: &Modifiers| m.command || m.ctrl;
+        let same = *key == k && x.alt == m.alt && x.shift == m.shift && ctrl(x) == ctrl(&m);
+        if same {
+            found = Some(*repeat);
+        }
+        !same
+    });
+    found
+}
+
 pub struct App {
     pub config: Config,
-    config_path: Option<PathBuf>,
+    pub paths: Paths,
     pub palette: Palette,
     pub vault: Option<Vault>,
     /// Increases whenever the index changes, to invalidate derived views.
     pub revision: u64,
-    pub tabs: Vec<Tab>,
-    pub active: usize,
-    pub show_graph: bool,
+    /// Notes in memory, whether or not a tab shows them.
+    pub files: HashMap<PathBuf, File>,
+    /// Never empty.
+    pub panes: Vec<Pane>,
+    /// The pane that commands act on.
+    pub focus: usize,
+    pub memory: Memory,
+    /// Notes that were opened, the latest first.
+    pub recent: Vec<PathBuf>,
+    /// Time of the current frame in seconds.
+    pub now: f64,
     pub graph: Graph,
     pub images: Images,
     pub side: Side,
@@ -160,49 +238,43 @@ pub struct App {
     /// Results and the query and revision they were computed for.
     pub hits: (String, u64, Vec<Hit>),
     pub backlinks: (Option<PathBuf>, u64, Vec<Hit>),
+    pub outline: Outline,
     pub overlay: Option<Overlay>,
     pub query: String,
     pub selected: usize,
     pub focus_overlay: bool,
     pub focus_search: bool,
     pub focus_editor: bool,
-    /// Heading to scroll the reading view to.
-    pub scroll_heading: Option<String>,
-    /// Selection to apply to the editor, in bytes.
-    pub select: Option<Range<usize>>,
-    /// Editor cursor in bytes, as of the last frame.
-    pub cursor: Range<usize>,
-    pub completion: usize,
-    /// Styled editor text, keyed by a hash of everything it depends on.
-    pub styled: (u64, egui::text::LayoutJob),
-    /// Status line, keyed by a hash of the note text.
-    pub status: (u64, String),
+    /// Starts editing the title. All of it is selected if this holds true.
+    pub focus_title: Option<bool>,
+    pub complete: Complete,
     pub toast: Option<(String, Instant)>,
     pub confirm_trash: Option<PathBuf>,
     /// Blur state last requested from the desktop.
     pub blurred: Option<bool>,
     #[cfg(target_os = "linux")]
     pub wayland_blur: Option<crate::blur::Blur>,
-    back: Vec<PathBuf>,
-    forward: Vec<PathBuf>,
     scanned: Instant,
     picker: Option<mpsc::Receiver<Option<PathBuf>>>,
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, config: Config, config_path: Option<PathBuf>) -> Self {
+    pub fn new(ctx: &egui::Context, config: Config, paths: Paths) -> Self {
         let palette = Palette::new(config.dark, config.accent, config.opacity);
         theme::install_fonts(ctx);
         theme::apply(ctx, &palette);
         let mut app = Self {
             config,
-            config_path,
+            paths,
             palette,
             vault: None,
             revision: 0,
-            tabs: Vec::new(),
-            active: 0,
-            show_graph: false,
+            files: HashMap::new(),
+            panes: Vec::new(),
+            focus: 0,
+            memory: Memory::default(),
+            recent: Vec::new(),
+            now: 0.0,
             graph: Graph::default(),
             images: Images::default(),
             side: Side::Files,
@@ -210,34 +282,26 @@ impl App {
             search: String::new(),
             hits: (String::new(), 0, Vec::new()),
             backlinks: (None, 0, Vec::new()),
+            outline: Outline::default(),
             overlay: None,
             query: String::new(),
             selected: 0,
             focus_overlay: false,
             focus_search: false,
             focus_editor: false,
-            scroll_heading: None,
-            select: None,
-            cursor: 0..0,
-            completion: 0,
-            styled: Default::default(),
-            status: Default::default(),
+            focus_title: None,
+            complete: Complete::default(),
             toast: None,
             confirm_trash: None,
             blurred: None,
             #[cfg(target_os = "linux")]
             wayland_blur: None,
-            back: Vec::new(),
-            forward: Vec::new(),
             scanned: Instant::now(),
             picker: None,
         };
+        app.clear_workspace();
         if let Some(root) = app.config.vault.clone() {
-            let open = app.config.open.clone();
             app.open_vault(&root);
-            for p in open {
-                app.open_note(&p, true);
-            }
         }
         app
     }
@@ -247,7 +311,7 @@ impl App {
     }
 
     /// Reports a failed file operation and returns the value of a successful one.
-    fn check<T>(&mut self, what: &str, r: std::io::Result<T>) -> Option<T> {
+    pub fn check<T>(&mut self, what: &str, r: std::io::Result<T>) -> Option<T> {
         r.map_err(|e| self.say(format!("{what}: {e}"))).ok()
     }
 
@@ -257,164 +321,54 @@ impl App {
         }
         let opened = Vault::open(root);
         let Some(v) = self.check("Could not open the folder", opened) else { return };
+        if self.vault.is_some() {
+            self.write_session();
+        }
         self.config.recent.retain(|r| *r != v.root);
         self.config.recent.insert(0, v.root.clone());
         self.config.recent.truncate(8);
         self.config.vault = Some(v.root.clone());
         self.vault = Some(v);
-        self.tabs.clear();
-        self.active = 0;
-        self.back.clear();
-        self.forward.clear();
-        self.expanded.clear();
+        self.clear_workspace();
         self.images.clear();
         self.graph = Graph::default();
-        self.show_graph = false;
         self.revision += 1;
+        if !self.read_session() {
+            for path in std::mem::take(&mut self.config.open) {
+                self.open(Page::Note(path), To::NewTab);
+            }
+        }
         self.save_config();
     }
 
+    /// Where things about the open vault are kept that do not belong into it.
+    pub fn state_dir(&self) -> Option<PathBuf> {
+        let (state, vault) = (self.paths.state.as_ref()?, self.vault.as_ref()?);
+        let bytes = vault.root.as_os_str().as_encoded_bytes();
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let name = vault.root.file_name().unwrap_or_default().to_string_lossy();
+        Some(state.join(format!("{name}-{hash:016x}")))
+    }
+
     pub fn save_config(&mut self) {
-        self.config.open = self.tabs.iter().map(|t| t.path.clone()).collect();
-        if let Some(p) = self.config_path.clone() {
+        if let Some(p) = self.paths.config.clone() {
             let saved = self.config.save(&p);
             self.check("Could not save settings", saved);
         }
     }
 
-    pub fn tab(&self) -> Option<&Tab> {
-        self.tabs.get(self.active).filter(|_| !self.show_graph)
-    }
-
-    /// Path of the current note, also while the graph is shown.
-    pub fn current(&self) -> Option<PathBuf> {
-        self.tabs.get(self.active).map(|t| t.path.clone())
-    }
-
-    pub fn open_note(&mut self, path: &Path, new_tab: bool) {
-        let Some(text) =
-            self.vault.as_ref().and_then(|v| v.notes.get(path)).map(|n| n.text.clone())
-        else {
-            return;
-        };
-        let current = self.current();
-        if current.as_deref() != Some(path) {
-            self.back.extend(current);
-            self.forward.clear();
-        }
-        self.goto(path, text, new_tab);
-    }
-
-    fn goto(&mut self, path: &Path, text: String, new_tab: bool) {
-        self.show_graph = false;
-        self.completion = 0;
-        self.scroll_heading = None;
-        if let Some(i) = self.tabs.iter().position(|t| t.path == path) {
-            self.active = i;
-            return;
-        }
-        let tab = Tab {
-            path: path.to_owned(),
-            saved: text.clone(),
-            text,
-            edited: None,
-            id: egui::Id::unique(("editor", path)),
-            parsed: Default::default(),
-        };
-        // Reuse the current tab only when nothing in it is waiting to be saved.
-        if new_tab || self.tabs.is_empty() || !self.save_tab(self.active) {
-            self.tabs.push(tab);
-            self.active = self.tabs.len() - 1;
-        } else {
-            self.tabs[self.active] = tab;
-        }
-        for dir in path.ancestors().skip(1).filter(|d| !d.as_os_str().is_empty()) {
-            self.expanded.insert(dir.to_owned());
-        }
-    }
-
-    fn travel(&mut self, back: bool) {
-        let from = if back { &mut self.back } else { &mut self.forward };
-        while let Some(path) = from.pop() {
-            let text = self.vault.as_ref().and_then(|v| v.notes.get(&path)).map(|n| n.text.clone());
-            let Some(text) = text else { continue };
-            let here = self.tabs.get(self.active).map(|t| t.path.clone());
-            let to = if back { &mut self.forward } else { &mut self.back };
-            to.extend(here);
-            self.goto(&path, text, false);
-            return;
-        }
-    }
-
-    /// Writes a tab if needed. Returns false if its text could not be saved.
-    pub fn save_tab(&mut self, i: usize) -> bool {
-        let (Some(tab), Some(vault)) = (self.tabs.get_mut(i), self.vault.as_mut()) else {
-            return true;
-        };
-        if !tab.dirty() {
-            tab.edited = None;
-            return true;
-        }
-        let mut note = None;
-        // Another program may have changed the file. Keep its version instead of overwriting it.
-        if let Ok(disk) = std::fs::read_to_string(vault.abs(&tab.path))
-            && disk != tab.saved
-            && disk != tab.text
-        {
-            let dir = tab.path.parent().unwrap_or(Path::new("")).to_owned();
-            let name = format!("{} (other version)", crate::vault::stem(&tab.path));
-            match vault.create(&dir, &name, &disk) {
-                Ok(p) => {
-                    let name = crate::vault::stem(&p);
-                    note = Some(format!("The file changed on disk. That version is in \"{name}\""));
-                }
-                Err(e) => {
-                    self.say(format!("Not saved, the file changed on disk: {e}"));
-                    return false;
-                }
-            }
-        }
-        let result = vault.save(&tab.path, &tab.text);
-        if result.is_ok() {
-            tab.saved = tab.text.clone();
-            tab.edited = None;
-        } else {
-            tab.edited = Some(Instant::now()); // Try again after the usual delay.
-        }
-        self.revision += 1;
-        if let Some(note) = note {
-            self.say(note);
-        }
-        self.check("Could not save", result).is_some()
-    }
-
-    pub fn save_all(&mut self) -> bool {
-        // Try every tab, even after one fails.
-        let failed = (0..self.tabs.len()).filter(|i| !self.save_tab(*i)).count();
-        failed == 0
-    }
-
-    pub fn close_tab(&mut self, i: usize) {
-        if i >= self.tabs.len() || !self.save_tab(i) {
-            return;
-        }
-        self.tabs.remove(i);
-        if self.active > i || self.active >= self.tabs.len() {
-            self.active = self.active.saturating_sub(1);
-        }
-        self.save_config();
+    /// Opens a note by its path.
+    pub fn open_note(&mut self, path: &Path, to: To) -> bool {
+        self.open(Page::Note(path.to_owned()), to)
     }
 
     /// Picks up changes made by other programs and saves edits once typing pauses.
     pub fn tick(&mut self, ctx: &egui::Context) {
-        let due = |t: &Tab| t.edited.is_some_and(|e| e.elapsed() >= SAVE_DELAY);
-        for i in 0..self.tabs.len() {
-            if due(&self.tabs[i]) {
-                self.save_tab(i);
-            }
-        }
-        if self.tabs.iter().any(|t| t.edited.is_some()) {
-            ctx.request_repaint_after(SAVE_DELAY);
+        self.now = ctx.input(|i| i.time);
+        if let Some(wait) = self.save_due() {
+            ctx.request_repaint_after(wait);
         }
         if let Some(rx) = &self.picker {
             match rx.try_recv() {
@@ -435,45 +389,17 @@ impl App {
     pub fn rescan(&mut self) {
         self.scanned = Instant::now();
         let Some(vault) = self.vault.as_mut() else { return };
-        let before = (vault.notes.len(), vault.files.len(), vault.folders.len());
+        let before = vault.names;
         // An unreachable folder, such as an unmounted drive, must not close the open notes.
         let Ok(changed) = vault.refresh() else { return };
-        let after = (vault.notes.len(), vault.files.len(), vault.folders.len());
-        if changed.is_empty() && before == after {
-            return;
+        if !changed.is_empty() || before != vault.names {
+            self.revision += 1;
         }
-        self.revision += 1;
-        self.reload_tabs();
-    }
-
-    /// Brings clean tabs in line with the index. Tabs with unsaved text are left alone.
-    fn reload_tabs(&mut self) {
-        let Some(vault) = &self.vault else { return };
-        let current = self.tabs.get(self.active).map(|t| t.path.clone());
-        self.tabs.retain_mut(|t| {
-            if t.dirty() {
-                return true;
-            }
-            let Some(n) = vault.notes.get(&t.path) else { return false };
-            if n.text != t.text {
-                t.text = n.text.clone();
-                t.saved = n.text.clone();
-            }
-            true
-        });
-        let kept = self.tabs.iter().position(|t| Some(&t.path) == current.as_ref());
-        self.active = kept.unwrap_or(self.active.min(self.tabs.len().saturating_sub(1)));
+        self.reload();
     }
 
     pub fn act(&mut self, action: Action, ctx: &egui::Context) {
         match action {
-            Action::Toggle(at) => {
-                if let Some(t) = self.tabs.get_mut(self.active)
-                    && md::toggle_task(&mut t.text, at)
-                {
-                    self.save_tab(self.active);
-                }
-            }
             Action::Open { dest: Dest::Url(url), .. } => {
                 // Notes can come from anywhere, so only hand web and mail links to the system.
                 if ["http://", "https://", "mailto:"].iter().any(|s| url.starts_with(s)) {
@@ -488,14 +414,15 @@ impl App {
                 self.config.left = true;
             }
             Action::Open { dest: Dest::Note { target, heading }, new_tab } => {
-                self.follow(&target, heading, new_tab);
+                self.follow(&target, heading, if new_tab { To::NewTab } else { To::Here });
             }
         }
     }
 
     /// Opens a linked note, creating it when it does not exist yet.
-    pub fn follow(&mut self, target: &str, heading: Option<String>, new_tab: bool) {
-        let from = self.current().unwrap_or_default();
+    pub fn follow(&mut self, target: &str, heading: Option<String>, to: To) {
+        let from = self.current().or(self.recent.first().map(|p| p.as_path()));
+        let from = from.map(Path::to_owned).unwrap_or_default();
         let Some(vault) = &self.vault else { return };
         let path = match vault.resolve(target, &from) {
             Some(p) => p,
@@ -514,7 +441,7 @@ impl App {
                 p
             }
         };
-        self.open_note(&path, new_tab);
+        self.open_note(&path, to);
         if let Some(h) = heading.filter(|h| !h.is_empty()) {
             self.jump_to_heading(&h);
         }
@@ -522,23 +449,27 @@ impl App {
 
     pub fn jump_to_heading(&mut self, heading: &str) {
         let last = heading.rsplit('#').next().unwrap_or(heading);
-        if self.config.mode != Mode::Read
-            && let Some(t) = self.tabs.get(self.active)
-        {
-            let info = md::analyze(&t.text);
-            let found = info.headings.iter().find(|h| crate::render::same_heading(&h.text, last));
-            self.select = found.map(|h| h.offset..h.offset);
-        }
-        if self.config.mode != Mode::Edit {
-            self.scroll_heading = Some(last.to_owned());
+        let Some((tab, file)) = self.front() else { return };
+        // `^name` points to a block instead of a heading.
+        let at = match last.strip_prefix('^') {
+            Some(name) => file.doc.text().find(&format!(" ^{name}")),
+            None => {
+                let mut found = crate::edit::headings(&file.doc).into_iter();
+                found.find(|h| same_heading(&h.text, last)).map(|h| h.pos)
+            }
+        };
+        if let Some(at) = at {
+            tab.view.select(&file.doc, at..at);
         }
     }
 
-    /// Opens a search result at its line.
-    pub fn open_hit(&mut self, path: &Path, offset: usize) {
-        self.open_note(path, false);
-        if self.config.mode != Mode::Read {
-            self.select = Some(offset..offset);
+    /// Opens a search result and selects it.
+    pub fn open_hit(&mut self, path: &Path, at: std::ops::Range<usize>, to: To) {
+        if !self.open_note(path, to) {
+            return;
+        }
+        if let Some((tab, file)) = self.front() {
+            tab.view.select(&file.doc, at);
         }
     }
 
@@ -550,12 +481,18 @@ impl App {
 
     pub fn new_note(&mut self, dir: &Path) {
         if let Some(p) = self.create(dir, "Untitled", "") {
-            self.open_note(&p, true);
-            if self.config.mode == Mode::Read {
-                self.config.mode = Mode::Edit;
-            }
-            self.focus_editor = true;
+            self.open_note(&p, To::NewTab);
+            self.write();
+            self.focus_title = Some(true);
         }
+    }
+
+    /// Makes sure that the note in front can be edited.
+    pub fn write(&mut self) {
+        if let Some(tab) = self.tab_mut().filter(|t| t.look == Look::Read) {
+            tab.look = Look::Live;
+        }
+        self.focus_editor = true;
     }
 
     fn daily(&mut self) {
@@ -574,7 +511,7 @@ impl App {
             self.create(&dir, &date, &text)
         };
         if let Some(p) = path {
-            self.open_note(&p, true);
+            self.open_note(&p, To::Reuse);
         }
     }
 
@@ -588,17 +525,11 @@ impl App {
     }
 
     pub fn insert_template(&mut self, path: &Path) {
-        let Some(text) = self.vault.as_ref().and_then(|v| v.notes.get(path)).map(|n| &n.text)
-        else {
-            return;
-        };
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        let text = fill_template(text, &crate::vault::stem(&tab.path));
-        let at = if self.config.mode == Mode::Read { tab.text.len() } else { self.cursor.end };
-        let at = floor(&tab.text, at);
-        tab.text.insert_str(at, &text);
-        tab.edited = Some(Instant::now());
-        self.select = Some(at + text.len()..at + text.len());
+        let Some(note) = self.vault.as_ref().and_then(|v| v.notes.get(path)) else { return };
+        let Some(title) = self.current().map(stem) else { return };
+        let text = fill_template(&note.text, &title);
+        self.write();
+        self.edit(|n, s| ops::paste(n, s, &text));
     }
 
     pub fn rename(&mut self, from: &Path, name: &str) {
@@ -611,18 +542,24 @@ impl App {
         let result = vault.rename(from, &to);
         self.revision += 1;
         if let Some(n) = self.check("Could not rename", result) {
-            for t in self.tabs.iter_mut().filter(|t| t.path == from) {
-                t.path = to.clone();
-            }
-            for p in self.back.iter_mut().chain(&mut self.forward).filter(|p| *p == from) {
-                *p = to.clone();
-            }
+            self.moved(from, &to);
             if n > 0 {
                 self.say(format!("Updated links in {n} note{}", if n == 1 { "" } else { "s" }));
             }
         }
-        self.reload_tabs();
-        self.save_config();
+        self.reload();
+        self.remember();
+    }
+
+    /// Renames the note if its title was changed and nobody has noticed yet.
+    pub fn finish_title(&mut self) {
+        let Some(tab) = self.tab_mut() else { return };
+        let (Some(name), Some(path)) = (tab.title.take(), tab.page.note()) else { return };
+        let path = path.to_owned();
+        let name = name.trim().trim_start_matches('.');
+        if !name.is_empty() && name != stem(&path) {
+            self.rename(&path, &path.with_file_name(name).to_string_lossy());
+        }
     }
 
     pub fn trash(&mut self, path: &Path) {
@@ -634,9 +571,8 @@ impl App {
         self.revision += 1;
         if self.check("Could not move to trash", result).is_some() {
             self.say("Moved to .trash in this folder");
+            self.forget(path);
         }
-        self.reload_tabs();
-        self.save_config();
     }
 
     pub fn new_folder(&mut self, path: &Path) {
@@ -683,25 +619,50 @@ impl App {
         });
     }
 
-    /// Edits the buffer of the current tab and moves the selection.
-    fn edit(&mut self, f: impl FnOnce(&mut String, Range<usize>) -> Range<usize>) {
-        if self.config.mode == Mode::Read || self.show_graph {
+    /// Runs an editing command on the note in front.
+    pub fn edit(&mut self, f: impl FnOnce(&Note, &[Sel]) -> Edit) {
+        let now = self.now;
+        let Some((tab, file)) = self.front() else { return };
+        if tab.look == Look::Read {
             return;
         }
-        let Some(t) = self.tabs.get_mut(self.active) else { return };
-        let sel = floor(&t.text, self.cursor.start)..floor(&t.text, self.cursor.end);
-        self.select = Some(f(&mut t.text, sel));
-        t.edited = Some(Instant::now());
+        if tab.view.edit(&mut file.doc, now, f) {
+            file.touch();
+        }
         self.focus_editor = true;
     }
 
+    /// Inserts a block on lines of its own, with the cursor `at` bytes into it.
+    pub fn insert_block(&mut self, block: &str, at: usize) {
+        self.edit(|n, s| ops::insert_block(n, s.last().copied().unwrap_or_default(), block, at));
+    }
+
     pub fn shortcuts(&mut self, ctx: &egui::Context) {
-        // Check longer combinations first, because matching ignores extra Shift.
-        let mut list: Vec<_> = COMMANDS.iter().filter_map(|c| Some((c.0, c.2?))).collect();
-        list.sort_by_key(|(_, (m, _))| !m.shift);
-        for (cmd, (m, k)) in list {
-            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k))) {
-                self.run(cmd, ctx);
+        let view = self.tab().map(|t| t.view.id);
+        // Text fields outside the note keep the keys that would change the note.
+        let elsewhere = ctx.memory(|m| m.focused()).is_some_and(|f| Some(f) != view);
+        for (cmd, _, keys) in COMMANDS {
+            let Some((m, k)) = keys.filter(|_| !(elsewhere && cmd.edits())) else { continue };
+            if let Some(held) = ctx.input_mut(|i| take(i, m, k))
+                && (!held || cmd.repeats())
+            {
+                self.run(*cmd, ctx);
+            }
+        }
+        for (button, back) in [(PointerButton::Extra1, true), (PointerButton::Extra2, false)] {
+            if ctx.input(|i| i.pointer.button_pressed(button)) {
+                self.travel(back);
+            }
+        }
+        for (i, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6]
+            .into_iter()
+            .chain([Key::Num7, Key::Num8, Key::Num9])
+            .enumerate()
+        {
+            let n = self.panes[self.focus].tabs.len();
+            if ctx.input_mut(|x| take(x, ALT, key)).is_some() && i < n {
+                self.panes[self.focus].active = i;
+                self.focus_editor = true;
             }
         }
     }
@@ -710,11 +671,12 @@ impl App {
         if self.vault.is_none() && !matches!(cmd, Cmd::OpenVault | Cmd::Theme) {
             return;
         }
-        let current = self.current();
+        self.finish_title();
+        let current = self.current().map(Path::to_owned);
         match cmd {
             Cmd::NewNote => {
-                let dir = current.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
-                self.new_note(dir);
+                let last = current.or_else(|| self.recent.first().cloned()).unwrap_or_default();
+                self.new_note(last.parent().unwrap_or(Path::new("")));
             }
             Cmd::QuickOpen => self.show(Overlay::Switcher),
             Cmd::Palette => self.show(Overlay::Commands),
@@ -726,15 +688,21 @@ impl App {
                 self.focus_search = true;
             }
             Cmd::Daily => self.daily(),
-            Cmd::Graph => self.show_graph = !self.show_graph,
-            Cmd::ToggleMode => {
-                let read = self.config.mode == Mode::Read;
-                self.config.mode = if read { Mode::Edit } else { Mode::Read };
-                self.focus_editor = read;
+            Cmd::Graph => {
+                // The same key goes back to the note.
+                if self.tab().is_some_and(|t| t.page == Page::Graph) {
+                    self.close_tab(self.focus, self.panes[self.focus].active);
+                } else {
+                    self.open(Page::Graph, To::NewTab);
+                }
             }
-            Cmd::Split => {
-                let split = self.config.mode == Mode::Split;
-                self.config.mode = if split { Mode::Edit } else { Mode::Split };
+            // New tabs look like the one before, so this is also remembered for the first one.
+            Cmd::Read | Cmd::Source => {
+                let Some(tab) = self.tab_mut() else { return };
+                let look = if cmd == Cmd::Read { Look::Read } else { Look::Source };
+                tab.look = if tab.look == look { Look::Live } else { look };
+                self.config.look = tab.look;
+                self.focus_editor = true;
             }
             Cmd::Save => {
                 if self.save_all() {
@@ -747,43 +715,67 @@ impl App {
                 }
             }
             Cmd::Trash => self.confirm_trash = current,
-            Cmd::CloseTab if self.show_graph => self.show_graph = false,
-            Cmd::CloseTab => self.close_tab(self.active),
-            Cmd::NextTab => {
-                self.show_graph = false;
-                self.active = (self.active + 1) % self.tabs.len().max(1);
+            Cmd::NewTab => _ = self.open(Page::Start, To::NewTab),
+            Cmd::CloseTab => self.close_tab(self.focus, self.panes[self.focus].active),
+            Cmd::ReopenTab => self.reopen_tab(),
+            Cmd::NextTab | Cmd::PreviousTab => self.step_tab(cmd == Cmd::PreviousTab),
+            Cmd::PinTab => {
+                if let Some(t) = self.tab_mut() {
+                    t.pinned = !t.pinned;
+                }
+                self.remember();
+            }
+            Cmd::Split => {
+                if let Some(page) = self.tab().map(|t| t.page.clone()) {
+                    self.open(page, To::Side);
+                }
+            }
+            Cmd::OtherPane => {
+                self.focus = (self.focus + 1) % self.panes.len();
+                self.focus_editor = true;
             }
             Cmd::Back => self.travel(true),
             Cmd::Forward => self.travel(false),
-            Cmd::Bold => self.edit(|t, s| editor::wrap(t, s, "**")),
-            Cmd::Italic => self.edit(|t, s| editor::wrap(t, s, "*")),
-            Cmd::Highlight => self.edit(|t, s| editor::wrap(t, s, "==")),
-            Cmd::Link => self.edit(|t, s| {
-                t.insert_str(s.end, "]]");
-                t.insert_str(s.start, "[[");
-                s.start + 2..s.end + 2
+            Cmd::Bold => self.edit(|n, s| ops::toggle(n, s, Mark::Bold)),
+            Cmd::Italic => self.edit(|n, s| ops::toggle(n, s, Mark::Italic)),
+            Cmd::Strike => self.edit(|n, s| ops::toggle(n, s, Mark::Strike)),
+            Cmd::Highlight => self.edit(|n, s| ops::toggle(n, s, Mark::Highlight)),
+            Cmd::Code => self.edit(|n, s| ops::toggle(n, s, Mark::Code)),
+            Cmd::Link => self.edit(ops::link),
+            Cmd::Text => self.edit(|n, s| ops::turn(n, s, Turn::Text)),
+            Cmd::Heading(k) => self.edit(|n, s| ops::turn(n, s, Turn::Heading(k))),
+            Cmd::Bullets => self.edit(|n, s| ops::turn(n, s, Turn::Bullet)),
+            Cmd::Numbers => self.edit(|n, s| ops::turn(n, s, Turn::Number)),
+            Cmd::Quote => self.edit(|n, s| ops::turn(n, s, Turn::Quote)),
+            Cmd::Task => self.edit(ops::toggle_task),
+            Cmd::CodeBlock => self.edit(ops::code_block),
+            Cmd::Table => {
+                let (text, at) = table::blank(3, 2);
+                self.insert_block(&text, at);
+            }
+            Cmd::Divider => self.insert_block("---\n", 4),
+            Cmd::MoveUp | Cmd::MoveDown => self.edit(|n, s| {
+                let sel = s.last().copied().unwrap_or_default();
+                ops::move_lines(n, sel, cmd == Cmd::MoveDown).unwrap_or(Edit::new(Vec::new()))
             }),
-            Cmd::Task => self.edit(|t, s| {
-                let at = editor::toggle_line_task(t, s.end);
-                at..at
-            }),
+            Cmd::Duplicate => self.edit(ops::duplicate),
+            Cmd::DeleteLine => self.edit(ops::delete_lines),
+            Cmd::SelectNext => {
+                if let Some((tab, file)) = self.front() {
+                    tab.view.select_next(&file.doc);
+                }
+            }
+            Cmd::FoldAll | Cmd::UnfoldAll => {
+                if let Some((tab, file)) = self.front() {
+                    tab.view.fold_all(&file.doc, cmd == Cmd::FoldAll);
+                }
+            }
             Cmd::LeftPanel => self.config.left = !self.config.left,
             Cmd::RightPanel => self.config.right = !self.config.right,
             Cmd::Theme => self.set_theme(ctx, !self.config.dark),
             Cmd::OpenVault => self.pick_folder(ctx),
         }
     }
-}
-
-pub fn hash(x: impl std::hash::Hash) -> u64 {
-    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-    BuildHasherDefault::<DefaultHasher>::default().hash_one(x)
-}
-
-/// Largest character boundary at or below `at`.
-pub fn floor(s: &str, at: usize) -> usize {
-    let at = at.min(s.len());
-    (0..=at).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0)
 }
 
 /// Local date and time as `YYYY-MM-DD` and `HH:MM`.

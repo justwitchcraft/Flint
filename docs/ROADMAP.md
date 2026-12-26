@@ -8,16 +8,16 @@ Items are checked off in the commit that finishes them.
 ## 1. Editor
 
 - [x] Text buffer with undo by word and several cursors
-- [ ] Live editor: formatting is shown while you type, and Markdown symbols appear only next to the cursor
-- [ ] Text never jumps sideways: heading marks hang in the margin, list marks are drawn as bullets
-- [ ] Reading is the same view with editing locked, so switching keeps your place
-- [ ] Tables edited in place, one cell at a time
-- [ ] Images, embeds, callouts and properties drawn inside the editor
-- [ ] Lists that number, indent and continue themselves
-- [ ] Move, duplicate and delete lines; select the next occurrence
-- [ ] Completion for links, headings and tags; a menu of blocks after `/`
+- [x] Live editor: formatting is shown while you type, and Markdown symbols appear only next to the cursor
+- [x] Text never jumps sideways: heading marks hang in the margin, list marks are drawn as bullets
+- [x] Reading is the same view with editing locked, so switching keeps your place
+- [x] Tables edited in place, one cell at a time
+- [x] Images, embeds, callouts and properties drawn inside the editor
+- [x] Lists that number, indent and continue themselves
+- [x] Move, duplicate and delete lines; select the next occurrence
+- [x] Completion for links, headings and tags; a menu of blocks after `/`
 - [ ] Formatting bar for selected text
-- [ ] Folding of headings and lists
+- [x] Folding of headings and lists
 
 ## 2. Finding things
 
@@ -30,10 +30,10 @@ Items are checked off in the commit that finishes them.
 
 ## 3. Workspace
 
-- [ ] Notes side by side
-- [ ] Reorder, reopen and pin tabs
-- [ ] Every session reopens where you left it: tabs, scroll position and cursor
-- [ ] Rename by editing the title
+- [x] Notes side by side
+- [x] Reorder, reopen and pin tabs
+- [x] Every session reopens where you left it: tabs, scroll position and cursor
+- [x] Rename by editing the title
 - [ ] Undo for moving, renaming and deleting files
 - [ ] Files changed by other programs appear at once
 

@@ -52,6 +52,8 @@ pub struct Task {
 pub struct Analysis {
     pub links: Vec<Link>,
     pub tags: Vec<String>,
+    /// Other names of the note.
+    pub aliases: Vec<String>,
     pub headings: Vec<Heading>,
     pub tasks: Vec<Task>,
 }
@@ -295,6 +297,8 @@ pub fn analyze(src: &str) -> Analysis {
         if key == "tags" || key == "tag" {
             let tags = values.iter().map(|v| v.trim_start_matches('#').to_owned());
             a.tags.extend(tags);
+        } else if key == "aliases" || key == "alias" {
+            a.aliases.extend(values);
         }
     }
     let mut open: Option<(char, usize)> = None;
@@ -335,18 +339,6 @@ pub fn analyze(src: &str) -> Analysis {
     a
 }
 
-/// Flips the task whose mark sits at `mark`. Returns false if there is no task there.
-pub fn toggle_task(src: &mut String, mark: usize) -> bool {
-    let Some(c) = src.get(mark..).and_then(|s| s.chars().next()) else {
-        return false;
-    };
-    if !src[..mark].ends_with('[') || !src[mark + c.len_utf8()..].starts_with(']') {
-        return false;
-    }
-    src.replace_range(mark..mark + c.len_utf8(), if c == ' ' { "x" } else { " " });
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,13 +363,11 @@ mod tests {
     }
 
     #[test]
-    fn toggles_tasks_in_place() {
-        let mut s = "- [ ] a\n  1. [x] b\n- [] no\n- [link](x.md)".to_owned();
-        let t = analyze(&s).tasks;
+    fn finds_tasks() {
+        let s = "- [ ] a\n  1. [x] b\n- [] no\n- [link](x.md)";
+        let t = analyze(s).tasks;
         assert_eq!(t.iter().map(|t| t.done).collect::<Vec<_>>(), [false, true]);
-        assert!(toggle_task(&mut s, t[0].mark) && toggle_task(&mut s, t[1].mark));
-        assert!(s.starts_with("- [x] a\n  1. [ ] b"));
-        assert!(!toggle_task(&mut s, 0));
+        assert_eq!(t.iter().map(|t| t.mark).collect::<Vec<_>>(), [3, 14]);
     }
 
     #[test]

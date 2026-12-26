@@ -1,6 +1,6 @@
 //! Editing commands as pure functions: they look at the note and return the changes to make.
 
-use super::blocks::{BlockKind, Line, Marker, Model, Role, list_marker};
+use super::blocks::{Line, Marker, Model, Role, list_marker};
 use super::inline::{self, Elem, Kind as Inline};
 use crate::buffer::{self, Change, Edit, Kind, Sel};
 use crate::md;
@@ -646,6 +646,7 @@ fn set_number(n: &Note, line: usize, number: u32, out: &mut Vec<Change>) {
 }
 
 /// Inline formatting that can be switched on and off.
+#[allow(dead_code)] // The menus of the editor will offer the rest.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
     Bold,
@@ -688,6 +689,7 @@ impl Mark {
 }
 
 /// True when every selection already has this formatting.
+#[allow(dead_code)] // For the formatting bar.
 pub fn has(n: &Note, sels: &[Sel], mark: Mark) -> bool {
     sels.iter().all(|s| {
         n.elements(s.start())
@@ -1029,6 +1031,39 @@ pub fn insert_block(n: &Note, sel: Sel, block: &str, at: usize) -> Edit {
     plan.edit(Kind::Other)
 }
 
+/// Puts the selected text, or the cursor, between the brackets of a link.
+pub fn link(n: &Note, sels: &[Sel]) -> Edit {
+    let mut plan = Plan::default();
+    for s in sels {
+        if s.is_empty() {
+            plan.put(s.range(), "[[]]", 2);
+            continue;
+        }
+        if !n.src(s.range()).contains('\n') {
+            plan.replace(s.start()..s.start(), "[[");
+            plan.replace(s.end()..s.end(), "]]");
+        }
+        plan.goals.push(Goal::Around(*s));
+    }
+    plan.edit(Kind::Other)
+}
+
+/// Puts the selected lines into a code block, or starts an empty one.
+pub fn code_block(n: &Note, sels: &[Sel]) -> Edit {
+    let sel = sels.last().copied().unwrap_or_default();
+    if sel.is_empty() {
+        return insert_block(n, sel, "```\n\n```", 4);
+    }
+    let lines = n.lines(sel);
+    let (first, last) = (&n.model.lines[lines.start], &n.model.lines[lines.end - 1]);
+    let lead = n.src(first.start..first.lead);
+    let mut plan = Plan::default();
+    plan.replace(first.lead..first.lead, format!("```\n{lead}"));
+    plan.replace(last.end..last.end, format!("\n{lead}```"));
+    plan.goals.push(Goal::Around(Sel::new(first.lead, last.end)));
+    plan.edit(Kind::Other)
+}
+
 /// Adds the next place where the selected text, or the word at the cursor, occurs.
 pub fn select_next(text: &str, sels: &[Sel]) -> Option<Vec<Sel>> {
     let last = *sels.last()?;
@@ -1047,14 +1082,6 @@ pub fn select_next(text: &str, sels: &[Sel]) -> Option<Vec<Sel>> {
     let mut out = sels.to_vec();
     out.push(Sel::new(at, at + want.len()));
     Some(out)
-}
-
-/// The language of the code block a line is in.
-pub fn language<'a>(model: &'a Model, line: &Line) -> &'a str {
-    match &model.blocks[line.block].kind {
-        BlockKind::Code { lang } => lang,
-        _ => "",
-    }
 }
 
 #[cfg(test)]
