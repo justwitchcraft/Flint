@@ -14,6 +14,29 @@ A PDF beside a note. What the note quotes is marked on the page:
 
 ![Reading a PDF](docs/images/paper.png)
 
+## Why Flint instead of Obsidian?
+
+Both work on the same plain folder of Markdown files. Open your vault in Flint, keep Obsidian installed, and go back whenever you like: nothing has to be imported or exported.
+
+| | Flint | Obsidian |
+|:--|--:|--:|
+| Start, until your notes are there | 0.15 s | 1.0 s |
+| Memory | 51 MiB, 1 process | 268 MiB, 7 processes |
+| Size on disk | 56 MiB | 363 MiB |
+
+<sub>Measured in December 2026 with the same example notes, fresh settings and no plugins: Obsidian 1.16.2 with Electron 43 as packaged by Arch Linux, on a computer with 4 cores. Start is the median of three. Memory is that of all processes together, without the memory of the graphics card.</sub>
+
+- **It is there at once.** Flint is one native program without a web browser inside.
+- **Planning without plugins.** One page has the tasks of all notes, with due dates and tasks that come back, and a calendar leads to daily notes.
+- **PDF files beside your notes.** One shortcut quotes selected text with a link to its page, and what you quoted is marked in the file.
+- **Replace in all notes,** with a preview of every change and a way back.
+- **A translucent window on Linux,** with adjustable opacity and blur. In Obsidian this exists only on macOS.
+- **Quick capture.** `flint add` in a terminal, or a small window for a key of your desktop, writes a thought into today's note.
+- **A long memory.** Older versions of every note stay, with the changes marked, and deleting, moving and renaming can be undone.
+- **Private by design.** Opening a note never loads anything from the internet, not even the pictures it links to.
+
+Stay with Obsidian if you need a phone app, community plugins, Canvas or Bases, or a program that many people have used for years: Flint is very young. [The full comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md) goes through it feature by feature.
+
 ## Features
 
 - **Live editor:** text is formatted while you type, and Markdown symbols appear only next to the cursor
