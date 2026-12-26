@@ -1,7 +1,7 @@
 //! Reading view: parses Markdown into blocks and draws them with egui.
 
 use crate::editor::heading_scale;
-use crate::md;
+use crate::md::{self, dest};
 use crate::theme::{self, Palette};
 use crate::vault::{Vault, is_note};
 use eframe::egui::{
@@ -16,12 +16,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Dest {
-    Note { target: String, heading: Option<String> },
-    Url(String),
-    Tag(String),
-}
+pub use crate::md::Dest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -166,18 +161,6 @@ fn is_inline(tag: &Tag) -> bool {
             | Tag::Link { .. }
             | Tag::Image { .. }
     )
-}
-
-fn dest(url: &str, wiki: bool) -> Dest {
-    let external = url.contains("://") || url.starts_with("mailto:");
-    if external && !wiki {
-        return Dest::Url(url.to_owned());
-    }
-    let url = if wiki { url.trim_end_matches('\\').to_owned() } else { md::percent_decode(url) };
-    match url.split_once('#') {
-        Some((t, h)) => Dest::Note { target: t.trim().into(), heading: Some(h.trim().into()) },
-        None => Dest::Note { target: url.trim().into(), heading: None },
-    }
 }
 
 impl<'a> Builder<'a> {
