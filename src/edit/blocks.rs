@@ -779,7 +779,9 @@ impl Scan<'_> {
             let level = if all(b'=') { 1 } else { 2 };
             let first = self.model.blocks[block].lines.start;
             let plain = self.model.lines[first].role == Role::Text;
-            if plain && (all(b'=') || all(b'-')) {
+            // Whoever types a dash and a space begins a list.
+            let list = line == "-" && body.len() > 1;
+            if plain && !list && (all(b'=') || all(b'-')) {
                 for l in self.model.blocks[block].lines.clone() {
                     self.model.lines[l].role = Role::Heading(level);
                 }
@@ -1085,6 +1087,9 @@ mod tests {
         assert_eq!(outline(text), want);
         assert_eq!(model(text).refs["a"], "https://x.y");
         assert_eq!(outline("- a\n---"), ["Item:1:a", "Rule:0:---"]);
+        // A list that begins under a line does not make a heading of it for a moment.
+        assert_eq!(outline("a\n- "), ["Text:0:a", "Item:1:"]);
+        assert_eq!(outline("a\n-"), ["H2:0:a", "Underline:0:-"]);
     }
 
     #[test]

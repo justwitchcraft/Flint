@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Two changes that follow each other within a moment, such as adding two tasks, are both noticed at once.
+- Starting a list right under a line of text no longer turns that line into a heading for a moment.
 
 ## 0.1.0 (2026-12-26)
 
