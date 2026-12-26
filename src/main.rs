@@ -40,6 +40,8 @@ fn main() -> eframe::Result {
         .with_icon(icon)
         .with_title("Flint")
         .with_app_id("flint")
+        .with_decorations(false)
+        .with_transparent(true)
         .with_inner_size([1200.0, 780.0])
         .with_min_inner_size([560.0, 380.0]);
     let options = eframe::NativeOptions { viewport, ..Default::default() };

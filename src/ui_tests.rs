@@ -129,6 +129,41 @@ fn clean_tabs_follow_the_disk() {
     assert_eq!(h.state().tabs[0].text, "newer text");
 }
 
+#[test]
+fn appearance_settings_apply_and_survive_a_restart() {
+    let (d, mut h) = harness("look", &[("A.md", "[[A]]")], Mode::Read);
+    let ctx = h.ctx.clone();
+    let before = h.state().palette.accent;
+    h.state_mut().run(Cmd::Settings, &ctx);
+    h.run_steps(3);
+    h.get_by_label("Moss").click();
+    h.run_steps(3);
+    assert_ne!(h.state().palette.accent, before);
+    h.state_mut().config.opacity = 0.5;
+    h.state_mut().restyle(&ctx);
+    assert!(h.state().palette.base_fill().a() < 140);
+    let path = d.0.join("config.json");
+    h.state().config.save(&path).unwrap();
+    let loaded = Config::load(&path);
+    assert_eq!((loaded.accent, loaded.opacity), (h.state().config.accent, 0.5));
+    // Settings written before these options existed still load.
+    fs::write(&path, r#"{"dark": false}"#).unwrap();
+    assert_eq!(Config::load(&path).opacity, 1.0);
+}
+
+#[test]
+fn close_button_asks_the_window_to_close() {
+    let (_d, mut h) = harness("close", &[("A.md", "x")], Mode::Read);
+    h.get_by_label("Close").click();
+    let mut closed = false;
+    for _ in 0..4 {
+        h.step();
+        let mut views = h.output().viewport_output.values();
+        closed |= views.any(|v| v.commands.contains(&eframe::egui::ViewportCommand::Close));
+    }
+    assert!(closed);
+}
+
 /// Run with `cargo test --release large -- --ignored --nocapture` to measure frame times.
 #[test]
 #[ignore = "timing depends on the machine"]

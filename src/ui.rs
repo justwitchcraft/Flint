@@ -9,7 +9,7 @@ use crate::{editor, md, vault};
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, CornerRadius, CursorIcon, FontId, Frame, Key, Label,
     Layout, Margin, Modifiers, Panel, Rect, Response, RichText, ScrollArea, Sense, Stroke,
-    TextEdit, Ui, UiBuilder, vec2,
+    TextEdit, Ui, UiBuilder, ViewportCommand, vec2,
 };
 use egui_phosphor::regular as icon;
 use std::path::{Path, PathBuf};
@@ -66,13 +66,26 @@ impl App {
         if self.overlay.is_none() && self.confirm_trash.is_none() {
             self.shortcuts(&ctx);
         }
+        let margin = Margin::symmetric(10, 6);
+        Panel::top("title")
+            .frame(Frame::new().fill(self.palette.base_fill()).inner_margin(margin))
+            .exact_size(40.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .show(ui, |ui| self.title_bar(ui));
+        resize_edges(&ctx);
         if self.vault.is_none() {
             self.welcome(ui);
             self.toast(&ctx);
             return;
         }
         if self.config.left {
-            let frame = Frame::new().fill(self.palette.base).inner_margin(Margin::same(10));
+            let frame = Frame::new().fill(self.palette.base_fill()).inner_margin(Margin {
+                left: 10,
+                right: 10,
+                top: 0,
+                bottom: 10,
+            });
             Panel::left("left")
                 .frame(frame)
                 .default_size(250.0)
@@ -81,7 +94,12 @@ impl App {
                 .show(ui, |ui| self.left(ui));
         }
         if self.config.right && !self.show_graph && !self.tabs.is_empty() {
-            let frame = Frame::new().fill(self.palette.base).inner_margin(Margin::same(12));
+            let frame = Frame::new().fill(self.palette.base_fill()).inner_margin(Margin {
+                left: 12,
+                right: 12,
+                top: 0,
+                bottom: 12,
+            });
             Panel::right("right")
                 .frame(frame)
                 .default_size(230.0)
@@ -91,8 +109,8 @@ impl App {
         }
         let right = self.config.right && !self.show_graph && !self.tabs.is_empty();
         let gap = |open: bool| if open { 0 } else { 8 };
-        let margin = Margin { left: gap(self.config.left), right: gap(right), top: 8, bottom: 8 };
-        let frame = Frame::new().fill(self.palette.base).inner_margin(margin);
+        let margin = Margin { left: gap(self.config.left), right: gap(right), top: 0, bottom: 8 };
+        let frame = Frame::new().fill(self.palette.base_fill()).inner_margin(margin);
         CentralPanel::default().frame(frame).show(ui, |ui| self.center(ui));
         self.overlays(&ctx);
         self.toast(&ctx);
@@ -466,8 +484,6 @@ impl App {
 
     fn center(&mut self, ui: &mut Ui) {
         let p = self.palette;
-        self.tab_strip(ui);
-        ui.add_space(4.0);
         let frame = Frame::new()
             .fill(p.page_fill())
             .corner_radius(12)
@@ -484,15 +500,31 @@ impl App {
         });
     }
 
-    fn tab_strip(&mut self, ui: &mut Ui) {
+    /// Tabs, view buttons and window buttons in one bar. Its empty parts move the window.
+    fn title_bar(&mut self, ui: &mut Ui) {
         let p = self.palette;
+        let ctx = ui.ctx().clone();
+        let bar = ui.max_rect().expand2(vec2(10.0, 6.0));
+        let drag = ui.interact(bar, ui.scope_id().with("drag"), Sense::click_and_drag());
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        if drag.double_clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        } else if drag.drag_started_by(egui::PointerButton::Primary) {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
+            if self.vault.is_none() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.window_buttons(ui, maximized);
+                });
+                return;
+            }
             if self.icon_button(ui, icon::SIDEBAR_SIMPLE, "Left panel", false).clicked() {
                 self.config.left = !self.config.left;
             }
             let (mut open, mut close) = (None, None);
-            let space = (ui.available_width() - 150.0).max(80.0);
+            let space = (ui.available_width() - 300.0).max(80.0);
             ScrollArea::horizontal().max_width(space).auto_shrink([true, true]).show(ui, |ui| {
                 for (i, t) in self.tabs.iter().enumerate() {
                     let on = i == self.active && !self.show_graph;
@@ -514,7 +546,7 @@ impl App {
                     let over = ui.rect_contains_pointer(rect);
                     let on_x = ui.rect_contains_pointer(x);
                     if on || over {
-                        let fill = if on { p.page } else { p.hover };
+                        let fill = if on { p.inset } else { p.hover };
                         ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
                     }
                     let at =
@@ -543,6 +575,8 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
+                self.window_buttons(ui, maximized);
+                ui.add_space(12.0);
                 if self
                     .icon_button(ui, icon::LIST_DASHES, "Right panel", self.config.right)
                     .clicked()
@@ -564,6 +598,25 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Adds close, maximize and minimize, from right to left.
+    fn window_buttons(&self, ui: &mut Ui, maximized: bool) {
+        let ctx = ui.ctx().clone();
+        if self.icon_button(ui, icon::X, "Close", false).clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+        let (glyph, tip) =
+            if maximized { (icon::CORNERS_IN, "Restore") } else { (icon::CORNERS_OUT, "Maximize") };
+        if self.icon_button(ui, glyph, tip, false).clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        }
+        // niri has no minimized windows, so the button would do nothing there.
+        if std::env::var_os("NIRI_SOCKET").is_none()
+            && self.icon_button(ui, icon::MINUS, "Minimize", false).clicked()
+        {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        }
     }
 
     fn empty(&mut self, ui: &mut Ui) {
@@ -1216,6 +1269,43 @@ impl App {
                 frame.show(ui, |ui| ui.label(RichText::new(text).color(p.text)));
             });
         ctx.request_repaint_after(Duration::from_millis(500));
+    }
+}
+
+/// Lets the window be resized by its edges, which the desktop no longer draws.
+fn resize_edges(ctx: &egui::Context) {
+    use egui::ResizeDirection as D;
+    let (pos, pressed, fixed) = ctx.input(|i| {
+        let v = i.viewport();
+        let fixed = v.maximized == Some(true) || v.fullscreen == Some(true);
+        (i.pointer.latest_pos(), i.pointer.primary_pressed(), fixed)
+    });
+    let Some(pos) = pos.filter(|_| !fixed) else { return };
+    let r = ctx.content_rect();
+    let near = |a: f32, b: f32, size: f32| (a - b).abs() < size;
+    let edge = near(pos.x, r.left(), 5.0)
+        || near(pos.x, r.right(), 5.0)
+        || near(pos.y, r.top(), 5.0)
+        || near(pos.y, r.bottom(), 5.0);
+    if !edge {
+        return;
+    }
+    // Corners reach further along the edge, so they are easier to hit.
+    let (w, e) = (near(pos.x, r.left(), 14.0), near(pos.x, r.right(), 14.0));
+    let (n, s) = (near(pos.y, r.top(), 14.0), near(pos.y, r.bottom(), 14.0));
+    let (direction, cursor) = match (n, s, w, e) {
+        (true, _, true, _) => (D::NorthWest, CursorIcon::ResizeNorthWest),
+        (true, _, _, true) => (D::NorthEast, CursorIcon::ResizeNorthEast),
+        (_, true, true, _) => (D::SouthWest, CursorIcon::ResizeSouthWest),
+        (_, true, _, true) => (D::SouthEast, CursorIcon::ResizeSouthEast),
+        (true, ..) => (D::North, CursorIcon::ResizeNorth),
+        (_, true, ..) => (D::South, CursorIcon::ResizeSouth),
+        (_, _, true, _) => (D::West, CursorIcon::ResizeWest),
+        _ => (D::East, CursorIcon::ResizeEast),
+    };
+    ctx.set_cursor_icon(cursor);
+    if pressed {
+        ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
     }
 }
 
