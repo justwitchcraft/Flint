@@ -1,6 +1,6 @@
 # Flint
 
-A minimalist Markdown notes app for the desktop, written in Rust. It opens a plain folder of `.md` files, including an existing Obsidian vault, and needs no account or import.
+A minimalist Markdown notes app for the desktop, written in Rust. It opens a plain folder of `.md` files, including an existing Obsidian vault, and needs no account or import. There is also [a page about it](https://justwitchcraft.github.io/Flint/).
 
 ![Writing a note](docs/images/write.png)
 
@@ -169,6 +169,8 @@ FLINT_SHOTS=/tmp cargo test every_view   # writes screenshots
 FLINT_SHOTS=docs/images cargo test readme -- --ignored   # those above
 cargo clippy --all-targets -- -D warnings
 ```
+
+The website is `docs/index.html`, one file without scripts or styles from other places. GitHub Pages serves the folder `docs/` as it is on `main`.
 
 | File | Role |
 |:--|:--|

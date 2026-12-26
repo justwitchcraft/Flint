@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flint: Markdown notes, without the weight</title>
+<meta name="description" content="A minimalist notes app for Linux, written in Rust. It opens a plain folder of Markdown files, such as your Obsidian vault, and keeps it the same on your computers through a server of your own.">
+<meta name="theme-color" content="#1a181d" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eae9ec" media="(prefers-color-scheme: light)">
+<meta property="og:title" content="Flint: Markdown notes, without the weight">
+<meta property="og:description" content="A minimalist notes app for Linux that opens a plain folder of Markdown files, such as your Obsidian vault.">
+<meta property="og:image" content="https://justwitchcraft.github.io/Flint/images/write.png">
+<meta property="og:url" content="https://justwitchcraft.github.io/Flint/">
+<link rel="icon" href="flint.png">
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: Inter; src: url(fonts/inter.woff2) format("woff2"); font-weight: 400 700; font-display: swap }
+@font-face { font-family: Hack; src: url(fonts/hack.woff2) format("woff2"); font-display: swap }
+
+/* The colors of Flint itself. */
+:root {
+  color-scheme: dark;
+  --base: #1a181d; --page: #222025; --inset: #2c2a30; --line: #3a383d;
+  --text: #e2e0e5; --muted: #a5a3a8; --faint: #6d6b70;
+  --accent: #b088f9; --soft: #443958; --on: #1a181d; --tip: #2d312d; --green: #8fbf7f;
+  --shadow: 0 24px 60px rgb(0 0 0 / .45);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --base: #eae9ec; --page: #faf9fc; --inset: #eeedf0; --line: #d7d6d9;
+    --text: #28272a; --muted: #646366; --faint: #9c9b9e;
+    --accent: #7b5fae; --soft: #e3ddee; --on: #ffffff; --tip: #e8eee7; --green: #4d8340;
+    --shadow: 0 24px 60px rgb(60 50 80 / .18);
+  }
+}
+
+* { box-sizing: border-box; min-width: 0 }
+html { scroll-behavior: smooth; scroll-padding-top: 24px }
+body {
+  margin: 0; padding: 0 14px 14px; background: var(--base); color: var(--text);
+  font: 17px/1.6 Inter, system-ui, sans-serif; font-optical-sizing: auto; overflow-wrap: break-word;
+}
+a { color: var(--accent); text-decoration: none }
+a:hover { text-decoration: underline; text-underline-offset: 3px }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px }
+picture, img { display: block; width: 100%; height: auto }
+code, pre { font-family: Hack, ui-monospace, monospace; font-size: .85em }
+:not(pre) > code { padding: .12em .4em; border-radius: 6px; background: var(--inset) }
+
+/* The title bar, with the parts of this page as tabs. */
+header { display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 8px; font-size: 15px }
+header a { padding: 7px 14px; border-radius: 10px; color: var(--muted) }
+header a:hover { background: var(--inset); text-decoration: none }
+header .open { display: flex; align-items: center; gap: 9px; margin-right: 6px; background: var(--page); color: var(--text); font-weight: 600 }
+header .open img { width: 20px }
+header .far { margin-left: auto }
+
+main { border: 1px solid var(--line); border-radius: 18px; background: var(--page); padding: clamp(36px, 5.4vw, 72px) 0 0 }
+main > * { width: min(720px, 100% - 48px); margin-inline: auto }
+main > .wide { width: min(1080px, 100% - 48px) }
+
+h1, h2 { position: relative; line-height: 1.12; letter-spacing: -.018em; font-weight: 700; text-wrap: balance }
+h1 { margin: 0 auto 20px; font-size: clamp(34px, 5.4vw, 54px) }
+h2 { margin-block: clamp(72px, 10vw, 120px) 16px; font-size: clamp(26px, 3.4vw, 34px) }
+/* As in the app, the marks of Markdown only show where the pointer is. */
+h1::before, h2::before {
+  position: absolute; right: 100%; padding-right: .4em; color: var(--faint); font-weight: 400;
+  opacity: 0; transition: opacity .15s;
+}
+h1::before { content: "#" } h2::before { content: "##" }
+h1:hover::before, h2:hover::before { opacity: 1 }
+p { margin: 0 auto 16px }
+.lead { color: var(--muted); font-size: clamp(18px, 2vw, 21px); line-height: 1.5; text-wrap: pretty }
+
+.facts { display: grid; grid-template-columns: 118px 1fr; gap: 4px 16px; margin-block: 28px 32px; padding-bottom: 22px; border-bottom: 1px solid var(--line); font-size: 16px }
+.facts dt { color: var(--muted) } .facts dd { margin: 0 }
+.go { display: flex; flex-wrap: wrap; gap: 10px }
+.go a, button { padding: 11px 20px; border: 0; border-radius: 10px; background: var(--inset); color: var(--text); font: 600 16px/1.4 Inter, system-ui, sans-serif; cursor: pointer }
+.go a:first-child { background: var(--accent); color: var(--on) }
+.go a:hover, button:hover { text-decoration: none; filter: brightness(1.08) }
+
+.shot { margin-block: clamp(40px, 5vw, 64px) 0 }
+.shot img, .views img { border: 1px solid var(--line); border-radius: 14px }
+.shot img { box-shadow: var(--shadow) }
+
+.bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px 48px; margin-block: 40px 14px }
+.bars h3 { margin: 0 0 10px; font-size: 16px; font-weight: 600 }
+.bars p { display: grid; grid-template-columns: 1fr auto; margin: 0 0 12px; font-size: 15px; color: var(--muted) }
+.bars b { font-weight: 600; font-variant-numeric: tabular-nums }
+.bars p:first-of-type b { color: var(--text) }
+.bars i { grid-column: 1 / -1; height: 8px; margin-top: 5px; border-radius: 4px; width: var(--w); background: var(--faint) }
+.bars p:first-of-type i { background: var(--accent) }
+.note { color: var(--muted); font-size: 14px; line-height: 1.5 }
+
+/* Tasks that can be ticked, like those in a note. */
+.tasks { list-style: none; margin-block: 44px 0; padding: 0 }
+.tasks label { display: grid; grid-template-columns: 22px 1fr; gap: 14px; padding: 9px 0; cursor: pointer }
+.tasks input { appearance: none; width: 20px; height: 20px; margin: 4px 0 0; border: 2px solid var(--faint); border-radius: 6px; cursor: pointer }
+.tasks input:hover { border-color: var(--accent) }
+.tasks input:checked { border-color: var(--accent); background: var(--accent) }
+.tasks input:checked::before { content: ""; display: block; width: 5px; height: 9px; margin: 1px 0 0 5px; border: solid var(--on); border-width: 0 2.2px 2.2px 0; transform: rotate(45deg) }
+.tasks b { font-weight: 600 }
+.tasks span { color: var(--muted) } .tasks b { color: var(--text) }
+
+.views { display: grid; grid-template-columns: 1fr 1fr; gap: 36px 28px; margin-block: 64px 0 }
+.views figure { margin: 0 }
+.views figcaption { margin-top: 12px; color: var(--muted); font-size: 15px }
+.views b { color: var(--text); font-weight: 600 }
+
+.map { display: block; max-width: 560px; margin-block: 36px; font: 500 15px Inter, system-ui, sans-serif }
+.map rect { fill: var(--soft); stroke: var(--accent); stroke-width: 1.5 }
+.map .server { stroke-width: 2.5 }
+.map path { fill: none; stroke: var(--muted); stroke-width: 1.6 }
+.map text { fill: var(--text); text-anchor: middle } .map .small { fill: var(--muted); font-size: 13px; font-weight: 400 }
+.map marker path { fill: var(--muted); stroke: none }
+
+.code { position: relative; margin-block: 20px; border-radius: 12px; background: var(--inset) }
+pre { margin: 0; padding: 18px 20px; overflow-x: auto; line-height: 1.75 }
+pre span { color: var(--muted) }
+.code button { position: absolute; top: 9px; right: 9px; padding: 6px 12px; border-radius: 8px; background: var(--page); color: var(--muted); font-size: 14px }
+.plain { margin-block: 0 16px; padding: 0 0 0 22px } .plain li { padding: 3px 0 } .plain li::marker { color: var(--faint) }
+
+.tip { margin-block: 40px 0; padding: 18px 22px; border-radius: 12px; background: var(--tip) }
+.tip b { display: block; margin-bottom: 4px; color: var(--green); font-weight: 600 }
+
+.status { display: flex; justify-content: flex-end; gap: 18px; width: auto; margin: clamp(56px, 8vw, 96px) 24px 0; padding: 12px 0; color: var(--faint); font-size: 14px; font-variant-numeric: tabular-nums }
+.status span { color: var(--muted) }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 32px; padding: 20px 12px 10px; color: var(--muted); font-size: 14px }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 20px }
+
+@media (max-width: 720px) {
+  body { padding: 0 6px 6px; font-size: 16px }
+  header .part { display: none }
+  main > *, main > .wide { width: calc(100% - 36px) }
+  .bars, .views { grid-template-columns: 1fr }
+  .facts { grid-template-columns: 92px 1fr }
+  .shot img { aspect-ratio: 1; object-fit: cover; object-position: 44% 0 }
+  .code button { position: static; margin: 10px 0 0 12px } .code pre { padding-top: 10px }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } * { transition: none !important } }
+</style>
+</head>
+<body id="top">
+
+<header>
+  <a class="open" href="#top"><img src="flint.png" alt="" width="256" height="256">Flint</a>
+  <a class="part" href="#why">Why</a>
+  <a class="part" href="#sync">Sync</a>
+  <a class="part" href="#install">Install</a>
+  <a class="far" href="https://github.com/justwitchcraft/Flint">GitHub</a>
+</header>
+
+<main>
+  <h1>Markdown notes, without the weight</h1>
+  <p class="lead">Flint is a minimalist notes app for Linux. It opens a plain folder of Markdown files, such as your Obsidian vault, in a fraction of a second.</p>
+  <dl class="facts">
+    <dt>files</dt><dd>stay where they are, as plain Markdown</dd>
+    <dt>account</dt><dd>none</dd>
+    <dt>written in</dt><dd>Rust, without a web browser inside</dd>
+  </dl>
+  <div class="go"><a href="#install">Install</a><a href="https://github.com/justwitchcraft/Flint">See the code</a></div>
+
+  <picture class="wide shot">
+    <source srcset="images/light.png" media="(prefers-color-scheme: light)">
+    <img src="images/write.png" width="1776" height="1146" alt="The window of Flint: a tree of notes on the left, a note with tasks and links in the middle, and an outline, links to the note and a small map on the right.">
+  </picture>
+
+  <h2 id="why">Why Flint instead of Obsidian?</h2>
+  <p>Both work on the same folder. Open your vault in Flint, keep Obsidian installed, and go back whenever you like: nothing has to be imported or exported.</p>
+
+  <div class="wide bars">
+    <div><h3>Start, until your notes are there</h3>
+      <p>Flint <b>0.15 s</b><i style="--w: 15%"></i></p>
+      <p>Obsidian <b>1.0 s</b><i style="--w: 100%"></i></p></div>
+    <div><h3>Memory</h3>
+      <p>Flint <b>51 MiB</b><i style="--w: 19%"></i></p>
+      <p>Obsidian <b>268 MiB</b><i style="--w: 100%"></i></p></div>
+    <div><h3>Size on disk</h3>
+      <p>Flint <b>54 MiB</b><i style="--w: 15%"></i></p>
+      <p>Obsidian <b>363 MiB</b><i style="--w: 100%"></i></p></div>
+  </div>
+  <p class="wide note">Measured in December 2026 with the same example notes, fresh settings and no plugins: Obsidian 1.16.2 with Electron 43 as packaged by Arch Linux, on a computer with 4 cores. Start is the median of three. Memory is that of all processes together, without the memory of the graphics card.</p>
+
+  <ul class="tasks">
+    <li><label><input type="checkbox"><span><b>Planning without plugins.</b> One page has the tasks of all notes, with due dates and tasks that come back, and a calendar leads to daily notes.</span></label></li>
+    <li><label><input type="checkbox"><span><b>Your own server for notes.</b> The same notes on all your computers, encrypted on the way, without a subscription.</span></label></li>
+    <li><label><input type="checkbox"><span><b>PDF files beside your notes.</b> One shortcut quotes selected text with a link to its page.</span></label></li>
+    <li><label><input type="checkbox"><span><b>Replace in all notes,</b> with a preview of every change and a way back.</span></label></li>
+    <li><label><input type="checkbox"><span><b>A translucent window on Linux,</b> with adjustable opacity and blur. In Obsidian this exists only on macOS.</span></label></li>
+    <li><label><input type="checkbox"><span><b>Quick capture.</b> <code>flint add</code> in a terminal, or a small window for a key of your desktop, writes a thought into today’s note.</span></label></li>
+    <li><label><input type="checkbox"><span><b>A long memory.</b> Older versions of every note stay, and deleting, moving and renaming can be undone.</span></label></li>
+    <li><label><input type="checkbox"><span><b>Private by design.</b> Opening a note never loads anything from the internet, not even the pictures it links to.</span></label></li>
+  </ul>
+
+  <div class="wide views">
+    <figure><a href="images/tasks.png"><img src="images/tasks.png" width="1776" height="1146" loading="lazy" alt="A page with the tasks of all notes, sorted by date."></a><figcaption><b>Tasks</b> of all notes on one page</figcaption></figure>
+    <figure><a href="images/paper.png"><img src="images/paper.png" width="1776" height="1146" loading="lazy" alt="A PDF file beside a note. The passage that the note quotes is marked."></a><figcaption><b>PDF files</b> with your quotes marked in them</figcaption></figure>
+    <figure><a href="images/panes.png"><img src="images/panes.png" width="1776" height="1146" loading="lazy" alt="Two notes side by side."></a><figcaption><b>Side by side,</b> in up to four panes</figcaption></figure>
+    <figure><a href="images/graph.png"><img src="images/graph.png" width="1776" height="1146" loading="lazy" alt="The graph: notes as dots in the colors of their folders, with links between them."></a><figcaption><b>The graph,</b> with names you can read</figcaption></figure>
+  </div>
+
+  <h2 id="sync">Your own server for notes</h2>
+  <p>One of your computers is the server, and the others keep their folder the same as the one there. There is no account and nobody in between.</p>
+  <svg class="map" viewBox="0 0 560 120" role="img" aria-label="A laptop and a desktop computer that both exchange notes with your server.">
+    <defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z"/></marker></defs>
+    <rect x="2" y="34" width="130" height="52" rx="10"/><text x="67" y="65">Laptop</text>
+    <rect class="server" x="205" y="24" width="150" height="72" rx="10"/><text x="280" y="56">Your server</text><text class="small" x="280" y="77">a plain folder</text>
+    <rect x="428" y="34" width="130" height="52" rx="10"/><text x="493" y="65">Desktop</text>
+    <path d="M136 60H201" marker-start="url(#tip)" marker-end="url(#tip)"/><path d="M359 60H424" marker-start="url(#tip)" marker-end="url(#tip)"/>
+  </svg>
+  <p>Turn it on in the settings, or use an old computer without a screen:</p>
+  <div class="code"><pre>flint serve ~/notes                  <span># there, shows an address and a key</span>
+flint connect 192.168.1.20 ~/notes   <span># on your other computers</span></pre></div>
+  <ul class="plain">
+    <li>What two devices write into the same note is joined.</li>
+    <li>Everything is encrypted on the way, and nobody gets in without the key.</li>
+    <li>What is replaced or deleted is kept, on every device.</li>
+  </ul>
+  <p><a href="https://github.com/justwitchcraft/Flint/blob/main/docs/Sync.md">How to set it up, and how it is protected</a></p>
+
+  <h2 id="install">Install</h2>
+  <p>You need Rust and a C linker. This puts Flint into <code>~/.local/bin</code> and into your app launcher:</p>
+  <div class="code"><button type="button" hidden>Copy</button><pre>git clone https://github.com/justwitchcraft/Flint
+cd Flint
+./install.sh</pre></div>
+  <p>Then open a folder of notes, or your vault:</p>
+  <div class="code"><pre>flint ~/notes</pre></div>
+  <div class="tip"><b>Stay with Obsidian if</b>you need a phone app, community plugins, Canvas or Bases, or a program that many people have used for years. Flint is very young. <a href="https://github.com/justwitchcraft/Flint/blob/main/docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md">Compare them feature by feature</a></div>
+
+  <div class="status" aria-live="polite"><span id="ticked"></span><span id="words"></span></div>
+</main>
+
+<footer>
+  <span>Flint is an independent project and is not affiliated with Obsidian. This page has no trackers.</span>
+  <nav><a href="https://github.com/justwitchcraft/Flint">Source</a><a href="https://github.com/justwitchcraft/Flint/blob/main/CHANGELOG.md">Changes</a><a href="https://github.com/justwitchcraft/Flint/issues">Report a problem</a></nav>
+</footer>
+
+<script>
+{
+  // The status bar of a note: its tasks and words.
+  const boxes = [...document.querySelectorAll(".tasks input")];
+  const count = () => document.getElementById("ticked").textContent =
+    `${boxes.filter(b => b.checked).length} of ${boxes.length} reasons ticked`;
+  boxes.forEach(b => b.addEventListener("change", count));
+  count();
+  const words = document.querySelector("main").innerText.split(/\s+/).filter(w => /\w/.test(w));
+  document.getElementById("words").textContent = `${words.length} words`;
+
+  for (const button of document.querySelectorAll(".code button")) {
+    if (!navigator.clipboard) break;
+    button.hidden = false;
+    button.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(button.nextElementSibling.textContent);
+      button.textContent = "Copied";
+      setTimeout(() => button.textContent = "Copy", 1600);
+    });
+  }
+}
+</script>
+</body>
+</html>

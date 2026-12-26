@@ -107,7 +107,7 @@
 - Code blocks are colored by language, for about 60 language names.
 - Custom title bar that holds the tabs, view buttons and window buttons.
 - Accent colors with violet as the default, a custom color, window opacity and background blur.
-- README with screenshots and a reference on how Obsidian works.
+- README with screenshots and a reference on how Obsidian works, and [a website](https://justwitchcraft.github.io/Flint/).
 - App icon, launcher entry and `install.sh`.
 - Desktop interface with tabs, a file tree, search, tags, outline, backlinks, themes and settings.
 - Reading, editing and side-by-side views with clickable tasks, callouts, tables, embeds and footnotes.
