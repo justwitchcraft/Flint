@@ -1,6 +1,7 @@
 //! Markdown analysis that does not depend on the UI: front matter, links, tags, headings, tasks.
 
 use chrono::NaiveDate;
+use std::collections::HashSet;
 use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +63,7 @@ pub struct Task {
 #[derive(Debug, Clone, Default)]
 pub struct Analysis {
     pub links: Vec<Link>,
+    /// In the order they appear in, properties first.
     pub tags: Vec<String>,
     /// Other names of the note.
     pub aliases: Vec<String>,
@@ -371,8 +373,8 @@ pub fn analyze(src: &str) -> Analysis {
         }
         a.tags.extend(tag_ranges(line).into_iter().map(|r| line[r.start + 1..r.end].to_owned()));
     }
-    a.tags.sort_by_key(|t| t.to_lowercase());
-    a.tags.dedup_by(|x, y| x.eq_ignore_ascii_case(y));
+    let mut seen = HashSet::new();
+    a.tags.retain(|t| seen.insert(t.to_lowercase()));
     a
 }
 
@@ -395,7 +397,7 @@ mod tests {
         let a = analyze(
             "---\ntags: [one, two]\n---\n# Title\n#three #123 a#b `#no`\n```\n#no\n```\n#za\u{17c}\u{f3}\u{142}\u{107}/x",
         );
-        assert_eq!(a.tags, ["one", "three", "two", "za\u{17c}\u{f3}\u{142}\u{107}/x"]);
+        assert_eq!(a.tags, ["one", "two", "three", "za\u{17c}\u{f3}\u{142}\u{107}/x"]);
         assert_eq!(a.headings.len(), 1);
     }
 

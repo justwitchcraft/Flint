@@ -550,6 +550,7 @@ impl App {
         // What other notes say about this one stays the same unless it gets other names.
         if names.is_some() && names == aliases(vault) {
             self.links.keep(path, self.revision);
+            self.web.keep(vault, path, self.revision);
         }
         let mut before = None;
         if result.is_ok() {

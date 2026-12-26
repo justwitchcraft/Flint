@@ -195,6 +195,7 @@ impl Graph {
         };
 
         let painter = ui.painter_at(rect);
+        let ground = if small { p.base } else { p.page };
         let color = |n: &Node| match (&n.kind, n.group) {
             (Kind::Note(_), Some(g)) => p.group(g),
             (Kind::Note(_), None) => p.muted,
@@ -234,7 +235,7 @@ impl Graph {
             }
             // Lines end before they reach a node.
             if r > 2.5 {
-                painter.circle_filled(at, r + 1.5, p.page);
+                painter.circle_filled(at, r + 1.5, ground);
             }
             match n.kind {
                 Kind::Missing(_) => {
@@ -275,7 +276,7 @@ impl Graph {
             let strong = is_open(n) || hovered == Some(i);
             let ink = if strong { p.text } else { p.muted };
             let alpha = *name * if strong { 1.0 } else { seen(i) };
-            let behind = faded(p.page, 0.6 * alpha);
+            let behind = faded(ground, 0.6 * alpha);
             write(&painter, at, n, (small, strong), faded(ink, alpha), behind);
         }
         self.names = names;

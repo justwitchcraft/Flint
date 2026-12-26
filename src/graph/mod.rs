@@ -3,8 +3,9 @@
 mod draw;
 mod forces;
 
+use crate::md::Link;
 use crate::search::{Query, everywhere};
-use crate::vault::{self, Vault};
+use crate::vault::{self, Note, Vault};
 use eframe::egui::{Context, Vec2};
 use forces::{Forces, Mover, Pull, arrange};
 use serde::{Deserialize, Serialize};
@@ -45,26 +46,31 @@ pub struct Web {
     tags: Vec<Option<u32>>,
 }
 
+/// Where a link leads.
+enum To {
+    Note(usize),
+    Missing(String),
+}
+
+/// What the links in a note lead to. Pictures and other files are not part of the graph.
+fn targets(vault: &Vault, note: &Note, find: impl Fn(&Path) -> Option<usize>) -> Vec<To> {
+    let lead = |l: &Link| match vault.resolve(&l.target, &note.path) {
+        Some(p) => find(&p).map(To::Note),
+        None if vault.resolve_file(&l.target, &note.path).is_some() => None,
+        None => Some(To::Missing(l.target.clone())),
+    };
+    note.info.links.iter().filter_map(lead).collect()
+}
+
 impl Web {
     pub fn read(&mut self, vault: &Vault, revision: u64) {
         if self.revision == Some(revision) {
             return;
         }
-        enum To {
-            Note(usize),
-            Missing(String),
-        }
         let index: HashMap<&Path, usize> =
             vault.notes.keys().map(PathBuf::as_path).zip(0..).collect();
         let found = everywhere(vault, |n| {
-            let mut to = Vec::new();
-            for l in &n.info.links {
-                match vault.resolve(&l.target, &n.path) {
-                    Some(p) => to.extend(index.get(p.as_path()).map(|i| To::Note(*i))),
-                    None if vault.resolve_file(&l.target, &n.path).is_some() => {}
-                    None => to.push(To::Missing(l.target.clone())),
-                }
-            }
+            let to = targets(vault, n, |p| index.get(p).copied());
             let tags: Vec<String> = n.info.tags.iter().map(|t| t.to_lowercase()).collect();
             Some((to, tags))
         });
@@ -105,6 +111,40 @@ impl Web {
         self.links.sort_unstable();
         self.links.dedup();
         self.revision = Some(revision);
+    }
+
+    /// Goes on with the next revision if all that changed is the text of one note, and that still
+    /// leads to the same things. Otherwise everything is read again when it is needed.
+    pub fn keep(&mut self, vault: &Vault, path: &Path, revision: u64) {
+        let Some((a, note)) = self.find(path).zip(vault.notes.get(path)) else { return };
+        let named = |all: &[Kind], from: usize, name: &str| {
+            let same = |k: &Kind| match k {
+                Kind::Missing(n) | Kind::Tag(n) => n.to_lowercase() == name.to_lowercase(),
+                Kind::Note(_) => false,
+            };
+            all.iter().position(same).map(|i| i + from)
+        };
+        let to = targets(vault, note, |p| self.find(p)).into_iter().map(|t| match t {
+            To::Note(b) => Some(b),
+            To::Missing(n) => named(&self.things[self.notes..self.named], self.notes, &n),
+        });
+        let tags: Vec<_> = note
+            .info
+            .tags
+            .iter()
+            .map(|t| named(&self.things[self.named..], self.named, t))
+            .collect();
+        let first = tags.first().map(|t| t.map(|t| t as u32));
+        let Some(mut now) = to.chain(tags).collect::<Option<Vec<usize>>>() else { return };
+        now.retain(|b| *b != a);
+        now.sort_unstable();
+        now.dedup();
+        let own = self.links.iter().skip(self.links.partition_point(|l| (l.0 as usize) < a));
+        let own = own.take_while(|l| l.0 as usize == a).map(|l| l.1 as usize);
+        let same = own.eq(now) && self.tags[a] == first.flatten();
+        if self.revision == Some(revision) && same {
+            self.revision = Some(revision + 1);
+        }
     }
 
     fn find(&self, path: &Path) -> Option<usize> {
@@ -172,9 +212,10 @@ struct Node {
     group: Option<usize>,
 }
 
-/// Notes that have the same color.
+/// Notes that have the same color. A color means the same no matter what is shown.
 pub struct Group {
     pub name: String,
+    /// How many of them are shown.
     pub count: usize,
 }
 
@@ -204,6 +245,9 @@ pub struct Graph {
     /// Nodes in the order of their importance, which decides whose name is shown.
     order: Vec<u32>,
     pub groups: Vec<Group>,
+    /// The group of every note of the vault, and what these were found for.
+    group_of: Vec<Option<usize>>,
+    colored: Option<(Option<u64>, Colors)>,
     /// Where the nodes are drawn, and where they are on their way to.
     pos: Vec<Vec2>,
     goal: Vec<Vec2>,
@@ -296,7 +340,7 @@ impl Graph {
         links.iter_mut().for_each(|(a, b)| (*a, *b) = (place[*a as usize], place[*b as usize]));
         let options_changed = self.built.as_ref().is_none_or(|b| b.options != key.options);
         self.built = Some(key);
-        self.color(web, &all);
+        self.color(web);
         let same = self.nodes.len() == all.len()
             && self.links == links
             && self.nodes.iter().zip(&all).all(|(n, i)| n.kind == web.things[*i]);
@@ -305,8 +349,14 @@ impl Graph {
         } else if let Some(mover) = &self.mover {
             mover.set(self.options.pull());
         }
-        let groups = self.group_of(web, &all);
-        self.nodes.iter_mut().zip(groups).for_each(|(n, g)| n.group = g);
+        self.shown_group = None;
+        self.groups.iter_mut().for_each(|g| g.count = 0);
+        for (n, i) in self.nodes.iter_mut().zip(&all) {
+            n.group = self.group_of.get(*i).copied().flatten();
+            if let Some(g) = n.group {
+                self.groups[g].count += 1;
+            }
+        }
     }
 
     /// Shows other things than before.
@@ -360,56 +410,46 @@ impl Graph {
         self.mover = Some(Mover::new(forces, move || ctx.request_repaint()));
     }
 
-    /// The name of the group that each note is in.
-    fn names_of_groups(&self, web: &Web, all: &[usize]) -> Vec<Option<String>> {
-        let folder = |i: &usize| match &web.things[*i] {
+    /// Finds the largest groups among all notes of the vault.
+    fn color(&mut self, web: &Web) {
+        let key = Some((web.revision, self.options.colors));
+        if self.colored == key {
+            return;
+        }
+        self.colored = key;
+        let folder = |i: usize| match &web.things[i] {
             Kind::Note(p) => p.parent(),
             _ => None,
         };
         // What all notes have in common tells nothing.
-        let shared = match self.options.colors {
-            Colors::Folders => {
-                let mut folders = all.iter().filter_map(folder);
-                let first = folders.next().unwrap_or(Path::new(""));
-                folders.fold(first.components().count(), |n, f| {
-                    let same = first.components().zip(f.components()).take(n);
-                    same.take_while(|(a, b)| a == b).count()
-                })
-            }
-            _ => 0,
-        };
-        let name = |i: &usize| match self.options.colors {
+        let mut folders = (0..web.notes).filter_map(folder);
+        let first = folders.next().unwrap_or(Path::new(""));
+        let shared = folders.fold(first.components().count(), |n, f| {
+            let same = first.components().zip(f.components()).take(n);
+            same.take_while(|(a, b)| a == b).count()
+        });
+        let name = |i: usize| match self.options.colors {
             Colors::Folders => {
                 let part = folder(i)?.components().nth(shared)?;
                 Some(part.as_os_str().to_string_lossy().into_owned())
             }
-            Colors::Tags => match &web.things[(*web.tags.get(*i)?)? as usize] {
+            Colors::Tags => match &web.things[web.tags[i]? as usize] {
                 Kind::Tag(t) => t.split('/').next().map(|t| format!("#{t}")),
                 _ => None,
             },
             Colors::None => None,
         };
-        all.iter().map(name).collect()
-    }
-
-    /// Finds the largest groups.
-    fn color(&mut self, web: &Web, all: &[usize]) {
-        let mut count: BTreeMap<String, usize> = BTreeMap::new();
-        for name in self.names_of_groups(web, all).into_iter().flatten() {
+        let names: Vec<Option<String>> = (0..web.notes).map(name).collect();
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        for name in names.iter().flatten() {
             *count.entry(name).or_default() += 1;
         }
-        let mut groups: Vec<_> =
-            count.into_iter().map(|(name, count)| Group { name, count }).collect();
-        groups.sort_by_key(|g| Reverse(g.count));
-        groups.truncate(GROUPS);
-        self.groups = groups;
-        self.shown_group = None;
-    }
-
-    fn group_of(&self, web: &Web, all: &[usize]) -> Vec<Option<usize>> {
-        let names = self.names_of_groups(web, all);
-        let find = |n: Option<String>| self.groups.iter().position(|g| Some(&g.name) == n.as_ref());
-        names.into_iter().map(find).collect()
+        let mut largest: Vec<_> = count.into_iter().collect();
+        largest.sort_by_key(|g| Reverse(g.1));
+        largest.truncate(GROUPS);
+        let find = |n: &Option<String>| largest.iter().position(|g| Some(g.0) == n.as_deref());
+        self.group_of = names.iter().map(find).collect();
+        self.groups = largest.iter().map(|g| Group { name: g.0.to_owned(), count: 0 }).collect();
     }
 
     /// How many notes and links there are.
@@ -419,8 +459,8 @@ impl Graph {
         format!("{}   {}", some(notes, "note"), some(self.links.len(), "link"))
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+    pub fn len(&self) -> usize {
+        self.nodes.len()
     }
 
     /// Shows everything again.
@@ -438,6 +478,11 @@ impl Graph {
     #[cfg(test)]
     pub fn is_still(&self) -> bool {
         self.is_ready() && !self.gliding && self.mover.as_ref().is_none_or(Mover::is_still)
+    }
+
+    #[cfg(test)]
+    pub fn labels(&self) -> Vec<&str> {
+        self.nodes.iter().map(|n| n.label.as_str()).collect()
     }
 
     /// Where something is in the window.
@@ -498,9 +543,9 @@ mod tests {
         check(filter("path:Garden"), "", "Alone Plan Seeds", 1);
         check(filter("tag:start"), "", "Home Seeds", 1);
         check(filter("nowhere"), "", "", 0);
-        assert!(g.error.is_none() && g.is_empty());
+        assert!(g.error.is_none() && g.len() == 0);
         shown(&mut g, &v, filter("/(/"), "");
-        assert!(g.error.is_some() && !g.is_empty(), "a mistake hides nothing");
+        assert!(g.error.is_some() && g.len() > 0, "a mistake hides nothing");
     }
 
     #[test]
@@ -523,6 +568,30 @@ mod tests {
         shown(&mut g, &v, Options::default(), "");
         let names: Vec<_> = g.groups.iter().map(|g| (g.name.as_str(), g.count)).collect();
         assert_eq!(names, [("A", 2), ("B", 1)]);
+    }
+
+    #[test]
+    fn other_words_are_no_reason_to_read_everything_again() {
+        let (_dir, mut v) = vault("graph-keep", &files());
+        let mut web = Web::default();
+        web.read(&v, 1);
+        let mut kept = |text: &str| {
+            let path = Path::new("Garden/Seeds.md");
+            v.save(path, text).unwrap();
+            web.keep(&v, path, 1);
+            let same = web.revision == Some(2);
+            let links = web.links.clone();
+            web.revision = None;
+            web.read(&v, 1);
+            assert!(!same || web.links == links, "{text}");
+            same
+        };
+        assert!(kept("New words. [[later]] [[HOME]] #plants/peas #start"));
+        assert!(!kept("[[Home]] #plants/peas #start"), "one link less");
+        assert!(kept("[[Home]] [[Home]] #Plants/peas #start [[p.png]]"));
+        assert!(!kept("[[Home]] #start #plants/peas"), "another color");
+        assert!(!kept("[[Home]] #start #plants/peas [[Nobody]]"), "another name");
+        assert!(kept("#start [[Home]] [[nobody]] #plants/peas"));
     }
 
     #[test]

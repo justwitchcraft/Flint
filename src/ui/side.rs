@@ -171,6 +171,12 @@ impl App {
                 if app.panel_button(ui, "Hide right panel", true).clicked() {
                     app.config.right = false;
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let on = app.config.map;
+                    if app.icon_button(ui, icon::GRAPH, "Map of links", on).clicked() {
+                        app.config.map = !on;
+                    }
+                });
             });
         });
         ui.add_space(BAR - 4.0);
@@ -182,6 +188,9 @@ impl App {
             // An empty panel would become narrower and move the page.
             return ui.take_available_width();
         };
+        if self.config.map {
+            self.map(ui, &path);
+        }
         self.outline(ui, &path);
         self.links(ui, &path);
     }

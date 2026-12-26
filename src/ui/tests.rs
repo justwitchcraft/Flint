@@ -1615,6 +1615,60 @@ fn the_graph_leads_to_notes() {
 }
 
 #[test]
+fn a_map_shows_what_is_around_the_open_note() {
+    let (_d, mut h) = harness(
+        "map",
+        &[
+            ("Home.md", "[[Seeds]] [[Plan]]"),
+            ("Garden/Seeds.md", "[[Home]] #idea"),
+            ("Garden/Plan.md", "[[Seeds]]"),
+            ("Desk.md", "[[Plan]]"),
+            ("Alone.md", "nothing"),
+        ],
+        Look::Live,
+    );
+    let rest = |h: &mut Ui| {
+        let start = std::time::Instant::now();
+        h.run_steps(1);
+        while !h.state().map.is_still() {
+            assert!(start.elapsed().as_secs() < 20, "still moving");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            h.run_steps(1);
+        }
+        h.run_steps(60);
+    };
+    let names = |h: &Ui| {
+        let mut all = h.state().map.labels();
+        all.sort_unstable();
+        all.join(" ")
+    };
+    rest(&mut h);
+    assert_eq!(names(&h), "Home Plan Seeds");
+    shot(&mut h, "map");
+    // It is a way to other notes, and follows them.
+    let at = h.state().map.spot("Plan");
+    assert!(at.x > 950.0 && at.y > 550.0, "at the foot of the right panel, not {at:?}");
+    click(&mut h, at, PointerButton::Primary, 1);
+    assert_eq!(current(&h), "Garden/Plan.md");
+    rest(&mut h);
+    assert_eq!(names(&h), "Desk Home Plan Seeds");
+    // A larger one is only a click away.
+    let at = h.state().map.spot("Desk");
+    h.event(Event::PointerMoved(at));
+    h.run_steps(2);
+    h.get_by_label("Open in the graph").click();
+    h.run_steps(2);
+    assert!(h.state().on_page(&Page::Graph));
+    assert_eq!(h.state().graph.summary(), "4 notes   4 links");
+    h.state_mut().open_note(Path::new("Alone.md"), To::Reuse);
+    h.run_steps(3);
+    assert!(h.query_by_label("Open in the graph").is_none(), "nothing to see");
+    h.get_by_label("Map of links").click();
+    h.run_steps(2);
+    assert!(!h.state().config.map);
+}
+
+#[test]
 fn cells_from_a_spreadsheet_become_a_table() {
     let (_d, mut h) = harness("cells", &[("A.md", "")], Look::Live);
     let paste = |h: &mut Ui, s: &str| {

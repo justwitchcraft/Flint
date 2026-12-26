@@ -86,6 +86,8 @@ pub struct App {
     /// Time of the current frame in seconds.
     pub now: f64,
     pub graph: Graph,
+    /// What is around the note that is open.
+    pub map: Graph,
     /// What all notes lead to.
     pub web: Web,
     pub images: Images,
@@ -214,6 +216,7 @@ impl App {
             recent: Vec::new(),
             now: 0.0,
             graph: Graph::default(),
+            map: Graph::default(),
             web: Web::default(),
             images: Images::default(),
             side: Side::Files,
@@ -297,7 +300,7 @@ impl App {
         self.vault = Some(v);
         self.clear_workspace();
         self.images.clear();
-        self.graph = Graph::default();
+        (self.graph, self.map) = Default::default();
         self.tasks = Tasks::default();
         self.revision += 1;
         if !self.read_session() {
@@ -1247,6 +1250,10 @@ impl App {
             }),
             Cmd::LeftPanel => self.config.left = !self.config.left,
             Cmd::RightPanel => self.config.right = !self.config.right,
+            Cmd::Map => {
+                self.config.map = !(self.config.map && self.config.right);
+                self.config.right |= self.config.map;
+            }
             Cmd::Theme => {
                 (self.config.follow, self.config.dark) = (false, !self.config.dark);
                 self.restyle(ctx);

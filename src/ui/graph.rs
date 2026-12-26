@@ -9,13 +9,16 @@ use crate::graph::{Colors, Kind, Options};
 use crate::render::{Action, Dest};
 use crate::theme::Palette;
 use crate::ui::bookmarks::Bookmark;
-use crate::workspace::To;
+use crate::workspace::{Page, To};
 use eframe::egui::{
-    self, Align, Align2, CornerRadius, FontId, Frame, Key, Layout, Margin, Modifiers, Popup,
-    PopupCloseBehavior, Rect, RectAlign, Sense, Slider, TextEdit, Ui, UiBuilder, vec2,
+    self, Align, Align2, CornerRadius, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Popup,
+    PopupCloseBehavior, Rect, RectAlign, Sense, Slider, TextEdit, Ui, UiBuilder, Vec2, vec2,
 };
 use egui_phosphor::regular as icon;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Height of the map in the right panel.
+const MAP: f32 = 200.0;
 
 /// One line of the options.
 fn option(ui: &mut Ui, p: &Palette, name: &str, control: impl FnOnce(&mut Ui)) {
@@ -89,7 +92,7 @@ impl App {
         }
         let open = current.clone().map(Kind::Note);
         let (resp, asked) = self.graph.show(ui, &p, open.as_ref(), false);
-        if self.graph.is_empty() {
+        if self.graph.len() == 0 {
             let text = if self.graph.options == Options::default() {
                 "Notes appear here together with the links between them"
             } else {
@@ -232,12 +235,14 @@ impl App {
         let p = self.palette;
         let mut shown = None;
         let mut only = None;
-        let groups = &self.graph.groups;
+        let groups = self.graph.groups.iter().enumerate().filter(|(_, g)| g.count > 0);
+        let groups: Vec<_> = groups.collect();
         let top = area.bottom() - 14.0 - groups.len() as f32 * 21.0;
-        for (i, g) in groups.iter().enumerate().filter(|_| groups.len() > 1) {
+        let some = groups.len() > 1;
+        for (k, (i, g)) in groups.into_iter().enumerate().filter(|_| some) {
             let text = job(&g.name, 12.0, 450.0, p.muted);
             let galley = ui.fonts_mut(|f| f.layout_job(text));
-            let at = egui::pos2(area.left() + 16.0, top + i as f32 * 21.0);
+            let at = egui::pos2(area.left() + 16.0, top + k as f32 * 21.0);
             let rect = Rect::from_min_size(at, vec2(galley.size().x.min(220.0) + 24.0, 21.0));
             let r = ui.interact(rect, ui.scope_id().with(("group", i)), Sense::click());
             let enabled = ui.is_enabled();
@@ -262,6 +267,59 @@ impl App {
                 _ => format!("path:\"{name}/\""),
             };
             self.graph.options.filter = filter;
+        }
+    }
+
+    /// What a note is connected with, at the foot of the right panel.
+    pub(super) fn map(&mut self, ui: &mut Ui, path: &Path) {
+        let p = self.palette;
+        let Some(v) = &self.vault else { return };
+        self.web.read(v, self.revision);
+        let colors = self.graph.options.colors;
+        self.map.options =
+            Options { near: Some(1), repel: 0.8, distance: 70.0, colors, ..Options::default() };
+        self.map.build(ui.ctx(), v, &self.web, Some(path));
+        // A note without links would be a lonely dot.
+        if self.map.len() < 2 {
+            return;
+        }
+        let frame = Frame::new().inner_margin(Margin { top: 8, ..Margin::ZERO });
+        let panel = Panel::bottom("right-foot").frame(frame).show_separator_line(false);
+        let open = Kind::Note(path.to_owned());
+        let height = MAP.min(ui.available_height() * 0.4);
+        let shown = panel.show(ui, |ui| {
+            let size = vec2(ui.available_width(), height);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let mut inner = ui.new_child(UiBuilder::new().max_rect(rect));
+            let (resp, asked) = self.map.show(&mut inner, &p, Some(&open), true);
+            // The button is only there while the pointer is.
+            let corner = Rect::from_min_size(rect.right_top() - vec2(28.0, 0.0), Vec2::splat(28.0));
+            let over = ui.rect_contains_pointer(rect);
+            let mut inner = ui.new_child(UiBuilder::new().max_rect(corner));
+            let large = over
+                && self
+                    .icon_button(&mut inner, icon::ARROWS_OUT_SIMPLE, "Open in the graph", false)
+                    .clicked();
+            (resp, asked, large)
+        });
+        let (_, asked, large) = shown.inner;
+        let ctx = ui.ctx().clone();
+        if large {
+            self.graph.around = Some((path.to_owned(), self.recent.first().cloned()));
+            self.graph.options.near.get_or_insert(2);
+            self.open(Page::Graph, To::NewTab);
+            return;
+        }
+        if let Some((Kind::Note(path), rect)) = &asked.over
+            && asked.over.as_ref().is_some_and(|o| o.0 != open)
+        {
+            let target = path.to_string_lossy().into_owned();
+            let dest = Dest::Note { target, heading: None };
+            let (rect, from, pane) = (*rect, PathBuf::new(), self.focus);
+            self.cards.over(Over { dest, rect, from, pane, beside: false });
+        }
+        if let Some((kind, new_tab)) = asked.open.filter(|o| o.0 != open) {
+            self.open_node(&kind, To::click(new_tab), &ctx);
         }
     }
 }

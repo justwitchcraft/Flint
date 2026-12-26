@@ -43,6 +43,8 @@ pub struct Config {
     pub right: bool,
     /// Shows a calendar in the left panel.
     pub calendar: bool,
+    /// Shows what the open note is connected with in the right panel.
+    pub map: bool,
     /// Whether weeks begin on Sunday. Without this it depends on the country.
     pub sunday: Option<bool>,
     /// Lists tasks under their notes instead of by date.
@@ -92,6 +94,7 @@ impl Default for Config {
             left: true,
             right: true,
             calendar: false,
+            map: true,
             sunday: None,
             tasks_by_note: false,
             dated_tasks: None,
