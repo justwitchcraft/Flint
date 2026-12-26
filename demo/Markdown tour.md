@@ -1,0 +1,26 @@
+# Text
+
+**Bold**, *italic*, ~~removed~~, ==marked== and `code`. A web link: https://commonmark.org. Math stays as written: $a^2 + b^2$.
+
+# Lists
+
+1. First
+2. Second
+    - Nested point
+    - Another, see [[Welcome#Today]]
+
+# Callouts
+
+> [!warning]- Folded by default
+> Click the title to open it.
+
+> [!question] Is this a quote?
+> Yes, with a title and a color.
+
+> A plain quote.
+
+# Footnotes
+
+A claim that needs a source.[^1]
+
+[^1]: The source itself. #guide
