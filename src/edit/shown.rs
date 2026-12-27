@@ -165,7 +165,8 @@ impl Shown {
     }
 }
 
-fn style(kind: &Kind) -> Style {
+/// How an element looks, apart from its symbols.
+pub fn style(kind: &Kind) -> Style {
     match kind {
         Kind::Strong => BOLD,
         Kind::Emph => ITALIC,

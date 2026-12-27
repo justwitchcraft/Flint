@@ -53,6 +53,7 @@ Items are checked off in the commit that finishes them.
 - [x] History of every note, with differences and restore
 - [x] Trash that can be browsed and restored
 - [x] The same notes on several computers, through a server of one's own
+- [x] The same notes on an Android phone
 
 ## 6. Fitting in
 

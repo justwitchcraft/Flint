@@ -1,6 +1,6 @@
 # Notes on several devices
 
-Flint can keep a folder the same on several computers. One of them is the server, and the others compare their folder with it. There is no account and no service in between: notes go from your device to your server, encrypted on the way.
+Flint can keep a folder the same on several computers and phones. One of them is the server, and the others compare their folder with it. There is no account and no service in between: notes go from your device to your server, encrypted on the way.
 
 ## Set it up
 
@@ -8,7 +8,11 @@ Flint can keep a folder the same on several computers. One of them is the server
 
 **On every other device:** open a folder, or make an empty one for the notes. Press Ctrl+, and choose *Sync*, then type in the address and the key. If both folders have files, Flint asks before it joins them.
 
+**On an Android phone:** install [the app](../README.md#on-android), tap *Connect to my server*, and type in the address and the key.
+
 From then on, changes travel while Flint is open, also into notes you are looking at. A small cloud at the foot of the left panel shows how it goes.
+
+On a phone, Flint also sends what you wrote when you leave it, and looks for changes about once an hour. Android decides when exactly.
 
 This server works as long as Flint is open there with this folder. The next part is about one that is always there.
 

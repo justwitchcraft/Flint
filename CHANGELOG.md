@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Flint for Android 8 and newer, as an APK file: notes and folders, the editor that shows formatting while you type, search, tasks, today's note, pictures and older versions.
+- The phone keeps its notes the same as your server, also what you wrote without a connection. It opens folders on the phone as well, such as a vault of Obsidian.
+- Text can be shared to today's note from other Android apps, and a long press on the icon of Flint begins a note.
 - Two changes that follow each other within a moment, such as adding two tasks, are both noticed at once.
 - Starting a list right under a line of text no longer turns that line into a heading for a moment.
 

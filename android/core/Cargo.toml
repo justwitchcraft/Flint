@@ -1,0 +1,38 @@
+[package]
+name = "flint-android"
+version = "0.1.0"
+edition = "2024"
+description = "What Flint does on Android, without its screens"
+publish = false
+
+# It is built for other systems than the program itself, so it stands on its own.
+[workspace]
+
+[lib]
+name = "flint"
+crate-type = ["cdylib", "rlib"]
+
+# The same versions as in the program.
+[dependencies]
+blake2 = { version = "0.11", default-features = false }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }
+gethostname = "1.1"
+getrandom = "0.4"
+jni = "0.21"
+notify = "9"
+pulldown-cmark = "0.13"
+regex = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+similar = { version = "3", features = ["inline"] }
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
+unicode-segmentation = "1.14.0"
+walkdir = "3"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

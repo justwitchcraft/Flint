@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Flint" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#b088f9</item>
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
+        <item name="android:alertDialogTheme">@style/Ask</item>
+    </style>
+    <style name="Ask" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#b088f9</item>
+        <item name="android:windowBackground">@drawable/dialog</item>
+    </style>
+    <color name="page">#212025</color>
+    <color name="raised">#2a282f</color>
+</resources>

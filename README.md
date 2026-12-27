@@ -1,6 +1,6 @@
 # Flint
 
-A minimalist Markdown notes app for Linux, macOS and Windows, written in Rust. It opens a plain folder of `.md` files, including an existing Obsidian vault, and needs no account or import. There is also [a page about it](https://justwitchcraft.github.io/Flint/).
+A minimalist Markdown notes app for Linux, macOS, Windows and Android, written in Rust. It opens a plain folder of `.md` files, including an existing Obsidian vault, and needs no account or import. There is also [a page about it](https://justwitchcraft.github.io/Flint/).
 
 ![Writing a note](docs/images/write.png)
 
@@ -13,6 +13,12 @@ A minimalist Markdown notes app for Linux, macOS and Windows, written in Rust. I
 A PDF beside a note. What the note quotes is marked on the page:
 
 ![Reading a PDF](docs/images/paper.png)
+
+On an Android phone:
+
+| | | |
+|:-:|:-:|:-:|
+| ![Notes](docs/images/phone-notes.png) | ![A note](docs/images/phone-note.png) | ![Tasks](docs/images/phone-tasks.png) |
 
 ## Why Flint instead of Obsidian?
 
@@ -36,7 +42,7 @@ Both work on the same plain folder of Markdown files. Open your vault in Flint, 
 - **A long memory.** Older versions of every note stay, with the changes marked, and deleting, moving and renaming can be undone.
 - **Private by design.** Opening a note never loads anything from the internet, not even the pictures it links to.
 
-Stay with Obsidian if you need a phone app, community plugins, Canvas or Bases, or a program that many people have used for years: Flint is very young. [The full comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md) goes through it feature by feature.
+Stay with Obsidian if you need an app for the iPhone, community plugins, Canvas or Bases, or a program that many people have used for years: Flint is very young. [The full comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md) goes through it feature by feature.
 
 ## Features
 
@@ -60,7 +66,7 @@ Stay with Obsidian if you need a phone app, community plugins, Canvas or Bases, 
 - **Tasks:** one page with the tasks of all notes, by date or by note, with due dates (`@friday`) and tasks that come back (`@every 2 weeks`), in the notation of the Tasks plugin for Obsidian
 - **Export:** a note as one web page with everything inside, as PDF, or copied with its formatting for mails and documents
 - **Quick capture:** a small window for a key of your desktop, and commands for the terminal, that write into today's note
-- **Sync:** the same notes on several computers, through a server of your own, with or without a window
+- **Sync:** the same notes on several computers and phones, through a server of your own, with or without a window
 - **Days:** daily notes with a calendar that shows previews, and arrows from one day to the next
 
 ## Install
@@ -70,6 +76,7 @@ Everything is on [the page of the latest release](https://github.com/justwitchcr
 | System | File |
 |:--|:--|
 | Windows 10 and 11 | `windows-x64-setup.exe`, or `arm64` for ARM processors. The `.zip` files need no installation |
+| Android 8 and newer | `android.apk`, see [below](#on-android) |
 | macOS 11 and newer | `macos-universal.dmg`, for Apple and Intel processors |
 | Debian and Ubuntu | `.deb` |
 | Other Linux | `linux-x86_64.tar.gz` or `linux-aarch64.tar.gz`. Unpack it and run `./install.sh` |
@@ -83,6 +90,14 @@ flint "/path/to/notes"
 ```
 
 Flint remembers the folder, so next time run `flint` alone. `flint README.md` opens a single note: in its vault if it belongs to one, and otherwise without making a vault of the folder it is in.
+
+### On Android
+
+Open the `.apk` file on the phone. Android asks whether the app you opened it with may install others, because Flint does not come from a store. Updates are installed in the same way and keep everything.
+
+Then tap *Connect to my server* and type in the address and the key of [your server](#notes-on-several-devices). You can also start with an empty folder, or open one that is on the phone, such as a vault of Obsidian. For the last one, Android wants you to allow access to all files. Flint looks only into the folder that you choose.
+
+The app has notes and folders, writing with the formatting shown, links and suggestions for them, search, tasks, today's note, pictures and older versions. Text can be shared to it from other apps, and a long press on its icon begins a note. Changes are sent when you leave the app and then about once an hour. Tables, formulas, diagrams and `query` blocks are shown as they are written, and PDF files are not shown.
 
 ### From the terminal
 
@@ -184,7 +199,7 @@ Background blur does not exist on Windows. On Linux it depends on the desktop: i
 
 On a Mac, a double click on a note in the Finder cannot open it in Flint yet. Open its folder in Flint instead.
 
-There are no plugins, canvas, bases or mobile apps. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
+There are no plugins, canvas or bases, and there is no app for the iPhone. See [the comparison](docs/How%20Obsidian%20works/Obsidian%20and%20Flint%20compared.md).
 
 ## Development
 
@@ -195,7 +210,9 @@ FLINT_SHOTS=docs/images cargo test readme -- --ignored   # those above
 cargo clippy --all-targets -- -D warnings
 ```
 
-Every push is checked on Linux, macOS and Windows. To publish a release, set the version in `Cargo.toml` and `CHANGELOG.md` and push a tag such as `v0.1.0`: GitHub builds all files with the scripts in `packaging/`, tries them, and puts them on the page of the release.
+`android/build.sh` builds the app for phones. It needs a JDK, and the Android SDK with its NDK.
+
+Every push is checked on Linux, macOS, Windows and for Android. To publish a release, set the version in `Cargo.toml` and `CHANGELOG.md` and push a tag such as `v0.1.0`: GitHub builds all files with the scripts in `packaging/`, tries them, and puts them on the page of the release.
 
 The website is `docs/index.html`, one file without scripts or styles from other places. GitHub Pages serves the folder `docs/` as it is on `main`.
 
@@ -225,5 +242,7 @@ The website is `docs/index.html`, one file without scripts or styles from other 
 | `src/graph/` | What is in the graph, how it finds its shape, and drawing it |
 | `src/workspace.rs` | Open notes, tabs, panes and saving |
 | `src/app.rs`, `src/ui/` | Commands and interface |
+| `android/core/` | What the phone app does, with the files above that need no window |
+| `android/java/` | The screens of the phone app |
 
 Flint is an independent project and is not affiliated with Obsidian. It bundles the Inter and Lora typefaces and, for formulas, those of KaTeX, all under the SIL Open Font License ([Inter](assets/fonts/Inter-OFL.txt), [Lora](assets/fonts/Lora-OFL.txt), [KaTeX](assets/fonts/KaTeX-OFL.txt)). Emoji are drawn with [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in the [font made by Mozilla](https://github.com/mozilla/twemoji-colr) ([license](assets/fonts/Twemoji-LICENSE.md)). PDF files are drawn by [hayro](https://github.com/LaurenzV/hayro), which brings the standard fonts of [PDFium](assets/fonts/PDFium-LICENSE.txt), © 2014 PDFium Authors, and [character maps](assets/fonts/Adobe-cmaps-LICENSE.txt), © 1990-2023 Adobe, both under BSD licenses.

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/plus"
+        android:shortcutId="new"
+        android:shortcutShortLabel="@string/new_note">
+        <intent
+            android:action="app.flint.NEW"
+            android:targetClass="app.flint.Main"
+            android:targetPackage="app.flint" />
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/today"
+        android:shortcutId="today"
+        android:shortcutShortLabel="@string/today">
+        <intent
+            android:action="app.flint.TODAY"
+            android:targetClass="app.flint.Main"
+            android:targetPackage="app.flint" />
+    </shortcut>
+</shortcuts>

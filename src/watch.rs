@@ -12,7 +12,7 @@ const PAUSE: Duration = Duration::from_millis(150);
 const LONGEST: Duration = Duration::from_secs(2);
 
 /// Linux watches folders one by one, so hidden ones such as `.git` can be left out.
-const ONE_BY_ONE: bool = cfg!(target_os = "linux");
+const ONE_BY_ONE: bool = cfg!(any(target_os = "linux", target_os = "android"));
 
 pub struct Watch {
     root: PathBuf,

@@ -14,6 +14,8 @@ mod tests;
 mod wire;
 
 pub use cli::{connect, disconnect, explained, like_a_key, own_place, serve, sync};
+#[allow(unused_imports)] // Only a phone has to say what it is called.
+pub use client::NAME;
 pub use client::{News, Question, Reply, try_link};
 #[cfg(test)]
 pub use key::Key;

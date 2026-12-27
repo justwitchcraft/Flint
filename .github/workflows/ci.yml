@@ -46,3 +46,28 @@ jobs:
         run: cargo test --no-fail-fast
         env:
           RUST_BACKTRACE: 1
+
+  # The app for phones shares most of its code with the program, but is built on its own.
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          rustup target add x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android/core
+          cache-on-failure: true
+      - run: cargo fmt --check
+        working-directory: android/core
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: android/core
+      - run: cargo test --no-fail-fast --locked
+        working-directory: android/core
+      # One kind of processor is enough to see that everything fits together.
+      - run: FLINT_ABIS=x86_64 android/build.sh
