@@ -37,7 +37,8 @@ cp ../assets/fonts/Inter.ttf ../assets/fonts/Inter-Italic.ttf ../assets/fonts/In
 "$tools/aapt2" link -o "$out/flint.apk" -I "$platform" --manifest AndroidManifest.xml \
     --min-sdk-version $api --target-sdk-version 36 --version-name "$version" \
     --version-code "$code" -A "$out/assets" -0 .ttf --java "$out/gen" "$out/res.zip"
-javac -Xlint:all,-serial,-options -Werror -encoding UTF-8 -source 17 -target 17 \
+# Only what every JDK knows: newer ones warn about more, such as loading a library at all.
+javac -Xlint:cast,deprecation,fallthrough,overrides,rawtypes,static,try,unchecked,-options -Werror -encoding UTF-8 -source 17 -target 17 \
     -classpath "$platform" -d "$out/classes" $(find java "$out/gen" -name '*.java')
 "$tools/d8" --release --min-api $api --lib "$platform" --output "$out/dex" \
     $(find "$out/classes" -name '*.class')
